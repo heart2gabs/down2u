@@ -1,0 +1,17 @@
+# Changelog
+
+All notable changes to **down2u** will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [1.0.0] - 2026-12-03
+
+### Added
+- Native Windows 10/11 desktop application built in C# / .NET 10 LTS with WPF + MVVM (zero Electron / WebView).
+- Seamless dark graphite, pastel sky blue, and soft lilac visual identity with embedded official **Geist** typography, Windows 11 DWM Mica backdrop, Dark / Light / Automatic themes, and customizable accent color.
+- Modular extractor architecture supporting 26 priority platforms + 1,700+ sites via `yt-dlp`, plus dedicated public extractors for **Threads**, **Kwai**, Vimeo public player fallback, and public Bluesky/Reddit/OpenGraph fallback.
+- Real-time download manager with live progress telemetry, pause/resume (`.part` + `--continue` / HTTP `Range`), cancellation without orphan processes via Windows Job Objects, concurrency control, speed limiting, retry, duplicate handling, batch links, and selectable playlists/carousels.
+- Hardware-accelerated transcoding probe (NVIDIA NVENC, AMD AMF, Intel QSV) with lossless remux prioritized by default and automatic CPU fallback.
+- Persistent SQLite (WAL mode) history and download queue recovery across restarts.
+- Native Windows integrations: System Tray, Taskbar progress, interactive Toast notifications, optional privacy-first Clipboard monitor (off by default), Drag & Drop, keyboard shortcuts, and instant localization (`pt-BR`, `en-US`, `es-ES`).
+- Self-contained Windows x64 installer (Inno Setup 6), x64 & ARM64 portable ZIP packages, and SHA-256 verified dependency updates for `yt-dlp` and `FFmpeg`.

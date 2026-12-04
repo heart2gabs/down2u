@@ -1,0 +1,229 @@
+using System.Globalization;
+using System.IO;
+using System.Windows;
+using System.Windows.Data;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using UniversalVideoDownloader.Core.Enums;
+using UniversalVideoDownloader.Core.Services;
+
+namespace UniversalVideoDownloader.App.Converters;
+
+public sealed class BoolToVisibilityConverter : IValueConverter
+{
+    public bool Invert { get; set; }
+
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
+    {
+        var flag = value is bool b && b;
+        if (Invert) flag = !flag;
+        return flag ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) =>
+        value is Visibility v && (Invert ? v != Visibility.Visible : v == Visibility.Visible);
+}
+
+public sealed class StringNotEmptyToVisibilityConverter : IValueConverter
+{
+    public bool Invert { get; set; }
+
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
+    {
+        var hasText = !string.IsNullOrWhiteSpace(value as string);
+        if (Invert) hasText = !hasText;
+        return hasText ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) =>
+        Binding.DoNothing;
+}
+
+public sealed class IntGreaterThanZeroToVisibilityConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture) =>
+        value is int i && i > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) =>
+        Binding.DoNothing;
+}
+
+public sealed class InverseBoolConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture) =>
+        value is bool b ? !b : true;
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) =>
+        value is bool b ? !b : false;
+}
+
+public sealed class IntGreaterThanZeroToBoolConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture) =>
+        value is int i && i > 0;
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) =>
+        Binding.DoNothing;
+}
+
+public sealed class FilePathToImageConverter : IValueConverter
+{
+    public object? Convert(object value, Type targetType, object parameter, CultureInfo culture)
+    {
+        if (value is not string path || string.IsNullOrWhiteSpace(path))
+            return null;
+
+        try
+        {
+            if (File.Exists(path))
+            {
+                var bmp = new BitmapImage();
+                bmp.BeginInit();
+                bmp.CacheOption = BitmapCacheOption.OnLoad;
+                bmp.DecodePixelWidth = 320;
+                bmp.UriSource = new Uri(path, UriKind.Absolute);
+                bmp.EndInit();
+                bmp.Freeze();
+                return bmp;
+            }
+        }
+        catch
+        {
+            return null;
+        }
+
+        return null;
+    }
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) =>
+        Binding.DoNothing;
+}
+
+public sealed class DownloadStatusToBrushConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
+    {
+        var key = value is DownloadStatus s ? s switch
+        {
+            DownloadStatus.Completed => "SuccessBrush",
+            DownloadStatus.Failed => "ErrorBrush",
+            DownloadStatus.Paused or DownloadStatus.Merging or DownloadStatus.Converting => "WarningBrush",
+            DownloadStatus.Downloading => "AccentBrush",
+            _ => "TextSecondaryBrush"
+        } : "TextSecondaryBrush";
+
+        return Application.Current?.TryFindResource(key) ?? Brushes.Gray;
+    }
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) =>
+        Binding.DoNothing;
+}
+
+public sealed class DownloadStatusToBgBrushConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
+    {
+        var key = value is DownloadStatus s ? s switch
+        {
+            DownloadStatus.Completed => "SuccessBgBrush",
+            DownloadStatus.Failed => "ErrorBgBrush",
+            DownloadStatus.Paused or DownloadStatus.Merging or DownloadStatus.Converting => "WarningBgBrush",
+            DownloadStatus.Downloading => "AccentSubtleBrush",
+            _ => "BadgeNeutralBgBrush"
+        } : "BadgeNeutralBgBrush";
+
+        return Application.Current?.TryFindResource(key) ?? Brushes.Transparent;
+    }
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) =>
+        Binding.DoNothing;
+}
+
+public sealed class BytesFormatConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture) => value switch
+    {
+        long l => ByteFormatter.FormatBytes(l),
+        int i => ByteFormatter.FormatBytes(i),
+        _ => "—"
+    };
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) =>
+        Binding.DoNothing;
+}
+
+public sealed class SupportLevelToBrushConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
+    {
+        var key = value is PlatformSupportLevel level ? level switch
+        {
+            PlatformSupportLevel.Verified => "SuccessBrush",
+            PlatformSupportLevel.VerifiedWithLimits or PlatformSupportLevel.PublicExtractor => "WarningBrush",
+            _ => "TextSecondaryBrush"
+        } : "TextSecondaryBrush";
+
+        return Application.Current?.TryFindResource(key) ?? Brushes.Gray;
+    }
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) =>
+        Binding.DoNothing;
+}
+
+public sealed class EnumFriendlyNameConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
+    {
+        var loc = Services.LocalizationService.Instance;
+        return value switch
+        {
+            VideoQualityPreset q => q == VideoQualityPreset.Best ? loc["Preview_QualityBest"] : FormatSelectionEngine.FormatPresetLabel(q),
+            VideoContainer vc => vc.ToString().ToUpperInvariant(),
+            AudioFormat af => af.ToString().ToUpperInvariant(),
+            AudioBitrate ab => ab == AudioBitrate.Original ? "Original" : $"{(int)ab} kbps",
+            VideoCodecPreference cp => FormatSelectionEngine.FormatCodecLabel(cp),
+            DownloadMode dm => dm switch
+            {
+                DownloadMode.QuickMp4 => loc["Preview_ModeQuick"],
+                DownloadMode.Video => loc["Preview_ModeVideo"],
+                DownloadMode.AudioOnly => loc["Preview_ModeAudio"],
+                DownloadMode.ImageOrCarousel => loc["Preview_ModeMedia"],
+                _ => dm.ToString()
+            },
+            AppThemeMode tm => tm switch
+            {
+                AppThemeMode.System => loc["Settings_ThemeSystem"],
+                AppThemeMode.Light => loc["Settings_ThemeLight"],
+                AppThemeMode.Dark => loc["Settings_ThemeDark"],
+                _ => tm.ToString()
+            },
+            DuplicateFilePolicy dp => dp switch
+            {
+                DuplicateFilePolicy.AutoRename => loc["Settings_DuplicateAutoRename"],
+                DuplicateFilePolicy.Skip => loc["Settings_DuplicateSkip"],
+                DuplicateFilePolicy.Overwrite => loc["Settings_DuplicateOverwrite"],
+                _ => dp.ToString()
+            },
+            HardwareAccelerationMode hw => hw switch
+            {
+                HardwareAccelerationMode.Auto => "Auto",
+                HardwareAccelerationMode.NvidiaNvenc => "NVIDIA NVENC",
+                HardwareAccelerationMode.AmdAmf => "AMD AMF",
+                HardwareAccelerationMode.IntelQsv => "Intel Quick Sync (QSV)",
+                HardwareAccelerationMode.CpuOnly => "CPU",
+                _ => hw.ToString()
+            },
+            PlatformSupportLevel sl => sl switch
+            {
+                PlatformSupportLevel.Verified => "Verified",
+                PlatformSupportLevel.VerifiedWithLimits => "Verified (public limits)",
+                PlatformSupportLevel.PublicExtractor => "Public Extractor",
+                _ => "yt-dlp"
+            },
+            _ => value?.ToString() ?? string.Empty
+        };
+    }
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) =>
+        Binding.DoNothing;
+}

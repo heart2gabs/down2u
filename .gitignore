@@ -1,0 +1,49 @@
+# Build outputs & binaries
+[Bb]in/
+[Oo]bj/
+dist/
+publish/
+artifacts/
+
+# IDE & Editor files
+.vs/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+.idea/
+*.sln.iml
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+*.DotSettings.user
+
+# Test & coverage results
+TestResults/
+coverage/
+*.trx
+*.coverage
+*.coveragexml
+
+# Runtime data, databases & logs
+*.log
+*.db
+*.db-shm
+*.db-wal
+*.part
+*.ytdl
+portable.marker
+data/
+
+# NuGet & caches
+*.nupkg
+*.snupkg
+packages/
+*.cache
+project.lock.json
+
+# OS-generated files
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+.DS_Store

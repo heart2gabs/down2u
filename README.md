@@ -1,0 +1,125 @@
+<p align="center">
+  <img src="assets/app-icon-256.png" width="96" height="96" alt="down2u icon" />
+</p>
+
+<h1 align="center">down2u</h1>
+
+<p align="center">
+  <strong>From the internet, straight to you.</strong><br/>
+  A fast, native, privacy-first Windows 10/11 desktop media downloader built with C# &amp; .NET 10 (WPF + MVVM).
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-0078D4?style=flat-square" alt="Platform Windows 10/11" />
+  <img src="https://img.shields.io/badge/.NET-10.0%20LTS-512BD4?style=flat-square" alt=".NET 10 LTS" />
+  <img src="https://img.shields.io/badge/UI-Native%20WPF%20%2B%20Mica-A7CCF7?style=flat-square" alt="Native WPF + Mica" />
+  <img src="https://img.shields.io/badge/license-MIT-6EE7B7?style=flat-square" alt="MIT License" />
+</p>
+
+---
+
+<p align="center">
+  <img src="docs/images/home-dark.png" width="820" alt="down2u Dark Theme" />
+</p>
+
+<details>
+<summary>More screenshots (Light Theme &amp; Settings)</summary>
+<br/>
+<p align="center">
+  <img src="docs/images/home-light.png" width="820" alt="down2u Light Theme" /><br/><br/>
+  <img src="docs/images/settings-dark.png" width="820" alt="down2u Settings" />
+</p>
+</details>
+
+---
+
+## Why down2u?
+
+- **100% Native Windows App**: Built directly in **WPF (.NET 10 LTS)** with native Windows 11 **Mica** backdrop, native DWM Snap Layouts, and embedded **Geist** typography — zero Electron, zero WebView, low memory footprint.
+- **100% Local & Private**: No accounts, no telemetry, no ads, no tracking, no external backend servers.
+- **Public & Ethical by Design**: Works strictly with publicly accessible or authorized media. Never circumvents DRM, paywalls, or anti-bot protections.
+- **Ready Out of the Box**: Release packages bundle `yt-dlp`, `FFmpeg`, and `FFprobe`, with built-in official **SHA-256 verified** self-updates.
+
+## Key Features
+
+- **26 Priority Platforms + 1,700+ Sites**: Powered by `yt-dlp` plus dedicated public modular extractors for **Threads**, **Kwai**, Vimeo public embed fallback, and Bluesky/Reddit/OpenGraph fallback. See [docs/PLATFORM_COMPATIBILITY.md](docs/PLATFORM_COMPATIBILITY.md) for live-verified details.
+- **Quick Compatible Mode (MP4)**: One-click `H.264 + AAC` MP4 output optimized for immediate playback and video editors.
+- **Full Format & Quality Control**: `240p` up to `8K` (preserving original FPS with zero artificial upscaling), `MP4`, `MKV`, `WebM`, `MOV`, `AVI`, codecs `H.264`, `H.265`, `AV1`, `VP9`, and audio extraction in `MP3`, `M4A`, `AAC`, `WAV`, `FLAC`, `OGG`, `Opus`.
+- **Lossless Remux & Verified GPU Acceleration**: Prioritizes direct stream copy / lossless remux; when transcoding is needed, live-probes and uses **NVIDIA NVENC**, **AMD AMF**, or **Intel QSV** with automatic CPU fallback.
+- **Resilient Download Manager**: Real-time progress telemetry, batch links, selectable playlists/carousels, pause & resume (`.part` + `--continue` / HTTP `Range`), clean cancellation via Windows Job Objects (zero orphan processes), speed limits, concurrency control, duplicate policies, and automatic SQLite queue recovery on restart.
+- **Persistent SQLite History**: Instant search, platform & format filters, sorting, native File Explorer reveal (`SHOpenFolderAndSelectItems`), and one-click re-download.
+- **Native Windows Integrations**: Dark / Light / System themes, customizable accent colors, System Tray, Taskbar progress indicator, native Toast notifications, Drag & Drop, optional privacy-first clipboard monitor (disabled by default), keyboard shortcuts (`Ctrl+V`, `Ctrl+N`, `Ctrl+J`, `Ctrl+H`, `Ctrl+F`, `Ctrl+,`), and live language switching (`pt-BR`, `en-US`, `es-ES`).
+
+---
+
+## Project Structure
+
+```text
+.
+├── .github/                  # GitHub Actions CI & Release workflows, Issue/PR templates
+├── assets/                   # Brand icons (app.ico, 256px/512px PNG, frameless logo mark)
+├── docs/                     # Architecture, Platform Matrix, Third-Party Licenses & screenshots
+├── installer/                # Release build script, Inno Setup script (down2u.iss) & icon generator
+├── src/
+│   ├── UniversalVideoDownloader.Core/            # Domain models, validation, format selection, error classifier
+│   ├── UniversalVideoDownloader.Infrastructure/  # Modular extractors, DownloadManager, SQLite, GPU probe, SHA-256 updater
+│   └── UniversalVideoDownloader.App/             # Native WPF shell, themes, Geist font, localization, ViewModels & Views
+├── tests/
+│   └── UniversalVideoDownloader.Tests/           # Unit, SQLite, security, GPU probe & live E2E FFprobe tests
+└── UniversalVideoDownloader.slnx
+```
+
+---
+
+## Building from Source
+
+### Prerequisites
+- Windows 10 (2004+) or Windows 11
+- [.NET 10 SDK (LTS)](https://dotnet.microsoft.com/download/dotnet/10.0)
+- *(Optional, for building the Windows `.exe` installer)* [Inno Setup 6](https://jrsoftware.org/isinfo.php)
+
+### Build, Test & Run
+
+```powershell
+# 1. Restore and build the entire solution
+dotnet build UniversalVideoDownloader.slnx -c Release
+
+# 2. Run fast offline unit & infrastructure tests
+dotnet test UniversalVideoDownloader.slnx -c Release --filter "Category!=LiveE2E"
+
+# 3. Run the complete test suite (includes live YouTube + FFprobe E2E verification)
+dotnet test UniversalVideoDownloader.slnx -c Release
+
+# 4. Run the application
+dotnet run --project src/UniversalVideoDownloader.App/UniversalVideoDownloader.App.csproj
+```
+
+### Packaging Installer & Portable Releases (x64 & ARM64)
+
+The portable build script [installer/build-release.ps1](installer/build-release.ps1) automates self-contained .NET 10 publishing, SHA-256 verified bundling of `yt-dlp` / `FFmpeg` / `FFprobe`, portable ZIP generation (`win-x64` & `win-arm64`), and Inno Setup installer compilation (`dist/down2u-Setup-1.0.0-win-x64.exe`):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\installer\build-release.ps1
+```
+
+To regenerate the vector app icons (`app.ico`, `logo.png`, `logo-mark.png`):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\installer\generate-icon.ps1
+```
+
+---
+
+## Documentation & Community
+
+- [Architecture Overview](docs/ARCHITECTURE.md)
+- [Platform Compatibility Matrix](docs/PLATFORM_COMPATIBILITY.md)
+- [Third-Party Licenses](docs/THIRD_PARTY_LICENSES.md)
+- [Contributing Guide](CONTRIBUTING.md)
+- [Security Policy](SECURITY.md)
+- [Changelog](CHANGELOG.md)
+- [Code of Conduct](CODE_OF_CONDUCT.md)
+
+## License
+
+Released under the [MIT License](LICENSE). Bundled third-party binaries (`yt-dlp`, `FFmpeg`/`FFprobe`) and embedded fonts (`Geist`) retain their respective open-source licenses; see [docs/THIRD_PARTY_LICENSES.md](docs/THIRD_PARTY_LICENSES.md).

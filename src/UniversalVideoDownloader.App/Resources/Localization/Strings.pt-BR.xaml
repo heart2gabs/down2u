@@ -1,0 +1,217 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:sys="clr-namespace:System;assembly=mscorlib">
+
+    <!-- App & Navigation -->
+    <sys:String x:Key="App_Title">down2u</sys:String>
+    <sys:String x:Key="App_Slogan">From the internet, straight to you.</sys:String>
+    <sys:String x:Key="Nav_Home">Início</sys:String>
+    <sys:String x:Key="Nav_Downloads">Downloads</sys:String>
+    <sys:String x:Key="Nav_History">Histórico</sys:String>
+    <sys:String x:Key="Nav_Settings">Configurações</sys:String>
+
+    <!-- Home -->
+    <sys:String x:Key="Home_Title">Novo download</sys:String>
+    <sys:String x:Key="Home_Subtitle">Insira um link para começar.</sys:String>
+    <sys:String x:Key="Home_UrlPlaceholder">Cole o link do conteúdo aqui...</sys:String>
+    <sys:String x:Key="Home_Paste">Colar</sys:String>
+    <sys:String x:Key="Home_CtrlVHint">para colar</sys:String>
+    <sys:String x:Key="Home_Analyze">Analisar link</sys:String>
+    <sys:String x:Key="Home_Analyzing">Analisando mídia...</sys:String>
+    <sys:String x:Key="Home_BatchToggle">Múltiplos links</sys:String>
+    <sys:String x:Key="Home_MoreSites">+ 1.700 sites compatíveis</sys:String>
+    <sys:String x:Key="Home_RecentDownloads">Downloads recentes</sys:String>
+    <sys:String x:Key="Home_ViewAll">Ver todos</sys:String>
+    <sys:String x:Key="Home_RecentEmpty">Seus downloads recentes aparecerão aqui.</sys:String>
+    <sys:String x:Key="Home_BatchPlaceholder">Cole vários links, um por linha...</sys:String>
+    <sys:String x:Key="Home_BatchImportFile">Importar .txt</sys:String>
+    <sys:String x:Key="Home_BatchEnqueue">Adicionar à fila</sys:String>
+    <sys:String x:Key="Home_BatchDetected">{0} link(s) válido(s) detectado(s)</sys:String>
+    <sys:String x:Key="Home_SupportedSummary">26 plataformas prioritárias e mais de 1.700 sites compatíveis via yt-dlp</sys:String>
+    <sys:String x:Key="Home_ViewPlatforms">Ver compatibilidade</sys:String>
+    <sys:String x:Key="Home_PlatformsDialogTitle">Compatibilidade de plataformas</sys:String>
+    <sys:String x:Key="Home_PlatformsDialogSubtitle">Apenas conteúdos públicos ou autorizados. O aplicativo não contorna DRM nem restrições de acesso.</sys:String>
+    <sys:String x:Key="Home_DropHint">Solte o link aqui para analisar</sys:String>
+
+    <!-- Preview & Format Selection -->
+    <sys:String x:Key="Preview_ModeQuick">Rápido (MP4)</sys:String>
+    <sys:String x:Key="Preview_ModeVideo">Vídeo</sys:String>
+    <sys:String x:Key="Preview_ModeAudio">Áudio</sys:String>
+    <sys:String x:Key="Preview_ModeMedia">Imagem / Mídia</sys:String>
+    <sys:String x:Key="Preview_Quality">Qualidade</sys:String>
+    <sys:String x:Key="Preview_Format">Formato</sys:String>
+    <sys:String x:Key="Preview_Codec">Codec</sys:String>
+    <sys:String x:Key="Preview_AudioQuality">Taxa de bits</sys:String>
+    <sys:String x:Key="Preview_Duration">Duração</sys:String>
+    <sys:String x:Key="Preview_EstimatedSize">Tamanho est.</sys:String>
+    <sys:String x:Key="Preview_Resolution">Resolução</sys:String>
+    <sys:String x:Key="Preview_OutputFolder">Destino</sys:String>
+    <sys:String x:Key="Preview_Change">Alterar</sys:String>
+    <sys:String x:Key="Preview_Subtitles">Baixar legendas</sys:String>
+    <sys:String x:Key="Preview_EmbedSubtitles">Incorporar legendas</sys:String>
+    <sys:String x:Key="Preview_Thumbnail">Baixar miniatura</sys:String>
+    <sys:String x:Key="Preview_Metadata">Preservar metadados</sys:String>
+    <sys:String x:Key="Preview_WatermarkFree">Preferir versão pública sem marca-d'água</sys:String>
+    <sys:String x:Key="Preview_DownloadNow">Baixar</sys:String>
+    <sys:String x:Key="Preview_DownloadSelected">Baixar selecionados ({0})</sys:String>
+    <sys:String x:Key="Preview_Clear">Limpar</sys:String>
+    <sys:String x:Key="Preview_SelectAll">Selecionar tudo</sys:String>
+    <sys:String x:Key="Preview_SelectNone">Desmarcar</sys:String>
+    <sys:String x:Key="Preview_NoRecodeInfo">Download direto ou remux sem recodificação (preserva qualidade e FPS originais).</sys:String>
+    <sys:String x:Key="Preview_RecodeWarning">Esta combinação exige conversão via FFmpeg. A resolução original não será ampliada artificialmente.</sys:String>
+    <sys:String x:Key="Preview_QuickNote">Prioriza MP4 (H.264 + AAC) para máxima compatibilidade com editores e redes sociais.</sys:String>
+    <sys:String x:Key="Preview_QualityBest">Melhor disponível</sys:String>
+
+    <!-- Downloads -->
+    <sys:String x:Key="Downloads_Title">Downloads</sys:String>
+    <sys:String x:Key="Downloads_SearchPlaceholder">Filtrar downloads...</sys:String>
+    <sys:String x:Key="Downloads_FilterAll">Todos</sys:String>
+    <sys:String x:Key="Downloads_FilterActive">Em andamento</sys:String>
+    <sys:String x:Key="Downloads_FilterCompleted">Concluídos</sys:String>
+    <sys:String x:Key="Downloads_FilterPaused">Pausados</sys:String>
+    <sys:String x:Key="Downloads_FilterFailed">Com erro</sys:String>
+    <sys:String x:Key="Downloads_PauseAll">Pausar tudo</sys:String>
+    <sys:String x:Key="Downloads_ResumeAll">Retomar tudo</sys:String>
+    <sys:String x:Key="Downloads_ClearCompleted">Limpar concluídos</sys:String>
+    <sys:String x:Key="Downloads_EmptyTitle">Nenhum download na fila</sys:String>
+    <sys:String x:Key="Downloads_EmptySubtitle">Analise um link na aba Início ou arraste uma URL para a janela.</sys:String>
+
+    <!-- Context menu & Actions -->
+    <sys:String x:Key="Action_Pause">Pausar</sys:String>
+    <sys:String x:Key="Action_Resume">Retomar</sys:String>
+    <sys:String x:Key="Action_Cancel">Cancelar</sys:String>
+    <sys:String x:Key="Action_Retry">Tentar novamente</sys:String>
+    <sys:String x:Key="Action_OpenFile">Abrir arquivo</sys:String>
+    <sys:String x:Key="Action_OpenFolder">Abrir pasta</sys:String>
+    <sys:String x:Key="Action_CopyLink">Copiar link original</sys:String>
+    <sys:String x:Key="Action_Remove">Remover da lista</sys:String>
+    <sys:String x:Key="Action_DownloadAgain">Baixar novamente</sys:String>
+    <sys:String x:Key="Action_Delete">Excluir registro</sys:String>
+    <sys:String x:Key="Action_Close">Fechar</sys:String>
+    <sys:String x:Key="Action_TechnicalDetails">Detalhes técnicos</sys:String>
+
+    <!-- Statuses -->
+    <sys:String x:Key="Status_Queued">Na fila</sys:String>
+    <sys:String x:Key="Status_Analyzing">Analisando</sys:String>
+    <sys:String x:Key="Status_Downloading">Baixando</sys:String>
+    <sys:String x:Key="Status_Merging">Mesclando áudio e vídeo</sys:String>
+    <sys:String x:Key="Status_Converting">Convertendo</sys:String>
+    <sys:String x:Key="Status_Paused">Pausado</sys:String>
+    <sys:String x:Key="Status_Completed">Concluído</sys:String>
+    <sys:String x:Key="Status_Failed">Erro</sys:String>
+    <sys:String x:Key="Status_Cancelled">Cancelado</sys:String>
+
+    <!-- History -->
+    <sys:String x:Key="History_Title">Histórico</sys:String>
+    <sys:String x:Key="History_SearchPlaceholder">Pesquisar por título, plataforma ou link...</sys:String>
+    <sys:String x:Key="History_AllPlatforms">Todas as plataformas</sys:String>
+    <sys:String x:Key="History_AllFormats">Todos os formatos</sys:String>
+    <sys:String x:Key="History_SortNewest">Mais recentes</sys:String>
+    <sys:String x:Key="History_SortOldest">Mais antigos</sys:String>
+    <sys:String x:Key="History_SortTitle">Título (A–Z)</sys:String>
+    <sys:String x:Key="History_SortSize">Maior tamanho</sys:String>
+    <sys:String x:Key="History_ClearAll">Limpar histórico</sys:String>
+    <sys:String x:Key="History_EmptyTitle">Histórico vazio</sys:String>
+    <sys:String x:Key="History_EmptySubtitle">Os downloads concluídos aparecem aqui para consulta, abertura rápida ou novo download.</sys:String>
+    <sys:String x:Key="History_FileMissing">Arquivo movido ou excluído</sys:String>
+
+    <!-- Settings -->
+    <sys:String x:Key="Settings_Title">Configurações</sys:String>
+    <sys:String x:Key="Settings_TabGeneral">Geral</sys:String>
+    <sys:String x:Key="Settings_TabDownloads">Downloads</sys:String>
+    <sys:String x:Key="Settings_TabAdvanced">Avançado</sys:String>
+
+    <sys:String x:Key="Settings_Language">Idioma</sys:String>
+    <sys:String x:Key="Settings_LanguageDesc">Idioma da interface do aplicativo.</sys:String>
+    <sys:String x:Key="Settings_Theme">Tema</sys:String>
+    <sys:String x:Key="Settings_ThemeDesc">Acompanhe o Windows ou fixe o modo claro/escuro.</sys:String>
+    <sys:String x:Key="Settings_ThemeSystem">Automático (Windows)</sys:String>
+    <sys:String x:Key="Settings_ThemeLight">Claro</sys:String>
+    <sys:String x:Key="Settings_ThemeDark">Escuro</sys:String>
+    <sys:String x:Key="Settings_Accent">Cor de destaque</sys:String>
+    <sys:String x:Key="Settings_AccentDesc">Personalize o destaque de botões, seleção e progresso.</sys:String>
+    <sys:String x:Key="Settings_StartWithWindows">Iniciar com o Windows</sys:String>
+    <sys:String x:Key="Settings_StartWithWindowsDesc">Abre o aplicativo automaticamente ao entrar na sessão do usuário.</sys:String>
+    <sys:String x:Key="Settings_MinimizeToTray">Minimizar para a bandeja do sistema</sys:String>
+    <sys:String x:Key="Settings_MinimizeToTrayDesc">Mantém os downloads em segundo plano ao fechar a janela.</sys:String>
+    <sys:String x:Key="Settings_Notifications">Notificações do Windows</sys:String>
+    <sys:String x:Key="Settings_NotificationsDesc">Exibe notificações discretas ao concluir downloads ou detectar links.</sys:String>
+    <sys:String x:Key="Settings_ClipboardMonitor">Monitorar área de transferência</sys:String>
+    <sys:String x:Key="Settings_ClipboardMonitorDesc">Desativado por padrão. Processa apenas URLs compatíveis localmente, sem enviar dados externos.</sys:String>
+    <sys:String x:Key="Settings_ClipboardAutoDownload">Download automático ao copiar link</sys:String>
+    <sys:String x:Key="Settings_ClipboardAutoDownloadDesc">Inicia o download automaticamente com o formato e qualidade padrão ao detectar uma URL compatível.</sys:String>
+
+    <sys:String x:Key="Settings_OutputDir">Pasta de destino padrão</sys:String>
+    <sys:String x:Key="Settings_OutputDirDesc">Local onde vídeos, áudios e mídias são salvos.</sys:String>
+    <sys:String x:Key="Settings_Browse">Escolher</sys:String>
+    <sys:String x:Key="Settings_DefaultMode">Modo de download padrão</sys:String>
+    <sys:String x:Key="Settings_DefaultModeDesc">Predefinição usada na tela inicial e em downloads em lote.</sys:String>
+    <sys:String x:Key="Settings_DefaultQuality">Qualidade de vídeo padrão</sys:String>
+    <sys:String x:Key="Settings_DefaultFormat">Formato de vídeo padrão</sys:String>
+    <sys:String x:Key="Settings_Concurrent">Downloads simultâneos</sys:String>
+    <sys:String x:Key="Settings_ConcurrentDesc">Número máximo de downloads executados ao mesmo tempo (1 a 10).</sys:String>
+    <sys:String x:Key="Settings_SpeedLimit">Limite de velocidade (KB/s)</sys:String>
+    <sys:String x:Key="Settings_SpeedLimitDesc">Defina 0 para velocidade ilimitada.</sys:String>
+    <sys:String x:Key="Settings_Retries">Tentativas automáticas</sys:String>
+    <sys:String x:Key="Settings_RetriesDesc">Quantidade de novas tentativas em falhas temporárias de conexão.</sys:String>
+    <sys:String x:Key="Settings_OrganizeByPlatform">Organizar por plataforma</sys:String>
+    <sys:String x:Key="Settings_OrganizeByPlatformDesc">Cria subpastas automaticamente com o nome da plataforma de origem.</sys:String>
+    <sys:String x:Key="Settings_FilenameTemplate">Padrão de nomenclatura</sys:String>
+    <sys:String x:Key="Settings_FilenameTemplateDesc">Variáveis: {title}, {author}, {platform}, {resolution}, {date}, {id}</sys:String>
+    <sys:String x:Key="Settings_DuplicatePolicy">Arquivos duplicados</sys:String>
+    <sys:String x:Key="Settings_DuplicateAutoRename">Renomear automaticamente</sys:String>
+    <sys:String x:Key="Settings_DuplicateSkip">Ignorar existente</sys:String>
+    <sys:String x:Key="Settings_DuplicateOverwrite">Substituir</sys:String>
+    <sys:String x:Key="Settings_AutoSubs">Download automático de legendas</sys:String>
+    <sys:String x:Key="Settings_AutoSubsDesc">Idiomas separados por vírgula (ex.: pt,en,es).</sys:String>
+    <sys:String x:Key="Settings_PreserveMetadata">Preservar metadados</sys:String>
+    <sys:String x:Key="Settings_PreserveMetadataDesc">Incorpora título, autor e data de publicação no arquivo final.</sys:String>
+
+    <sys:String x:Key="Settings_DepsLocation">Pasta personalizada das dependências</sys:String>
+    <sys:String x:Key="Settings_DepsLocationDesc">Deixe vazio para usar os binários gerenciados automaticamente pelo aplicativo.</sys:String>
+    <sys:String x:Key="Settings_YtDlpVersion">Versão do yt-dlp</sys:String>
+    <sys:String x:Key="Settings_FfmpegVersion">Versão do FFmpeg / FFprobe</sys:String>
+    <sys:String x:Key="Settings_UpdateYtDlp">Atualizar yt-dlp</sys:String>
+    <sys:String x:Key="Settings_UpdateFfmpeg">Baixar / Atualizar FFmpeg</sys:String>
+    <sys:String x:Key="Settings_CheckUpdates">Verificar atualizações</sys:String>
+    <sys:String x:Key="Settings_AutoUpdateExtractors">Verificar atualizações ao iniciar</sys:String>
+    <sys:String x:Key="Settings_AutoUpdateExtractorsDesc">Verifica novas versões oficiais do yt-dlp com validação SHA-256.</sys:String>
+    <sys:String x:Key="Settings_HwAccel">Aceleração por hardware</sys:String>
+    <sys:String x:Key="Settings_HwAccelDesc">Usada apenas quando o formato ou codec escolhido exigir recodificação.</sys:String>
+    <sys:String x:Key="Settings_ConversionPreset">Perfil de conversão</sys:String>
+    <sys:String x:Key="Settings_ConversionPresetDesc">Equilíbrio entre velocidade e compressão ao recodificar via CPU.</sys:String>
+    <sys:String x:Key="Settings_PreferRemux">Priorizar remux sem recodificação</sys:String>
+    <sys:String x:Key="Settings_PreferRemuxDesc">Mantém os fluxos originais sem perda de qualidade sempre que compatível.</sys:String>
+    <sys:String x:Key="Settings_Logs">Logs de diagnóstico</sys:String>
+    <sys:String x:Key="Settings_OpenLogsFolder">Abrir pasta de logs</sys:String>
+    <sys:String x:Key="Settings_RefreshLogs">Atualizar logs</sys:String>
+    <sys:String x:Key="Settings_RestoreDefaults">Restaurar padrões</sys:String>
+    <sys:String x:Key="Settings_RestoreConfirm">Deseja restaurar todas as configurações para os valores padrão?</sys:String>
+
+    <!-- Notifications & Tray -->
+    <sys:String x:Key="Tray_Show">Abrir janela</sys:String>
+    <sys:String x:Key="Tray_PasteAnalyze">Colar e analisar link</sys:String>
+    <sys:String x:Key="Tray_Exit">Sair</sys:String>
+    <sys:String x:Key="Notif_DownloadComplete">Download concluído</sys:String>
+    <sys:String x:Key="Notif_DownloadFailed">Falha no download</sys:String>
+    <sys:String x:Key="Notif_ClipboardDetected">Link compatível detectado ({0})</sys:String>
+    <sys:String x:Key="Notif_ClipboardBody">Clique para analisar ou iniciar o download rapidamente.</sys:String>
+
+    <!-- Errors -->
+    <sys:String x:Key="Error_InvalidUrl">O link informado não é uma URL HTTP/HTTPS válida.</sys:String>
+    <sys:String x:Key="Error_UnsupportedPlatform">Esta URL não é suportada pelos extratores instalados.</sys:String>
+    <sys:String x:Key="Error_MediaUnavailable">O conteúdo está indisponível, foi removido ou o endereço não existe.</sys:String>
+    <sys:String x:Key="Error_DrmProtected">Este conteúdo é protegido por DRM e não pode ser baixado.</sys:String>
+    <sys:String x:Key="Error_PrivateOrProtected">Conteúdo privado ou restrito a contas autenticadas pela plataforma.</sys:String>
+    <sys:String x:Key="Error_AccessRestricted">Acesso restringido pela plataforma (região, idade ou política de acesso).</sys:String>
+    <sys:String x:Key="Error_NetworkFailure">Falha de conexão com a internet ou tempo limite esgotado.</sys:String>
+    <sys:String x:Key="Error_ConversionFailure">Falha ao mesclar ou converter a mídia no FFmpeg.</sys:String>
+    <sys:String x:Key="Error_InsufficientDiskSpace">Espaço insuficiente no disco de destino para concluir este download.</sys:String>
+    <sys:String x:Key="Error_DuplicateFile">O arquivo já existe na pasta de destino e foi ignorado conforme sua configuração.</sys:String>
+    <sys:String x:Key="Error_OutdatedDependencies">O extrator pode estar desatualizado para esta plataforma. Atualize o yt-dlp em Configurações &gt; Avançado.</sys:String>
+    <sys:String x:Key="Error_MissingYtDlp">O executável do yt-dlp não foi encontrado. Baixe-o em Configurações &gt; Avançado.</sys:String>
+    <sys:String x:Key="Error_RateLimited">A plataforma aplicou uma limitação temporária de requisições. Aguarde alguns minutos e tente novamente.</sys:String>
+    <sys:String x:Key="Error_QualityUnavailable">A qualidade ou formato selecionado não está disponível para esta mídia.</sys:String>
+    <sys:String x:Key="Error_Interrupted">O download foi interrompido antes da conclusão.</sys:String>
+    <sys:String x:Key="Error_Unknown">Não foi possível concluir a operação. Consulte os detalhes técnicos para mais informações.</sys:String>
+</ResourceDictionary>

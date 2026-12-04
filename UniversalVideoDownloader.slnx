@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/UniversalVideoDownloader.App/UniversalVideoDownloader.App.csproj" />
+    <Project Path="src/UniversalVideoDownloader.Core/UniversalVideoDownloader.Core.csproj" />
+    <Project Path="src/UniversalVideoDownloader.Infrastructure/UniversalVideoDownloader.Infrastructure.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/UniversalVideoDownloader.Tests/UniversalVideoDownloader.Tests.csproj" />
+  </Folder>
+</Solution>

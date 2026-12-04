@@ -1,0 +1,266 @@
+<UserControl x:Class="UniversalVideoDownloader.App.Views.DownloadsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             mc:Ignorable="d">
+    <Grid Margin="44,24,44,28">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Header & Global Queue Controls -->
+        <Grid Grid.Row="0" Margin="0,0,0,20">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <TextBlock Grid.Column="0" Text="{DynamicResource Downloads_Title}" Style="{StaticResource PageTitleText}" VerticalAlignment="Center" />
+
+            <StackPanel Grid.Column="1" Orientation="Horizontal">
+                <Button Style="{StaticResource SecondaryButton}" Padding="13,7" MinHeight="34"
+                        Command="{Binding PauseAllCommand}" Content="{DynamicResource Downloads_PauseAll}" />
+                <Button Style="{StaticResource SecondaryButton}" Padding="13,7" MinHeight="34" Margin="10,0,0,0"
+                        Command="{Binding ResumeAllCommand}" Content="{DynamicResource Downloads_ResumeAll}" />
+                <Button Style="{StaticResource GhostButton}" Padding="12,7" MinHeight="34" Margin="10,0,0,0"
+                        Command="{Binding ClearCompletedCommand}" Content="{DynamicResource Downloads_ClearCompleted}" />
+            </StackPanel>
+        </Grid>
+
+        <!-- Filter Tabs & Search -->
+        <Grid Grid.Row="1" Margin="0,0,0,18">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="230" />
+            </Grid.ColumnDefinitions>
+
+            <Border Grid.Column="0" Background="{DynamicResource ControlPressedBrush}" CornerRadius="6" Padding="3" HorizontalAlignment="Left">
+                <StackPanel Orientation="Horizontal">
+                    <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="DlFilter" IsChecked="True"
+                                 Command="{Binding SetFilterCommand}" CommandParameter="all">
+                        <TextBlock>
+                            <Run Text="{DynamicResource Downloads_FilterAll}" /> (<Run Text="{Binding TotalCount, Mode=OneWay}" />)
+                        </TextBlock>
+                    </RadioButton>
+                    <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="DlFilter"
+                                 Command="{Binding SetFilterCommand}" CommandParameter="active">
+                        <TextBlock>
+                            <Run Text="{DynamicResource Downloads_FilterActive}" /> (<Run Text="{Binding ActiveCount, Mode=OneWay}" />)
+                        </TextBlock>
+                    </RadioButton>
+                    <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="DlFilter"
+                                 Command="{Binding SetFilterCommand}" CommandParameter="completed">
+                        <TextBlock>
+                            <Run Text="{DynamicResource Downloads_FilterCompleted}" /> (<Run Text="{Binding CompletedCount, Mode=OneWay}" />)
+                        </TextBlock>
+                    </RadioButton>
+                    <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="DlFilter"
+                                 Command="{Binding SetFilterCommand}" CommandParameter="paused">
+                        <TextBlock>
+                            <Run Text="{DynamicResource Downloads_FilterPaused}" /> (<Run Text="{Binding PausedCount, Mode=OneWay}" />)
+                        </TextBlock>
+                    </RadioButton>
+                    <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="DlFilter"
+                                 Command="{Binding SetFilterCommand}" CommandParameter="failed">
+                        <TextBlock>
+                            <Run Text="{DynamicResource Downloads_FilterFailed}" /> (<Run Text="{Binding FailedCount, Mode=OneWay}" />)
+                        </TextBlock>
+                    </RadioButton>
+                </StackPanel>
+            </Border>
+
+            <TextBox x:Name="SearchBox" Grid.Column="1" MinHeight="32"
+                     Text="{Binding SearchQuery, UpdateSourceTrigger=PropertyChanged}"
+                     Tag="{DynamicResource Downloads_SearchPlaceholder}"
+                     AutomationProperties.Name="{DynamicResource Downloads_SearchPlaceholder}" />
+        </Grid>
+
+        <!-- Empty State -->
+        <StackPanel Grid.Row="2" VerticalAlignment="Center" HorizontalAlignment="Center"
+                    Visibility="{Binding IsEmpty, Converter={StaticResource BoolToVis}}">
+            <Image Source="pack://application:,,,/Assets/logo-mark.png" Width="48" Height="48"
+                   RenderOptions.BitmapScalingMode="HighQuality" Opacity="0.92" Margin="0,0,0,12" />
+            <TextBlock Text="{DynamicResource Downloads_EmptyTitle}" FontSize="15" FontWeight="SemiBold"
+                       Foreground="{DynamicResource TextPrimaryBrush}"
+                       HorizontalAlignment="Center" />
+            <TextBlock Text="{DynamicResource Downloads_EmptySubtitle}" Style="{StaticResource SecondaryText}"
+                       HorizontalAlignment="Center" Margin="0,4,0,0" />
+        </StackPanel>
+
+        <!-- Virtualized Modern File-Manager Style List -->
+        <ListBox Grid.Row="2" ItemsSource="{Binding FilteredItems}"
+                 Background="Transparent" BorderThickness="0"
+                 Foreground="{DynamicResource TextPrimaryBrush}"
+                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                 VirtualizingPanel.IsVirtualizing="True"
+                 VirtualizingPanel.ScrollUnit="Pixel"
+                 Visibility="{Binding IsEmpty, Converter={StaticResource InverseBoolToVis}}">
+            <ListBox.ItemContainerStyle>
+                <Style TargetType="ListBoxItem">
+                    <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                    <Setter Property="Margin" Value="0,0,0,12" />
+                    <Setter Property="Padding" Value="0" />
+                    <Setter Property="Template">
+                        <Setter.Value>
+                            <ControlTemplate TargetType="ListBoxItem">
+                                <ContentPresenter />
+                            </ControlTemplate>
+                        </Setter.Value>
+                    </Setter>
+                </Style>
+            </ListBox.ItemContainerStyle>
+
+            <ListBox.ItemTemplate>
+                <DataTemplate>
+                    <Border Style="{StaticResource SurfacePanel}" Padding="16,13">
+                        <Border.ContextMenu>
+                            <ContextMenu>
+                                <MenuItem Header="{DynamicResource Action_Pause}" Command="{Binding PauseCommand}" IsEnabled="{Binding CanPause}" />
+                                <MenuItem Header="{DynamicResource Action_Resume}" Command="{Binding ResumeCommand}" IsEnabled="{Binding CanResume}" />
+                                <MenuItem Header="{DynamicResource Action_Cancel}" Command="{Binding CancelCommand}" IsEnabled="{Binding CanCancel}" />
+                                <MenuItem Header="{DynamicResource Action_Retry}" Command="{Binding RetryCommand}" IsEnabled="{Binding CanRetry}" />
+                                <Separator />
+                                <MenuItem Header="{DynamicResource Action_OpenFile}" Command="{Binding OpenFileCommand}" IsEnabled="{Binding CanOpenFile}" />
+                                <MenuItem Header="{DynamicResource Action_OpenFolder}" Command="{Binding OpenFolderCommand}" />
+                                <MenuItem Header="{DynamicResource Action_CopyLink}" Command="{Binding CopyLinkCommand}" />
+                                <Separator />
+                                <MenuItem Header="{DynamicResource Action_Remove}" Command="{Binding RemoveCommand}" />
+                            </ContextMenu>
+                        </Border.ContextMenu>
+
+                        <StackPanel>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="86" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+
+                                <!-- Thumbnail -->
+                                <Border Grid.Column="0" Width="76" Height="44" CornerRadius="5"
+                                        Background="{DynamicResource ControlFillBrush}"
+                                        BorderBrush="{DynamicResource HairlineBorderBrush}" BorderThickness="1"
+                                        HorizontalAlignment="Left" ClipToBounds="True">
+                                    <Grid>
+                                        <TextBlock Text="&#xE714;" Style="{StaticResource GlyphIcon}" FontSize="16"
+                                                   Foreground="{DynamicResource TextTertiaryBrush}" />
+                                        <Image Source="{Binding ThumbnailPath, Converter={StaticResource FilePathToImg}}"
+                                               Stretch="UniformToFill" />
+                                    </Grid>
+                                </Border>
+
+                                <!-- Main File Metadata & Progress -->
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="2,0,14,0">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="{Binding FileName}" FontSize="13.5" FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource TextPrimaryBrush}"
+                                                   TextTrimming="CharacterEllipsis" ToolTip="{Binding FileName}" />
+
+                                        <!-- Status Pill -->
+                                        <Border Grid.Column="1" Margin="8,0,0,0" Padding="7,2" CornerRadius="4"
+                                                Background="{Binding Status, Converter={StaticResource StatusToBgBrush}}">
+                                            <TextBlock Text="{Binding StatusText}" FontSize="11" FontWeight="SemiBold"
+                                                       Foreground="{Binding Status, Converter={StaticResource StatusToBrush}}" />
+                                        </Border>
+                                    </Grid>
+
+                                    <!-- Metadata Tags -->
+                                    <WrapPanel Margin="0,3,0,6">
+                                        <TextBlock Text="{Binding PlatformName}" Style="{StaticResource CaptionText}" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                        <TextBlock Text=" · " Style="{StaticResource CaptionText}" />
+                                        <TextBlock Text="{Binding QualityLabel}" Style="{StaticResource CaptionText}" />
+                                        <TextBlock Text=" · " Style="{StaticResource CaptionText}" />
+                                        <TextBlock Text="{Binding FormatLabel}" Style="{StaticResource CaptionText}" />
+                                        <TextBlock Text=" · " Style="{StaticResource CaptionText}"
+                                                   Visibility="{Binding CodecLabel, Converter={StaticResource StringToVis}}" />
+                                        <TextBlock Text="{Binding CodecLabel}" Style="{StaticResource CaptionText}"
+                                                   Visibility="{Binding CodecLabel, Converter={StaticResource StringToVis}}" />
+                                    </WrapPanel>
+
+                                    <!-- Progress Bar + Live Telemetry -->
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <ProgressBar Grid.Column="0" Value="{Binding ProgressPercent}" Maximum="100"
+                                                     IsIndeterminate="{Binding IsIndeterminate}" VerticalAlignment="Center" />
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="12,0,0,0">
+                                            <TextBlock Text="{Binding PercentageText}" Style="{StaticResource CaptionText}" FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource TextPrimaryBrush}" MinWidth="32" TextAlignment="Right" />
+                                            <TextBlock Text="{Binding SizeText}" Style="{StaticResource CaptionText}" Margin="10,0,0,0" />
+                                            <TextBlock Text="{Binding SpeedText}" Style="{StaticResource CaptionText}" Margin="10,0,0,0" />
+                                            <TextBlock Text="{Binding EtaText}" Style="{StaticResource CaptionText}" Margin="10,0,0,0" />
+                                        </StackPanel>
+                                    </Grid>
+                                </StackPanel>
+
+                                <!-- Quick Row Actions -->
+                                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button Style="{StaticResource GhostButton}" Command="{Binding PauseCommand}"
+                                            Visibility="{Binding CanPause, Converter={StaticResource BoolToVis}}"
+                                            ToolTip="{DynamicResource Action_Pause}" AutomationProperties.Name="{DynamicResource Action_Pause}">
+                                        <TextBlock Text="&#xE769;" Style="{StaticResource GlyphIcon}" FontSize="13" />
+                                    </Button>
+                                    <Button Style="{StaticResource GhostButton}" Command="{Binding ResumeCommand}"
+                                            Visibility="{Binding CanResume, Converter={StaticResource BoolToVis}}"
+                                            ToolTip="{DynamicResource Action_Resume}" AutomationProperties.Name="{DynamicResource Action_Resume}">
+                                        <TextBlock Text="&#xE768;" Style="{StaticResource GlyphIcon}" FontSize="13" />
+                                    </Button>
+                                    <Button Style="{StaticResource GhostButton}" Command="{Binding RetryCommand}"
+                                            Visibility="{Binding CanRetry, Converter={StaticResource BoolToVis}}"
+                                            ToolTip="{DynamicResource Action_Retry}" AutomationProperties.Name="{DynamicResource Action_Retry}">
+                                        <TextBlock Text="&#xE72C;" Style="{StaticResource GlyphIcon}" FontSize="13" />
+                                    </Button>
+                                    <Button Style="{StaticResource GhostButton}" Command="{Binding OpenFileCommand}"
+                                            Visibility="{Binding CanOpenFile, Converter={StaticResource BoolToVis}}"
+                                            ToolTip="{DynamicResource Action_OpenFile}" AutomationProperties.Name="{DynamicResource Action_OpenFile}">
+                                        <TextBlock Text="&#xE768;" Style="{StaticResource GlyphIcon}" FontSize="13" />
+                                    </Button>
+                                    <Button Style="{StaticResource GhostButton}" Command="{Binding OpenFolderCommand}"
+                                            ToolTip="{DynamicResource Action_OpenFolder}" AutomationProperties.Name="{DynamicResource Action_OpenFolder}">
+                                        <TextBlock Text="&#xE838;" Style="{StaticResource GlyphIcon}" FontSize="13" />
+                                    </Button>
+                                    <Button Style="{StaticResource GhostButton}" Command="{Binding CancelCommand}"
+                                            Visibility="{Binding CanCancel, Converter={StaticResource BoolToVis}}"
+                                            ToolTip="{DynamicResource Action_Cancel}" AutomationProperties.Name="{DynamicResource Action_Cancel}">
+                                        <TextBlock Text="&#xE711;" Style="{StaticResource GlyphIcon}" FontSize="12" />
+                                    </Button>
+                                </StackPanel>
+                            </Grid>
+
+                            <!-- Inline Error Details if Failed -->
+                            <StackPanel Margin="86,8,0,0" Visibility="{Binding HasError, Converter={StaticResource BoolToVis}}">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="{Binding ErrorMessage}" FontSize="12"
+                                               Foreground="{DynamicResource ErrorBrush}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                    <Button Grid.Column="1" Style="{StaticResource GhostButton}" Padding="6,2" MinHeight="22"
+                                            Command="{Binding ToggleTechnicalDetailsCommand}"
+                                            Visibility="{Binding ErrorTechnicalDetails, Converter={StaticResource StringToVis}}">
+                                        <TextBlock Text="{DynamicResource Action_TechnicalDetails}" FontSize="11" />
+                                    </Button>
+                                </Grid>
+                                <TextBox Margin="0,6,0,0" IsReadOnly="True" Text="{Binding ErrorTechnicalDetails, Mode=OneWay}"
+                                         FontFamily="Consolas" FontSize="11" TextWrapping="Wrap" MaxHeight="90"
+                                         VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Top"
+                                         Visibility="{Binding ShowTechnicalDetails, Converter={StaticResource BoolToVis}}" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                </DataTemplate>
+            </ListBox.ItemTemplate>
+        </ListBox>
+    </Grid>
+</UserControl>

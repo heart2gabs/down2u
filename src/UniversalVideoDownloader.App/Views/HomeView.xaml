@@ -1,0 +1,709 @@
+<UserControl x:Class="UniversalVideoDownloader.App.Views.HomeView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             mc:Ignorable="d">
+    <UserControl.Resources>
+        <!-- Crisp Rounded-Square Platform Tile Style -->
+        <Style x:Key="PlatformTileButton" TargetType="Button">
+            <Setter Property="Width" Value="40" />
+            <Setter Property="Height" Value="40" />
+            <Setter Property="Margin" Value="0,0,10,0" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusVisualStyle" Value="{StaticResource FluentFocusVisual}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{DynamicResource TileBgBrush}"
+                                BorderBrush="{DynamicResource HairlineBorderBrush}" BorderThickness="1"
+                                CornerRadius="9" SnapsToDevicePixels="True">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource TileHoverBrush}" />
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource ControlBorderBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </UserControl.Resources>
+
+    <Grid>
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="44,24,44,36">
+            <StackPanel MaxWidth="820" HorizontalAlignment="Stretch">
+
+                <!-- Header -->
+                <TextBlock Text="{DynamicResource Home_Title}" Style="{StaticResource PageTitleText}" />
+                <TextBlock Text="{DynamicResource Home_Subtitle}" Style="{StaticResource SecondaryText}" Margin="0,6,0,26" />
+
+                <!-- Hero URL Input Card -->
+                <Border Background="{DynamicResource SurfaceBrush}"
+                        BorderBrush="{DynamicResource HairlineBorderBrush}" BorderThickness="1"
+                        CornerRadius="14" Padding="20,20,20,16" SnapsToDevicePixels="True">
+                    <StackPanel>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <!-- Recessed URL Input -->
+                            <Grid Grid.Column="0">
+                                <TextBox x:Name="UrlTextBox"
+                                         Height="46"
+                                         Text="{Binding UrlInput, UpdateSourceTrigger=PropertyChanged}"
+                                         Tag="{DynamicResource Home_UrlPlaceholder}"
+                                         Padding="15,0,108,0"
+                                         KeyDown="UrlTextBox_OnKeyDown"
+                                         AutomationProperties.Name="{DynamicResource Home_UrlPlaceholder}" />
+
+                                <!-- Subtle live detected platform pill inside input -->
+                                <Border VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,12,0"
+                                        Padding="9,3.5" CornerRadius="6"
+                                        Background="{DynamicResource AccentSubtleBrush}"
+                                        BorderBrush="{DynamicResource AccentSubtleBorderBrush}" BorderThickness="1"
+                                        Visibility="{Binding DetectedPlatformLabel, Converter={StaticResource StringToVis}}">
+                                    <TextBlock Text="{Binding DetectedPlatformLabel}" FontSize="11" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource AccentBrush}" />
+                                </Border>
+                            </Grid>
+
+                            <!-- High-Contrast Monochrome Primary CTA -->
+                            <Button Grid.Column="1" Margin="14,0,0,0" Height="46" MinWidth="156"
+                                    Style="{StaticResource PrimaryButton}"
+                                    Command="{Binding AnalyzeCommand}"
+                                    IsEnabled="{Binding IsAnalyzing, Converter={StaticResource InverseBool}}"
+                                    AutomationProperties.Name="{DynamicResource Home_Analyze}">
+                                <TextBlock Text="{DynamicResource Home_Analyze}"
+                                           Foreground="{DynamicResource PrimaryCtaFgBrush}"
+                                           FontWeight="SemiBold" VerticalAlignment="Center" />
+                            </Button>
+                        </Grid>
+
+                        <!-- Sub-action row inside Hero Card -->
+                        <Grid Margin="0,15,0,0">
+                            <!-- Raycast/Linear-style Ctrl + V keycap hint (clickable to paste) -->
+                            <Button Style="{StaticResource GhostButton}" HorizontalAlignment="Left"
+                                    Padding="4,3" MinHeight="28"
+                                    Command="{Binding PasteAndOptionallyAnalyzeCommand}"
+                                    AutomationProperties.Name="{DynamicResource Home_Paste}">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Border Background="{DynamicResource ControlFillBrush}"
+                                            BorderBrush="{DynamicResource ControlBorderBrush}" BorderThickness="1"
+                                            CornerRadius="4" Padding="6,1.5" VerticalAlignment="Center">
+                                        <TextBlock Text="Ctrl" FontSize="11" FontWeight="Medium"
+                                                   Foreground="{DynamicResource TextSecondaryBrush}" />
+                                    </Border>
+                                    <TextBlock Text="+" FontSize="11" Foreground="{DynamicResource TextTertiaryBrush}"
+                                               Margin="4,0" VerticalAlignment="Center" />
+                                    <Border Background="{DynamicResource ControlFillBrush}"
+                                            BorderBrush="{DynamicResource ControlBorderBrush}" BorderThickness="1"
+                                            CornerRadius="4" Padding="6,1.5" VerticalAlignment="Center">
+                                        <TextBlock Text="V" FontSize="11" FontWeight="Medium"
+                                                   Foreground="{DynamicResource TextSecondaryBrush}" />
+                                    </Border>
+                                    <TextBlock Text="{DynamicResource Home_CtrlVHint}" FontSize="12"
+                                               Foreground="{DynamicResource TextSecondaryBrush}"
+                                               Margin="7,0,0,0" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+
+                            <!-- Tactile Secondary Button for Multiple Links (Batch mode) -->
+                            <Button HorizontalAlignment="Right"
+                                    Padding="11,5" MinHeight="30"
+                                    Command="{Binding ToggleBatchPanelCommand}"
+                                    AutomationProperties.Name="{DynamicResource Home_BatchToggle}">
+                                <Button.Style>
+                                    <Style TargetType="Button" BasedOn="{StaticResource SecondaryButton}">
+                                        <Setter Property="FontSize" Value="12" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsBatchPanelOpen}" Value="True">
+                                                <Setter Property="Background" Value="{DynamicResource AccentSubtleBrush}" />
+                                                <Setter Property="BorderBrush" Value="{DynamicResource AccentSubtleBorderBrush}" />
+                                                <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Button.Style>
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock Text="&#xE710;" Style="{StaticResource GlyphIcon}" FontSize="11"
+                                               Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                               Margin="0,0,7,0" />
+                                    <TextBlock Text="{DynamicResource Home_BatchToggle}" FontSize="12" FontWeight="Medium"
+                                               Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                               VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <!-- Analysis Progress Bar -->
+                <StackPanel Margin="2,12,2,0" Visibility="{Binding IsAnalyzing, Converter={StaticResource BoolToVis}}">
+                    <ProgressBar IsIndeterminate="True" Height="3" />
+                    <TextBlock Text="{DynamicResource Home_Analyzing}" Style="{StaticResource CaptionText}" Margin="0,6,0,0" />
+                </StackPanel>
+
+                <!-- Sleek Platform Icon Strip + "+ 1.700 sites compatíveis" -->
+                <WrapPanel Margin="0,22,0,0" VerticalAlignment="Center">
+                    <!-- YouTube -->
+                    <Button Style="{StaticResource PlatformTileButton}" ToolTip="YouTube" Command="{Binding TogglePlatformsDialogCommand}">
+                        <Border Width="20" Height="15" CornerRadius="4" Background="#3B82F6">
+                            <Path Data="M 0,0 L 6,3.5 L 0,7 Z" Fill="White" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="1,0,0,0" />
+                        </Border>
+                    </Button>
+                    <!-- Instagram -->
+                    <Button Style="{StaticResource PlatformTileButton}" ToolTip="Instagram" Command="{Binding TogglePlatformsDialogCommand}">
+                        <Grid Width="16" Height="16">
+                            <Border BorderBrush="#E15A97" BorderThickness="1.6" CornerRadius="4.5" />
+                            <Ellipse Width="6.5" Height="6.5" Stroke="#E15A97" StrokeThickness="1.5" />
+                            <Ellipse Width="2" Height="2" Fill="#E15A97" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,2.5,2.5,0" />
+                        </Grid>
+                    </Button>
+                    <!-- TikTok -->
+                    <Button Style="{StaticResource PlatformTileButton}" ToolTip="TikTok" Command="{Binding TogglePlatformsDialogCommand}">
+                        <Path Data="M 9,1 V 10.5 A 3,3 0 1 1 6,7.5 V 9.2 A 1.4,1.4 0 1 0 7.4,10.5 V 1 H 9.5 C 9.8,3 11.2,4.2 13,4.4 V 6.2 C 11.5,6.1 10.2,5.4 9,4.4 Z"
+                              Fill="{DynamicResource TextPrimaryBrush}" Width="14" Height="15" Stretch="Uniform" />
+                    </Button>
+                    <!-- Facebook -->
+                    <Button Style="{StaticResource PlatformTileButton}" ToolTip="Facebook" Command="{Binding TogglePlatformsDialogCommand}">
+                        <TextBlock Text="f" FontSize="17" FontWeight="Bold" Foreground="#4F8EF7" Margin="0,-1,0,0" />
+                    </Button>
+                    <!-- X (Twitter) -->
+                    <Button Style="{StaticResource PlatformTileButton}" ToolTip="X (Twitter)" Command="{Binding TogglePlatformsDialogCommand}">
+                        <Path Data="M 1,1 L 6.2,7.8 L 1.2,13.5 H 3 L 7,8.9 L 10.6,13.5 H 14 L 8.5,6.3 L 13.2,1 H 11.4 L 7.7,5.2 L 4.4,1 Z"
+                              Fill="{DynamicResource TextPrimaryBrush}" Width="14" Height="14" Stretch="Uniform" />
+                    </Button>
+                    <!-- Reddit -->
+                    <Button Style="{StaticResource PlatformTileButton}" ToolTip="Reddit" Command="{Binding TogglePlatformsDialogCommand}">
+                        <Ellipse Width="10" Height="10" Fill="#F97316" />
+                    </Button>
+                    <!-- Pinterest -->
+                    <Button Style="{StaticResource PlatformTileButton}" ToolTip="Pinterest" Command="{Binding TogglePlatformsDialogCommand}">
+                        <TextBlock Text="p" FontSize="17" FontWeight="Bold" Foreground="#EF4444" Margin="0,-2,0,0" />
+                    </Button>
+                    <!-- Vimeo -->
+                    <Button Style="{StaticResource PlatformTileButton}" ToolTip="Vimeo" Command="{Binding TogglePlatformsDialogCommand}">
+                        <TextBlock Text="v" FontSize="16" FontWeight="Bold" Foreground="#38BDF8" Margin="0,-1,0,0" />
+                    </Button>
+
+                    <Button Style="{StaticResource GhostButton}" Margin="6,0,0,0" Padding="8,6" VerticalAlignment="Center"
+                            Command="{Binding TogglePlatformsDialogCommand}">
+                        <TextBlock Text="{DynamicResource Home_MoreSites}" FontSize="12.5"
+                                   Foreground="{DynamicResource TextSecondaryBrush}" />
+                    </Button>
+                </WrapPanel>
+
+                <!-- Expandable Batch Links Panel -->
+                <Border Style="{StaticResource SurfacePanel}" Padding="16" Margin="0,16,0,0"
+                        Visibility="{Binding IsBatchPanelOpen, Converter={StaticResource BoolToVis}}">
+                    <StackPanel>
+                        <Grid Margin="0,0,0,10">
+                            <TextBlock Text="{DynamicResource Home_BatchToggle}" Style="{StaticResource SectionHeadingText}" VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding BatchDetectedSummary}" Style="{StaticResource SecondaryText}"
+                                       HorizontalAlignment="Right" VerticalAlignment="Center" />
+                        </Grid>
+
+                        <TextBox Text="{Binding BatchUrlsText, UpdateSourceTrigger=PropertyChanged}"
+                                 Tag="{DynamicResource Home_BatchPlaceholder}"
+                                 AcceptsReturn="True" TextWrapping="NoWrap"
+                                 VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Top"
+                                 MinHeight="96" MaxHeight="180" Padding="12,10"
+                                 AutomationProperties.Name="{DynamicResource Home_BatchPlaceholder}" />
+
+                        <Grid Margin="0,12,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <Button Grid.Column="0" Style="{StaticResource SecondaryButton}"
+                                    Command="{Binding ImportBatchFileCommand}">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="&#xE8E5;" Style="{StaticResource GlyphIcon}" FontSize="13" Margin="0,0,6,0" />
+                                    <TextBlock Text="{DynamicResource Home_BatchImportFile}" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+
+                            <ComboBox Grid.Column="1" Margin="8,0,0,0" MinWidth="156"
+                                      SelectedItem="{Binding BatchMode}">
+                                <ComboBox.ItemsSource>
+                                    <x:Array Type="{x:Type enums:DownloadMode}" xmlns:enums="clr-namespace:UniversalVideoDownloader.Core.Enums;assembly=UniversalVideoDownloader.Core">
+                                        <enums:DownloadMode>QuickMp4</enums:DownloadMode>
+                                        <enums:DownloadMode>Video</enums:DownloadMode>
+                                        <enums:DownloadMode>AudioOnly</enums:DownloadMode>
+                                    </x:Array>
+                                </ComboBox.ItemsSource>
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding Converter={StaticResource EnumLabel}}" />
+                                    </DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
+
+                            <Button Grid.Column="3" Style="{StaticResource PrimaryButton}"
+                                    Command="{Binding EnqueueBatchCommand}"
+                                    IsEnabled="{Binding BatchValidCount, Converter={StaticResource IntGtZeroToBool}}">
+                                <TextBlock Text="{DynamicResource Home_BatchEnqueue}" Foreground="{DynamicResource PrimaryCtaFgBrush}" />
+                            </Button>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <!-- Error Banner with Expandable Technical Details -->
+                <Border Margin="0,16,0,0" Padding="14" CornerRadius="10"
+                        Background="{DynamicResource ErrorBgBrush}"
+                        BorderBrush="{DynamicResource ErrorBrush}" BorderThickness="1"
+                        Visibility="{Binding ErrorMessage, Converter={StaticResource StringToVis}}">
+                    <StackPanel>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="&#xE783;" Style="{StaticResource GlyphIcon}"
+                                       Foreground="{DynamicResource ErrorBrush}" Margin="0,0,10,0" VerticalAlignment="Top" />
+                            <TextBlock Grid.Column="1" Text="{Binding ErrorMessage}" TextWrapping="Wrap"
+                                       FontSize="13" Foreground="{DynamicResource TextPrimaryBrush}" />
+                            <Button Grid.Column="2" Style="{StaticResource GhostButton}" Margin="8,0,0,0"
+                                    Command="{Binding ToggleTechnicalDetailsCommand}"
+                                    Visibility="{Binding ErrorTechnicalDetails, Converter={StaticResource StringToVis}}">
+                                <TextBlock Text="{DynamicResource Action_TechnicalDetails}" FontSize="11.5" />
+                            </Button>
+                        </Grid>
+                        <TextBox Margin="0,10,0,0" IsReadOnly="True" Text="{Binding ErrorTechnicalDetails, Mode=OneWay}"
+                                 TextWrapping="Wrap" FontFamily="Consolas" FontSize="11.5" MaxHeight="120"
+                                 VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Top"
+                                 Visibility="{Binding ShowTechnicalDetails, Converter={StaticResource BoolToVis}}" />
+                    </StackPanel>
+                </Border>
+
+                <!-- Media Analysis Result & Download Configurator -->
+                <Border Style="{StaticResource SurfacePanel}" Padding="18" Margin="0,18,0,0"
+                        Visibility="{Binding HasAnalysisResult, Converter={StaticResource BoolToVis}}">
+                    <StackPanel>
+                        <!-- Media Summary Header -->
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="184" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+
+                            <!-- Thumbnail 16:9 -->
+                            <Border Grid.Column="0" Width="172" Height="97" CornerRadius="7"
+                                    Background="{DynamicResource ControlFillBrush}"
+                                    BorderBrush="{DynamicResource HairlineBorderBrush}" BorderThickness="1"
+                                    HorizontalAlignment="Left" ClipToBounds="True">
+                                <Grid>
+                                    <TextBlock Text="&#xE714;" Style="{StaticResource GlyphIcon}" FontSize="24"
+                                               Foreground="{DynamicResource TextTertiaryBrush}" />
+                                    <Image Source="{Binding PreviewThumbnailPath, Converter={StaticResource FilePathToImg}}"
+                                           Stretch="UniformToFill" />
+                                </Grid>
+                            </Border>
+
+                            <!-- Metadata -->
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding PreviewTitle}" FontSize="15.5" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource TextPrimaryBrush}"
+                                           TextWrapping="Wrap" MaxHeight="44" TextTrimming="CharacterEllipsis" />
+
+                                <WrapPanel Margin="0,6,0,0" VerticalAlignment="Center">
+                                    <Border Padding="7,2" CornerRadius="4" Margin="0,0,8,4"
+                                            Background="{DynamicResource AccentSubtleBrush}">
+                                        <TextBlock Text="{Binding PreviewPlatform}" FontSize="11" FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource AccentBrush}" />
+                                    </Border>
+                                    <TextBlock Text="{Binding PreviewAuthor}" Style="{StaticResource SecondaryText}"
+                                               VerticalAlignment="Center" Margin="0,0,12,4" />
+                                    <TextBlock Style="{StaticResource CaptionText}" VerticalAlignment="Center" Margin="0,0,12,4">
+                                        <Run Text="{DynamicResource Preview_Duration}" /><Run Text=": " /><Run Text="{Binding PreviewDuration}" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                    </TextBlock>
+                                    <TextBlock Style="{StaticResource CaptionText}" VerticalAlignment="Center" Margin="0,0,12,4">
+                                        <Run Text="{DynamicResource Preview_Resolution}" /><Run Text=": " /><Run Text="{Binding PreviewMaxResolution}" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                    </TextBlock>
+                                    <TextBlock Style="{StaticResource CaptionText}" VerticalAlignment="Center" Margin="0,0,0,4">
+                                        <Run Text="{DynamicResource Preview_EstimatedSize}" /><Run Text=": " /><Run Text="{Binding EstimatedSizeText}" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                    </TextBlock>
+                                </WrapPanel>
+                            </StackPanel>
+                        </Grid>
+
+                        <!-- Playlist / Carousel Selectable Items -->
+                        <Border Margin="0,14,0,0" Padding="10" CornerRadius="8"
+                                Background="{DynamicResource InputFillBrush}"
+                                BorderBrush="{DynamicResource HairlineBorderBrush}" BorderThickness="1"
+                                Visibility="{Binding IsCollectionResult, Converter={StaticResource BoolToVis}}">
+                            <StackPanel>
+                                <Grid Margin="0,0,0,8">
+                                    <TextBlock Style="{StaticResource SectionHeadingText}" VerticalAlignment="Center">
+                                        <Run Text="{Binding SelectedCollectionCount, Mode=OneWay}" />
+                                        <Run Text="/" />
+                                        <Run Text="{Binding CollectionItems.Count, Mode=OneWay}" />
+                                    </TextBlock>
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                        <Button Style="{StaticResource GhostButton}" Padding="8,3" MinHeight="24"
+                                                Command="{Binding SelectAllItemsCommand}" Content="{DynamicResource Preview_SelectAll}" />
+                                        <Button Style="{StaticResource GhostButton}" Padding="8,3" MinHeight="24" Margin="4,0,0,0"
+                                                Command="{Binding DeselectAllItemsCommand}" Content="{DynamicResource Preview_SelectNone}" />
+                                    </StackPanel>
+                                </Grid>
+
+                                <ListBox ItemsSource="{Binding CollectionItems}" MaxHeight="185"
+                                         Background="Transparent" BorderThickness="0"
+                                         Foreground="{DynamicResource TextPrimaryBrush}"
+                                         ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                                    <ListBox.ItemContainerStyle>
+                                        <Style TargetType="ListBoxItem">
+                                            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+                                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                            <Setter Property="Padding" Value="4,3" />
+                                            <Setter Property="Template">
+                                                <Setter.Value>
+                                                    <ControlTemplate TargetType="ListBoxItem">
+                                                        <ContentPresenter />
+                                                    </ControlTemplate>
+                                                </Setter.Value>
+                                            </Setter>
+                                        </Style>
+                                    </ListBox.ItemContainerStyle>
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <Grid Margin="0,2">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <CheckBox Grid.Column="0" IsChecked="{Binding IsSelected}" VerticalAlignment="Center" />
+                                                <TextBlock Grid.Column="1" Text="{Binding Title}" TextTrimming="CharacterEllipsis"
+                                                           Foreground="{DynamicResource TextPrimaryBrush}"
+                                                           VerticalAlignment="Center" Margin="6,0,10,0" FontSize="12.5" />
+                                                <Border Grid.Column="2" Padding="5,1" CornerRadius="3" Background="{DynamicResource BadgeNeutralBgBrush}" Margin="0,0,8,0">
+                                                    <TextBlock Text="{Binding KindBadge}" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                                </Border>
+                                                <TextBlock Grid.Column="3" Text="{Binding DurationText}" Style="{StaticResource CaptionText}" VerticalAlignment="Center" />
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Divider -->
+                        <Border Height="1" Background="{DynamicResource HairlineBorderBrush}" Margin="0,16,0,14" />
+
+                        <!-- Output Mode Switcher -->
+                        <Border Background="{DynamicResource InputFillBrush}" CornerRadius="7" Padding="3" HorizontalAlignment="Left" Margin="0,0,0,14">
+                            <StackPanel Orientation="Horizontal">
+                                <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="OutputMode"
+                                             IsChecked="{Binding IsQuickMode, Mode=OneWay}"
+                                             Command="{Binding SetModeCommand}" CommandParameter="QuickMp4"
+                                             Content="{DynamicResource Preview_ModeQuick}" />
+                                <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="OutputMode"
+                                             IsChecked="{Binding IsVideoMode, Mode=OneWay}"
+                                             Command="{Binding SetModeCommand}" CommandParameter="Video"
+                                             Content="{DynamicResource Preview_ModeVideo}" />
+                                <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="OutputMode"
+                                             IsChecked="{Binding IsAudioMode, Mode=OneWay}"
+                                             Command="{Binding SetModeCommand}" CommandParameter="AudioOnly"
+                                             Content="{DynamicResource Preview_ModeAudio}" />
+                                <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="OutputMode"
+                                             IsChecked="{Binding IsImageMode, Mode=OneWay}"
+                                             Command="{Binding SetModeCommand}" CommandParameter="ImageOrCarousel"
+                                             Content="{DynamicResource Preview_ModeMedia}" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Contextual Quality / Format / Codec Selectors -->
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+
+                            <StackPanel Grid.Column="0" Margin="0,0,10,0"
+                                        Visibility="{Binding ShowVideoQualitySelector, Converter={StaticResource BoolToVis}}">
+                                <TextBlock Text="{DynamicResource Preview_Quality}" Style="{StaticResource CaptionText}" Margin="0,0,0,5" />
+                                <ComboBox ItemsSource="{Binding AvailableQualities}" SelectedItem="{Binding SelectedQuality}">
+                                    <ComboBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <TextBlock Text="{Binding Converter={StaticResource EnumLabel}}" />
+                                        </DataTemplate>
+                                    </ComboBox.ItemTemplate>
+                                </ComboBox>
+                            </StackPanel>
+
+                            <StackPanel Grid.Column="1" Margin="0,0,10,0"
+                                        Visibility="{Binding IsVideoMode, Converter={StaticResource BoolToVis}}">
+                                <TextBlock Text="{DynamicResource Preview_Format}" Style="{StaticResource CaptionText}" Margin="0,0,0,5" />
+                                <ComboBox ItemsSource="{Binding VideoContainers}" SelectedItem="{Binding SelectedVideoContainer}">
+                                    <ComboBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <TextBlock Text="{Binding Converter={StaticResource EnumLabel}}" />
+                                        </DataTemplate>
+                                    </ComboBox.ItemTemplate>
+                                </ComboBox>
+                            </StackPanel>
+
+                            <StackPanel Grid.Column="2"
+                                        Visibility="{Binding IsVideoMode, Converter={StaticResource BoolToVis}}">
+                                <TextBlock Text="{DynamicResource Preview_Codec}" Style="{StaticResource CaptionText}" Margin="0,0,0,5" />
+                                <ComboBox ItemsSource="{Binding VideoCodecs}" SelectedItem="{Binding SelectedCodec}">
+                                    <ComboBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <TextBlock Text="{Binding Converter={StaticResource EnumLabel}}" />
+                                        </DataTemplate>
+                                    </ComboBox.ItemTemplate>
+                                </ComboBox>
+                            </StackPanel>
+
+                            <Border Grid.Column="1" Grid.ColumnSpan="2" VerticalAlignment="Bottom" Height="34" Padding="12,0"
+                                    CornerRadius="6" Background="{DynamicResource BadgeNeutralBgBrush}"
+                                    Visibility="{Binding IsQuickMode, Converter={StaticResource BoolToVis}}">
+                                <TextBlock VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}"
+                                           Text="MP4 · H.264 + AAC · Fast-start" />
+                            </Border>
+
+                            <StackPanel Grid.Column="0" Margin="0,0,10,0"
+                                        Visibility="{Binding IsAudioMode, Converter={StaticResource BoolToVis}}">
+                                <TextBlock Text="{DynamicResource Preview_Format}" Style="{StaticResource CaptionText}" Margin="0,0,0,5" />
+                                <ComboBox ItemsSource="{Binding AudioFormats}" SelectedItem="{Binding SelectedAudioFormat}">
+                                    <ComboBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <TextBlock Text="{Binding Converter={StaticResource EnumLabel}}" />
+                                        </DataTemplate>
+                                    </ComboBox.ItemTemplate>
+                                </ComboBox>
+                            </StackPanel>
+
+                            <StackPanel Grid.Column="1" Margin="0,0,10,0"
+                                        Visibility="{Binding IsAudioMode, Converter={StaticResource BoolToVis}}">
+                                <TextBlock Text="{DynamicResource Preview_AudioQuality}" Style="{StaticResource CaptionText}" Margin="0,0,0,5" />
+                                <ComboBox ItemsSource="{Binding AudioBitrates}" SelectedItem="{Binding SelectedAudioBitrate}">
+                                    <ComboBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <TextBlock Text="{Binding Converter={StaticResource EnumLabel}}" />
+                                        </DataTemplate>
+                                    </ComboBox.ItemTemplate>
+                                </ComboBox>
+                            </StackPanel>
+                        </Grid>
+
+                        <!-- Options checkboxes -->
+                        <WrapPanel Margin="0,14,0,0">
+                            <CheckBox IsChecked="{Binding PreferWatermarkFree}" Margin="0,0,16,6"
+                                      Content="{DynamicResource Preview_WatermarkFree}"
+                                      Visibility="{Binding ShowWatermarkFreeOption, Converter={StaticResource BoolToVis}}" />
+                            <CheckBox IsChecked="{Binding DownloadSubtitles}" Margin="0,0,16,6"
+                                      Content="{DynamicResource Preview_Subtitles}"
+                                      Visibility="{Binding IsImageMode, Converter={StaticResource InverseBoolToVis}}" />
+                            <CheckBox IsChecked="{Binding EmbedSubtitles}" Margin="0,0,16,6"
+                                      Content="{DynamicResource Preview_EmbedSubtitles}"
+                                      Visibility="{Binding DownloadSubtitles, Converter={StaticResource BoolToVis}}" />
+                            <CheckBox IsChecked="{Binding DownloadThumbnail}" Margin="0,0,16,6"
+                                      Content="{DynamicResource Preview_Thumbnail}" />
+                            <CheckBox IsChecked="{Binding PreserveMetadata}" Margin="0,0,16,6"
+                                      Content="{DynamicResource Preview_Metadata}" />
+                        </WrapPanel>
+
+                        <!-- Honest Conversion / Remux Status Line -->
+                        <Border Margin="0,10,0,0" Padding="10,7" CornerRadius="6"
+                                Background="{DynamicResource WarningBgBrush}"
+                                Visibility="{Binding RequiresConversion, Converter={StaticResource BoolToVis}}">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="&#xE7BA;" Style="{StaticResource GlyphIcon}" FontSize="12"
+                                           Foreground="{DynamicResource WarningBrush}" Margin="0,0,8,0" />
+                                <TextBlock Text="{Binding ConversionNotice}" FontSize="12" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Border>
+
+                        <TextBlock Margin="2,8,0,0" Text="{Binding ConversionNotice}" Style="{StaticResource CaptionText}"
+                                   Visibility="{Binding RequiresConversion, Converter={StaticResource InverseBoolToVis}}" />
+
+                        <!-- Output Folder & Download CTA Row -->
+                        <Grid Margin="0,16,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="&#xE8B7;" Style="{StaticResource GlyphIcon}" FontSize="13"
+                                           Foreground="{DynamicResource TextTertiaryBrush}" Margin="0,0,6,0" />
+                                <TextBlock Text="{Binding OutputDirectory}" Style="{StaticResource CaptionText}"
+                                           MaxWidth="360" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                                           ToolTip="{Binding OutputDirectory}" />
+                                <Button Style="{StaticResource GhostButton}" Margin="6,0,0,0" Padding="6,2" MinHeight="24"
+                                        Command="{Binding BrowseOutputDirectoryCommand}"
+                                        Content="{DynamicResource Preview_Change}" />
+                            </StackPanel>
+
+                            <Button Grid.Column="1" Style="{StaticResource SecondaryButton}" Margin="8,0,0,0"
+                                    Command="{Binding ClearAnalysisCommand}" Content="{DynamicResource Preview_Clear}" />
+
+                            <Button Grid.Column="2" Style="{StaticResource PrimaryButton}" Margin="8,0,0,0" MinWidth="142"
+                                    Command="{Binding StartDownloadCommand}">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="&#xE896;" Style="{StaticResource GlyphIcon}" FontSize="13"
+                                               Foreground="{DynamicResource PrimaryCtaFgBrush}" Margin="0,0,7,0" />
+                                    <TextBlock Text="{DynamicResource Preview_DownloadNow}"
+                                               Foreground="{DynamicResource PrimaryCtaFgBrush}" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <!-- Recent Downloads Section (Sleek Reference Layout) -->
+                <StackPanel Margin="0,34,0,0" Visibility="{Binding HasAnalysisResult, Converter={StaticResource InverseBoolToVis}}">
+                    <Grid Margin="0,0,0,14">
+                        <TextBlock Text="{DynamicResource Home_RecentDownloads}" FontSize="15.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                        <Button Style="{StaticResource GhostButton}" HorizontalAlignment="Right" Padding="8,4" MinHeight="28"
+                                Command="{Binding ViewAllDownloadsCommand}">
+                            <TextBlock Text="{DynamicResource Home_ViewAll}" FontSize="12.5" Foreground="{DynamicResource TextSecondaryBrush}" />
+                        </Button>
+                    </Grid>
+
+                    <!-- Empty recent hint -->
+                    <Border Style="{StaticResource SurfacePanel}" Padding="20,18"
+                            Visibility="{Binding HasRecentDownloads, Converter={StaticResource InverseBoolToVis}}">
+                        <TextBlock Text="{DynamicResource Home_RecentEmpty}" Style="{StaticResource SecondaryText}" />
+                    </Border>
+
+                    <!-- Real Recent Download Rows -->
+                    <ItemsControl ItemsSource="{Binding RecentDownloads}"
+                                  Visibility="{Binding HasRecentDownloads, Converter={StaticResource BoolToVis}}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Style="{StaticResource SurfacePanel}" Padding="16,13" Margin="0,0,0,12"
+                                        Tag="{Binding DataContext, RelativeSource={RelativeSource AncestorType=UserControl}}">
+                                    <Border.ContextMenu>
+                                        <ContextMenu>
+                                            <MenuItem Header="{DynamicResource Action_OpenFile}"
+                                                      Command="{Binding PlacementTarget.Tag.OpenRecentFileCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                                      CommandParameter="{Binding}" IsEnabled="{Binding FileExists}" />
+                                            <MenuItem Header="{DynamicResource Action_OpenFolder}"
+                                                      Command="{Binding PlacementTarget.Tag.OpenRecentFolderCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                                      CommandParameter="{Binding}" />
+                                            <MenuItem Header="{DynamicResource Action_CopyLink}"
+                                                      Command="{Binding PlacementTarget.Tag.CopyRecentLinkCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                                      CommandParameter="{Binding}" />
+                                            <Separator />
+                                            <MenuItem Header="{DynamicResource Action_DownloadAgain}"
+                                                      Command="{Binding PlacementTarget.Tag.RedownloadRecentCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                                      CommandParameter="{Binding}" />
+                                        </ContextMenu>
+                                    </Border.ContextMenu>
+
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="74" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <!-- Thumbnail -->
+                                        <Border Grid.Column="0" Width="62" Height="36" CornerRadius="6"
+                                                Background="{DynamicResource TileBgBrush}"
+                                                BorderBrush="{DynamicResource HairlineBorderBrush}" BorderThickness="1"
+                                                HorizontalAlignment="Left" ClipToBounds="True">
+                                            <Grid>
+                                                <Border Width="18" Height="13" CornerRadius="3" Background="#3B82F6" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                    <Path Data="M 0,0 L 5,3 L 0,6 Z" Fill="White" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="1,0,0,0" />
+                                                </Border>
+                                                <Image Source="{Binding ThumbnailPath, Converter={StaticResource FilePathToImg}}"
+                                                       Stretch="UniformToFill" />
+                                            </Grid>
+                                        </Border>
+
+                                        <!-- Title + Meta -->
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="2,0,12,0">
+                                            <TextBlock Text="{Binding Title}" FontSize="13.5" FontWeight="Medium"
+                                                       Foreground="{DynamicResource TextPrimaryBrush}"
+                                                       TextTrimming="CharacterEllipsis" ToolTip="{Binding Title}" />
+                                            <TextBlock Text="{Binding MetadataLine}" Style="{StaticResource CaptionText}"
+                                                       Margin="0,2,0,0" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                        </StackPanel>
+
+                                        <!-- Status -->
+                                        <TextBlock Grid.Column="2" Text="{Binding StatusText}" FontSize="12.5" FontWeight="Medium"
+                                                   Foreground="{Binding Status, Converter={StaticResource StatusToBrush}}"
+                                                   VerticalAlignment="Center" Margin="0,0,10,0" />
+
+                                        <!-- Overflow Menu Button (...) -->
+                                        <Button Grid.Column="3" Style="{StaticResource GhostButton}" Padding="7,4" MinHeight="28"
+                                                Click="RecentOverflowButton_OnClick"
+                                                ToolTip="{DynamicResource Action_OpenFolder}">
+                                            <TextBlock Text="&#xE712;" Style="{StaticResource GlyphIcon}" FontSize="14" />
+                                        </Button>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+
+            </StackPanel>
+        </ScrollViewer>
+
+        <!-- Clean Inline Modal Overlay: Verified Platform Compatibility Matrix -->
+        <Grid Background="{DynamicResource OverlayBackdropBrush}"
+              Visibility="{Binding IsPlatformsDialogOpen, Converter={StaticResource BoolToVis}}">
+            <Border Style="{StaticResource SurfacePanel}" Background="{DynamicResource SurfaceElevatedBrush}"
+                    MaxWidth="680" MaxHeight="540" Margin="32" Padding="20">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <StackPanel Grid.Row="0" Margin="0,0,0,12">
+                        <TextBlock Text="{DynamicResource Home_PlatformsDialogTitle}" FontSize="16" FontWeight="SemiBold" />
+                        <TextBlock Text="{DynamicResource Home_PlatformsDialogSubtitle}" Style="{StaticResource SecondaryText}" Margin="0,3,0,0" TextWrapping="Wrap" />
+                    </StackPanel>
+
+                    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                        <ItemsControl ItemsSource="{Binding PriorityPlatforms}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border BorderBrush="{DynamicResource HairlineBorderBrush}" BorderThickness="0,0,0,1" Padding="4,8">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="140" />
+                                                <ColumnDefinition Width="150" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Grid.Column="0" Text="{Binding DisplayName}" FontWeight="SemiBold" FontSize="12.5"
+                                                       Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
+                                            <TextBlock Grid.Column="1" Text="{Binding SupportLevel, Converter={StaticResource EnumLabel}}"
+                                                       Foreground="{Binding SupportLevel, Converter={StaticResource SupportLevelToBrush}}"
+                                                       FontSize="11.5" FontWeight="Medium" VerticalAlignment="Center" />
+                                            <TextBlock Grid.Column="2" Text="{Binding EngineName}" Style="{StaticResource CaptionText}"
+                                                       VerticalAlignment="Center" ToolTip="{Binding CompatibilityNote}" />
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+
+                    <Button Grid.Row="2" Style="{StaticResource SecondaryButton}" HorizontalAlignment="Right" Margin="0,12,0,0"
+                            Command="{Binding TogglePlatformsDialogCommand}" Content="{DynamicResource Action_Close}" />
+                </Grid>
+            </Border>
+        </Grid>
+    </Grid>
+</UserControl>

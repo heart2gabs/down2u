@@ -1,0 +1,184 @@
+<UserControl x:Class="UniversalVideoDownloader.App.Views.HistoryView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             mc:Ignorable="d">
+    <Grid Margin="44,24,44,28">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Header -->
+        <Grid Grid.Row="0" Margin="0,0,0,20">
+            <TextBlock Text="{DynamicResource History_Title}" Style="{StaticResource PageTitleText}" VerticalAlignment="Center" />
+            <Button Style="{StaticResource GhostButton}" HorizontalAlignment="Right" Padding="12,7"
+                    Command="{Binding ClearHistoryCommand}" Content="{DynamicResource History_ClearAll}" />
+        </Grid>
+
+        <!-- Search + Filters + Sort -->
+        <Grid Grid.Row="1" Margin="0,0,0,18">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="192" />
+                <ColumnDefinition Width="166" />
+                <ColumnDefinition Width="158" />
+            </Grid.ColumnDefinitions>
+
+            <TextBox x:Name="SearchBox" Grid.Column="0"
+                     Text="{Binding SearchQuery, UpdateSourceTrigger=PropertyChanged}"
+                     Tag="{DynamicResource History_SearchPlaceholder}"
+                     AutomationProperties.Name="{DynamicResource History_SearchPlaceholder}" />
+
+            <ComboBox Grid.Column="1" Margin="12,0,0,0"
+                      ItemsSource="{Binding PlatformOptions}" SelectedItem="{Binding SelectedPlatform}"
+                      DisplayMemberPath="Label" />
+
+            <ComboBox Grid.Column="2" Margin="12,0,0,0"
+                      ItemsSource="{Binding FormatOptions}" SelectedItem="{Binding SelectedFormat}"
+                      DisplayMemberPath="Label" />
+
+            <ComboBox Grid.Column="3" Margin="12,0,0,0"
+                      ItemsSource="{Binding SortOptions}" SelectedItem="{Binding SelectedSort}"
+                      DisplayMemberPath="Label" />
+        </Grid>
+
+        <!-- Empty State -->
+        <StackPanel Grid.Row="2" VerticalAlignment="Center" HorizontalAlignment="Center"
+                    Visibility="{Binding IsEmpty, Converter={StaticResource BoolToVis}}">
+            <Image Source="pack://application:,,,/Assets/logo-mark.png" Width="48" Height="48"
+                   RenderOptions.BitmapScalingMode="HighQuality" Opacity="0.92" Margin="0,0,0,12" />
+            <TextBlock Text="{DynamicResource History_EmptyTitle}" FontSize="15" FontWeight="SemiBold"
+                       Foreground="{DynamicResource TextPrimaryBrush}" HorizontalAlignment="Center" />
+            <TextBlock Text="{DynamicResource History_EmptySubtitle}" Style="{StaticResource SecondaryText}" HorizontalAlignment="Center" Margin="0,4,0,0" />
+        </StackPanel>
+
+        <!-- History List -->
+        <ListBox Grid.Row="2" ItemsSource="{Binding Entries}"
+                 Background="Transparent" BorderThickness="0"
+                 Foreground="{DynamicResource TextPrimaryBrush}"
+                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                 VirtualizingPanel.IsVirtualizing="True"
+                 VirtualizingPanel.ScrollUnit="Pixel"
+                 Visibility="{Binding IsEmpty, Converter={StaticResource InverseBoolToVis}}">
+            <ListBox.ItemContainerStyle>
+                <Style TargetType="ListBoxItem">
+                    <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                    <Setter Property="Margin" Value="0,0,0,12" />
+                    <Setter Property="Padding" Value="0" />
+                    <Setter Property="Template">
+                        <Setter.Value>
+                            <ControlTemplate TargetType="ListBoxItem">
+                                <ContentPresenter />
+                            </ControlTemplate>
+                        </Setter.Value>
+                    </Setter>
+                </Style>
+            </ListBox.ItemContainerStyle>
+
+            <ListBox.ItemTemplate>
+                <DataTemplate>
+                    <Border Style="{StaticResource SurfacePanel}" Padding="16,13">
+                        <Border.ContextMenu>
+                            <ContextMenu>
+                                <MenuItem Header="{DynamicResource Action_OpenFile}"
+                                          Command="{Binding DataContext.OpenFileCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                          CommandParameter="{Binding}" IsEnabled="{Binding FileExists}" />
+                                <MenuItem Header="{DynamicResource Action_OpenFolder}"
+                                          Command="{Binding DataContext.OpenFolderCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                          CommandParameter="{Binding}" />
+                                <MenuItem Header="{DynamicResource Action_DownloadAgain}"
+                                          Command="{Binding DataContext.RedownloadCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                          CommandParameter="{Binding}" />
+                                <MenuItem Header="{DynamicResource Action_CopyLink}"
+                                          Command="{Binding DataContext.CopyUrlCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                          CommandParameter="{Binding}" />
+                                <Separator />
+                                <MenuItem Header="{DynamicResource Action_Delete}"
+                                          Command="{Binding DataContext.DeleteEntryCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                          CommandParameter="{Binding}" />
+                            </ContextMenu>
+                        </Border.ContextMenu>
+
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="82" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <!-- Thumbnail -->
+                            <Border Grid.Column="0" Width="72" Height="42" CornerRadius="5"
+                                    Background="{DynamicResource ControlFillBrush}"
+                                    BorderBrush="{DynamicResource HairlineBorderBrush}" BorderThickness="1"
+                                    HorizontalAlignment="Left" ClipToBounds="True">
+                                <Grid>
+                                    <TextBlock Text="&#xE714;" Style="{StaticResource GlyphIcon}" FontSize="15"
+                                               Foreground="{DynamicResource TextTertiaryBrush}" />
+                                    <Image Source="{Binding ThumbnailPath, Converter={StaticResource FilePathToImg}}"
+                                           Stretch="UniformToFill" />
+                                </Grid>
+                            </Border>
+
+                            <!-- Info -->
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="2,0,12,0">
+                                <TextBlock Text="{Binding Title}" FontSize="13.5" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource TextPrimaryBrush}"
+                                           TextTrimming="CharacterEllipsis" ToolTip="{Binding Title}" />
+                                <WrapPanel Margin="0,3,0,2">
+                                    <TextBlock Text="{Binding PlatformName}" Style="{StaticResource CaptionText}" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                    <TextBlock Text=" · " Style="{StaticResource CaptionText}" />
+                                    <TextBlock Text="{Binding Resolution}" Style="{StaticResource CaptionText}" />
+                                    <TextBlock Text=" · " Style="{StaticResource CaptionText}" />
+                                    <TextBlock Text="{Binding Format}" Style="{StaticResource CaptionText}" />
+                                    <TextBlock Text=" · " Style="{StaticResource CaptionText}" />
+                                    <TextBlock Text="{Binding SizeText}" Style="{StaticResource CaptionText}" />
+                                    <TextBlock Text=" · " Style="{StaticResource CaptionText}" />
+                                    <TextBlock Text="{Binding DateText}" Style="{StaticResource CaptionText}" />
+                                </WrapPanel>
+                                <TextBlock Text="{Binding FilePath}" Style="{StaticResource CaptionText}"
+                                           TextTrimming="CharacterEllipsis" ToolTip="{Binding FilePath}"
+                                           Visibility="{Binding FileExists, Converter={StaticResource BoolToVis}}" />
+                                <TextBlock Text="{DynamicResource History_FileMissing}" FontSize="11"
+                                           Foreground="{DynamicResource WarningBrush}"
+                                           Visibility="{Binding FileExists, Converter={StaticResource InverseBoolToVis}}" />
+                            </StackPanel>
+
+                            <!-- Actions -->
+                            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Button Style="{StaticResource GhostButton}"
+                                        Command="{Binding DataContext.OpenFileCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                        CommandParameter="{Binding}"
+                                        IsEnabled="{Binding FileExists}"
+                                        ToolTip="{DynamicResource Action_OpenFile}">
+                                    <TextBlock Text="&#xE768;" Style="{StaticResource GlyphIcon}" FontSize="13" />
+                                </Button>
+                                <Button Style="{StaticResource GhostButton}"
+                                        Command="{Binding DataContext.OpenFolderCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                        CommandParameter="{Binding}"
+                                        ToolTip="{DynamicResource Action_OpenFolder}">
+                                    <TextBlock Text="&#xE838;" Style="{StaticResource GlyphIcon}" FontSize="13" />
+                                </Button>
+                                <Button Style="{StaticResource GhostButton}"
+                                        Command="{Binding DataContext.RedownloadCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                        CommandParameter="{Binding}"
+                                        ToolTip="{DynamicResource Action_DownloadAgain}">
+                                    <TextBlock Text="&#xE896;" Style="{StaticResource GlyphIcon}" FontSize="13" />
+                                </Button>
+                                <Button Style="{StaticResource GhostButton}"
+                                        Command="{Binding DataContext.DeleteEntryCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                        CommandParameter="{Binding}"
+                                        ToolTip="{DynamicResource Action_Delete}">
+                                    <TextBlock Text="&#xE74D;" Style="{StaticResource GlyphIcon}" FontSize="13" />
+                                </Button>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+                </DataTemplate>
+            </ListBox.ItemTemplate>
+        </ListBox>
+    </Grid>
+</UserControl>

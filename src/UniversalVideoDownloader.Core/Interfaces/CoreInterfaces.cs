@@ -1,0 +1,104 @@
+using UniversalVideoDownloader.Core.Enums;
+using UniversalVideoDownloader.Core.Models;
+
+namespace UniversalVideoDownloader.Core.Interfaces;
+
+public interface IMediaExtractor
+{
+    string Name { get; }
+    int Priority { get; }
+    bool CanHandle(Uri uri, PlatformDescriptor platform);
+    Task<MediaAnalysisResult?> ExtractAsync(Uri uri, PlatformDescriptor platform, CancellationToken cancellationToken = default);
+}
+
+public interface IMediaAnalysisService
+{
+    Task<MediaAnalysisResult> AnalyzeAsync(string rawUrl, CancellationToken cancellationToken = default);
+}
+
+public interface IDownloadManager
+{
+    event EventHandler<DownloadJob>? JobAdded;
+    event EventHandler<DownloadJob>? JobUpdated;
+    event EventHandler<DownloadJob>? JobRemoved;
+    event EventHandler<DownloadJob>? JobCompleted;
+    event EventHandler<DownloadJob>? JobFailed;
+
+    IReadOnlyList<DownloadJob> GetSnapshot();
+    Task InitializeAndRestoreQueueAsync(CancellationToken cancellationToken = default);
+    Task<DownloadJob> EnqueueAsync(DownloadRequest request, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<DownloadJob>> EnqueueBatchAsync(IEnumerable<DownloadRequest> requests, CancellationToken cancellationToken = default);
+    Task PauseAsync(string jobId);
+    Task ResumeAsync(string jobId);
+    Task CancelAsync(string jobId);
+    Task RetryAsync(string jobId);
+    Task PauseAllAsync();
+    Task ResumeAllAsync();
+    Task RemoveAsync(string jobId);
+    Task ClearCompletedAsync();
+    void ApplySettings(AppSettings settings);
+    Task ShutdownAsync();
+}
+
+public interface IHistoryRepository
+{
+    Task InitializeAsync(CancellationToken cancellationToken = default);
+    Task AddAsync(HistoryEntry entry, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<HistoryEntry>> QueryAsync(
+        string? search = null,
+        string? platformId = null,
+        string? format = null,
+        string sortBy = "date_desc",
+        int limit = 500,
+        CancellationToken cancellationToken = default);
+    Task DeleteAsync(string id, CancellationToken cancellationToken = default);
+    Task ClearAsync(CancellationToken cancellationToken = default);
+}
+
+public interface IDownloadQueueRepository
+{
+    Task InitializeAsync(CancellationToken cancellationToken = default);
+    Task UpsertAsync(DownloadJob job, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<DownloadJob>> LoadAllAsync(CancellationToken cancellationToken = default);
+    Task DeleteAsync(string id, CancellationToken cancellationToken = default);
+    Task DeleteByStatusAsync(DownloadStatus status, CancellationToken cancellationToken = default);
+}
+
+public interface ISettingsService
+{
+    AppSettings Current { get; }
+    event EventHandler<AppSettings>? SettingsChanged;
+    Task<AppSettings> LoadAsync(CancellationToken cancellationToken = default);
+    Task SaveAsync(AppSettings settings, CancellationToken cancellationToken = default);
+    Task<AppSettings> ResetToDefaultsAsync(CancellationToken cancellationToken = default);
+}
+
+public interface IDependencyManager
+{
+    Task<DependencyStatus> GetStatusAsync(CancellationToken cancellationToken = default);
+    Task<DependencyStatus> CheckForUpdatesAsync(CancellationToken cancellationToken = default);
+    Task<bool> EnsureYtDlpAsync(IProgress<(double Percent, string Message)>? progress = null, bool forceUpdate = false, CancellationToken cancellationToken = default);
+    Task<bool> EnsureFfmpegAsync(IProgress<(double Percent, string Message)>? progress = null, bool forceUpdate = false, CancellationToken cancellationToken = default);
+    string ResolveToolsDirectory();
+}
+
+public interface IHardwareAccelerationDetector
+{
+    Task<HardwareEncoderCapabilities> DetectAsync(string ffmpegPath, CancellationToken cancellationToken = default);
+}
+
+public interface IThumbnailCache
+{
+    Task<string?> GetOrDownloadAsync(string? thumbnailUrl, CancellationToken cancellationToken = default);
+    void PruneOldEntries(int maxEntries = 400);
+}
+
+public interface IDiagnosticsLogger
+{
+    string LogDirectory { get; }
+    string CurrentLogFilePath { get; }
+    void Info(string category, string message);
+    void Warn(string category, string message);
+    void Error(string category, string message, Exception? exception = null);
+    Task<string> ReadRecentLogsAsync(int maxLines = 250, CancellationToken cancellationToken = default);
+}

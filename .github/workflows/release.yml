@@ -1,0 +1,62 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  package-windows:
+    name: Build Windows Installer & Portable Packages
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Run unit & infrastructure tests
+        run: dotnet test UniversalVideoDownloader.slnx -c Release --filter "Category!=LiveE2E"
+
+      - name: Install Inno Setup 6
+        shell: pwsh
+        run: |
+          choco install innosetup --no-progress -y
+
+      - name: Build x64/ARM64 portable packages & Windows Setup
+        shell: pwsh
+        run: |
+          powershell -ExecutionPolicy Bypass -File .\installer\build-release.ps1
+          Remove-Item .\dist\_tools_cache, .\dist\staging-win-x64, .\dist\staging-win-arm64 -Recurse -Force -ErrorAction SilentlyContinue
+          $lines = Get-ChildItem .\dist -File | Where-Object { $_.Name -ne "CHECKSUMS.txt" } | Sort-Object Name | ForEach-Object {
+            $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $($_.Name)"
+          }
+          Set-Content -Path .\dist\CHECKSUMS.txt -Value $lines -Encoding UTF8
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: down2u-release-packages
+          path: |
+            dist/*.exe
+            dist/*.zip
+            dist/CHECKSUMS.txt
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/*.exe
+            dist/*.zip
+            dist/CHECKSUMS.txt

@@ -1,0 +1,88 @@
+using System.Drawing;
+using System.Windows;
+using Forms = System.Windows.Forms;
+
+namespace UniversalVideoDownloader.App.Services;
+
+public sealed class TrayIconService : IDisposable
+{
+    private Forms.NotifyIcon? _notifyIcon;
+    private bool _disposed;
+
+    public event EventHandler? OpenRequested;
+    public event EventHandler? PasteAnalyzeRequested;
+    public event EventHandler? PauseAllRequested;
+    public event EventHandler? ResumeAllRequested;
+    public event EventHandler? ExitRequested;
+
+    public void Initialize()
+    {
+        if (_notifyIcon is not null)
+            return;
+
+        Icon? icon = null;
+        try
+        {
+            var streamInfo = Application.GetResourceStream(new Uri("pack://application:,,,/Assets/app.ico"));
+            if (streamInfo is not null)
+                icon = new Icon(streamInfo.Stream);
+        }
+        catch
+        {
+            icon = SystemIcons.Application;
+        }
+
+        _notifyIcon = new Forms.NotifyIcon
+        {
+            Icon = icon ?? SystemIcons.Application,
+            Text = "down2u — From the internet, straight to you.",
+            Visible = true
+        };
+
+        _notifyIcon.DoubleClick += (_, _) => OpenRequested?.Invoke(this, EventArgs.Empty);
+        RebuildMenu();
+        LocalizationService.Instance.LanguageChanged += (_, _) => RebuildMenu();
+    }
+
+    public void RebuildMenu()
+    {
+        if (_notifyIcon is null) return;
+        var loc = LocalizationService.Instance;
+
+        var menu = new Forms.ContextMenuStrip();
+        menu.Items.Add(loc["Tray_Show"], null, (_, _) => OpenRequested?.Invoke(this, EventArgs.Empty));
+        menu.Items.Add(loc["Tray_PasteAnalyze"], null, (_, _) => PasteAnalyzeRequested?.Invoke(this, EventArgs.Empty));
+        menu.Items.Add(new Forms.ToolStripSeparator());
+        menu.Items.Add(loc["Downloads_PauseAll"], null, (_, _) => PauseAllRequested?.Invoke(this, EventArgs.Empty));
+        menu.Items.Add(loc["Downloads_ResumeAll"], null, (_, _) => ResumeAllRequested?.Invoke(this, EventArgs.Empty));
+        menu.Items.Add(new Forms.ToolStripSeparator());
+        menu.Items.Add(loc["Tray_Exit"], null, (_, _) => ExitRequested?.Invoke(this, EventArgs.Empty));
+
+        _notifyIcon.ContextMenuStrip = menu;
+    }
+
+    public void ShowBalloonFallback(string title, string message, Forms.ToolTipIcon icon = Forms.ToolTipIcon.Info)
+    {
+        if (_notifyIcon is null) return;
+        try
+        {
+            _notifyIcon.ShowBalloonTip(3500, title, message, icon);
+        }
+        catch
+        {
+            // Ignore tray balloon issues
+        }
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        if (_notifyIcon is not null)
+        {
+            _notifyIcon.Visible = false;
+            _notifyIcon.Dispose();
+            _notifyIcon = null;
+        }
+    }
+}

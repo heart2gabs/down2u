@@ -1,0 +1,116 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using UniversalVideoDownloader.Core.Interfaces;
+using UniversalVideoDownloader.Core.Models;
+
+namespace UniversalVideoDownloader.Infrastructure.Storage;
+
+public sealed class SettingsService : ISettingsService
+{
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        WriteIndented = true,
+        Converters = { new JsonStringEnumConverter() }
+    };
+
+    private readonly AppPaths _paths;
+    private readonly SemaphoreSlim _ioLock = new(1, 1);
+
+    public AppSettings Current { get; private set; } = AppSettings.CreateDefault();
+    public event EventHandler<AppSettings>? SettingsChanged;
+
+    public SettingsService(AppPaths paths)
+    {
+        _paths = paths;
+    }
+
+    public async Task<AppSettings> LoadAsync(CancellationToken cancellationToken = default)
+    {
+        await _ioLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (File.Exists(_paths.SettingsFilePath))
+            {
+                var json = await File.ReadAllTextAsync(_paths.SettingsFilePath, cancellationToken).ConfigureAwait(false);
+                var loaded = JsonSerializer.Deserialize<AppSettings>(json, JsonOptions);
+                if (loaded is not null)
+                {
+                    Normalize(loaded);
+                    Current = loaded;
+                    return Current;
+                }
+            }
+
+            Current = AppSettings.CreateDefault();
+            Normalize(Current);
+            await SaveInternalAsync(Current, cancellationToken).ConfigureAwait(false);
+            return Current;
+        }
+        catch
+        {
+            Current = AppSettings.CreateDefault();
+            return Current;
+        }
+        finally
+        {
+            _ioLock.Release();
+        }
+    }
+
+    public async Task SaveAsync(AppSettings settings, CancellationToken cancellationToken = default)
+    {
+        Normalize(settings);
+        await _ioLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            Current = settings;
+            await SaveInternalAsync(settings, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _ioLock.Release();
+        }
+
+        SettingsChanged?.Invoke(this, settings);
+    }
+
+    public async Task<AppSettings> ResetToDefaultsAsync(CancellationToken cancellationToken = default)
+    {
+        var defaults = AppSettings.CreateDefault();
+        await SaveAsync(defaults, cancellationToken).ConfigureAwait(false);
+        return defaults;
+    }
+
+    private async Task SaveInternalAsync(AppSettings settings, CancellationToken cancellationToken)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(_paths.SettingsFilePath)!);
+        var tempPath = _paths.SettingsFilePath + ".tmp";
+        var json = JsonSerializer.Serialize(settings, JsonOptions);
+        await File.WriteAllTextAsync(tempPath, json, cancellationToken).ConfigureAwait(false);
+        File.Move(tempPath, _paths.SettingsFilePath, overwrite: true);
+    }
+
+    private static void Normalize(AppSettings s)
+    {
+        if (string.IsNullOrWhiteSpace(s.Language) ||
+            s.Language is not ("pt-BR" or "en-US" or "es-ES"))
+        {
+            s.Language = "pt-BR";
+        }
+
+        if (string.IsNullOrWhiteSpace(s.OutputDirectory))
+            s.OutputDirectory = AppSettings.GetDefaultDownloadsFolder();
+
+        s.MaxConcurrentDownloads = Math.Clamp(s.MaxConcurrentDownloads, 1, 10);
+        s.SpeedLimitKbps = Math.Max(0, s.SpeedLimitKbps);
+        s.AutoRetryAttempts = Math.Clamp(s.AutoRetryAttempts, 0, 5);
+        if (string.IsNullOrWhiteSpace(s.FilenameTemplate))
+            s.FilenameTemplate = "{title}";
+        if (string.IsNullOrWhiteSpace(s.SubtitleLanguages))
+            s.SubtitleLanguages = "pt,en,es";
+        if (string.IsNullOrWhiteSpace(s.AccentColorHex))
+            s.AccentColorHex = "#A7CCF7";
+        s.WindowWidth = Math.Clamp(s.WindowWidth, 860, 3840);
+        s.WindowHeight = Math.Clamp(s.WindowHeight, 580, 2160);
+    }
+}

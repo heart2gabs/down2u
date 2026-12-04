@@ -1,0 +1,369 @@
+using System.Globalization;
+using Microsoft.Data.Sqlite;
+using UniversalVideoDownloader.Core.Enums;
+using UniversalVideoDownloader.Core.Interfaces;
+using UniversalVideoDownloader.Core.Models;
+
+namespace UniversalVideoDownloader.Infrastructure.Storage;
+
+public sealed class SqliteConnectionFactory
+{
+    private readonly string _connectionString;
+
+    public SqliteConnectionFactory(AppPaths paths)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(paths.DatabaseFilePath)!);
+        var builder = new SqliteConnectionStringBuilder
+        {
+            DataSource = paths.DatabaseFilePath,
+            Mode = SqliteOpenMode.ReadWriteCreate,
+            Cache = SqliteCacheMode.Shared
+        };
+        _connectionString = builder.ToString();
+    }
+
+    public async Task<SqliteConnection> OpenAsync(CancellationToken cancellationToken = default)
+    {
+        var conn = new SqliteConnection(_connectionString);
+        await conn.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var pragma = conn.CreateCommand();
+        pragma.CommandText = "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000;";
+        await pragma.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        return conn;
+    }
+}
+
+public sealed class SqliteHistoryRepository : IHistoryRepository
+{
+    private readonly SqliteConnectionFactory _factory;
+
+    public SqliteHistoryRepository(SqliteConnectionFactory factory)
+    {
+        _factory = factory;
+    }
+
+    public async Task InitializeAsync(CancellationToken cancellationToken = default)
+    {
+        await using var conn = await _factory.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            CREATE TABLE IF NOT EXISTS DownloadHistory (
+                Id TEXT PRIMARY KEY,
+                Url TEXT NOT NULL,
+                Title TEXT NOT NULL,
+                Author TEXT NOT NULL DEFAULT '',
+                PlatformId TEXT NOT NULL,
+                PlatformName TEXT NOT NULL,
+                ThumbnailPath TEXT,
+                FilePath TEXT NOT NULL,
+                FileSizeBytes INTEGER NOT NULL DEFAULT 0,
+                Format TEXT NOT NULL DEFAULT '',
+                Resolution TEXT NOT NULL DEFAULT '',
+                DurationSeconds INTEGER,
+                DownloadedAtUtc TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS IX_DownloadHistory_Date ON DownloadHistory(DownloadedAtUtc DESC);
+            CREATE INDEX IF NOT EXISTS IX_DownloadHistory_Platform ON DownloadHistory(PlatformId);
+            """;
+        await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task AddAsync(HistoryEntry entry, CancellationToken cancellationToken = default)
+    {
+        await using var conn = await _factory.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            INSERT OR REPLACE INTO DownloadHistory
+            (Id, Url, Title, Author, PlatformId, PlatformName, ThumbnailPath, FilePath, FileSizeBytes, Format, Resolution, DurationSeconds, DownloadedAtUtc)
+            VALUES
+            ($id, $url, $title, $author, $platformId, $platformName, $thumb, $filePath, $size, $format, $res, $dur, $date);
+            """;
+        cmd.Parameters.AddWithValue("$id", entry.Id);
+        cmd.Parameters.AddWithValue("$url", entry.Url);
+        cmd.Parameters.AddWithValue("$title", entry.Title);
+        cmd.Parameters.AddWithValue("$author", entry.Author ?? string.Empty);
+        cmd.Parameters.AddWithValue("$platformId", entry.PlatformId);
+        cmd.Parameters.AddWithValue("$platformName", entry.PlatformName);
+        cmd.Parameters.AddWithValue("$thumb", (object?)entry.ThumbnailPath ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$filePath", entry.FilePath);
+        cmd.Parameters.AddWithValue("$size", entry.FileSizeBytes);
+        cmd.Parameters.AddWithValue("$format", entry.Format);
+        cmd.Parameters.AddWithValue("$res", entry.Resolution);
+        cmd.Parameters.AddWithValue("$dur", (object?)entry.DurationSeconds ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$date", entry.DownloadedAtUtc.ToString("O", CultureInfo.InvariantCulture));
+        await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<IReadOnlyList<HistoryEntry>> QueryAsync(
+        string? search = null,
+        string? platformId = null,
+        string? format = null,
+        string sortBy = "date_desc",
+        int limit = 500,
+        CancellationToken cancellationToken = default)
+    {
+        await using var conn = await _factory.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+
+        var clauses = new List<string>();
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            clauses.Add("(Title LIKE $search OR Author LIKE $search OR PlatformName LIKE $search OR Url LIKE $search OR FilePath LIKE $search)");
+            cmd.Parameters.AddWithValue("$search", $"%{search.Trim()}%");
+        }
+
+        if (!string.IsNullOrWhiteSpace(platformId) && !platformId.Equals("all", StringComparison.OrdinalIgnoreCase))
+        {
+            clauses.Add("PlatformId = $platformId");
+            cmd.Parameters.AddWithValue("$platformId", platformId);
+        }
+
+        if (!string.IsNullOrWhiteSpace(format) && !format.Equals("all", StringComparison.OrdinalIgnoreCase))
+        {
+            clauses.Add("LOWER(Format) = LOWER($format)");
+            cmd.Parameters.AddWithValue("$format", format);
+        }
+
+        var where = clauses.Count > 0 ? "WHERE " + string.Join(" AND ", clauses) : string.Empty;
+        var orderBy = sortBy switch
+        {
+            "date_asc" => "DownloadedAtUtc ASC",
+            "title_asc" => "Title COLLATE NOCASE ASC",
+            "size_desc" => "FileSizeBytes DESC",
+            _ => "DownloadedAtUtc DESC"
+        };
+
+        cmd.CommandText = $"""
+            SELECT Id, Url, Title, Author, PlatformId, PlatformName, ThumbnailPath, FilePath, FileSizeBytes, Format, Resolution, DurationSeconds, DownloadedAtUtc
+            FROM DownloadHistory
+            {where}
+            ORDER BY {orderBy}
+            LIMIT $limit;
+            """;
+        cmd.Parameters.AddWithValue("$limit", Math.Clamp(limit, 1, 2000));
+
+        var list = new List<HistoryEntry>();
+        await using var reader = await cmd.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            list.Add(new HistoryEntry
+            {
+                Id = reader.GetString(0),
+                Url = reader.GetString(1),
+                Title = reader.GetString(2),
+                Author = reader.GetString(3),
+                PlatformId = reader.GetString(4),
+                PlatformName = reader.GetString(5),
+                ThumbnailPath = reader.IsDBNull(6) ? null : reader.GetString(6),
+                FilePath = reader.GetString(7),
+                FileSizeBytes = reader.GetInt64(8),
+                Format = reader.GetString(9),
+                Resolution = reader.GetString(10),
+                DurationSeconds = reader.IsDBNull(11) ? null : reader.GetInt32(11),
+                DownloadedAtUtc = DateTime.TryParse(reader.GetString(12), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var dt)
+                    ? dt
+                    : DateTime.UtcNow
+            });
+        }
+
+        return list;
+    }
+
+    public async Task DeleteAsync(string id, CancellationToken cancellationToken = default)
+    {
+        await using var conn = await _factory.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "DELETE FROM DownloadHistory WHERE Id = $id;";
+        cmd.Parameters.AddWithValue("$id", id);
+        await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task ClearAsync(CancellationToken cancellationToken = default)
+    {
+        await using var conn = await _factory.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "DELETE FROM DownloadHistory;";
+        await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+}
+
+public sealed class SqliteDownloadQueueRepository : IDownloadQueueRepository
+{
+    private readonly SqliteConnectionFactory _factory;
+
+    public SqliteDownloadQueueRepository(SqliteConnectionFactory factory)
+    {
+        _factory = factory;
+    }
+
+    public async Task InitializeAsync(CancellationToken cancellationToken = default)
+    {
+        await using var conn = await _factory.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            CREATE TABLE IF NOT EXISTS DownloadQueue (
+                Id TEXT PRIMARY KEY,
+                Url TEXT NOT NULL,
+                Title TEXT NOT NULL,
+                Author TEXT NOT NULL DEFAULT '',
+                PlatformId TEXT NOT NULL,
+                PlatformName TEXT NOT NULL,
+                ThumbnailUrl TEXT,
+                LocalThumbnailPath TEXT,
+                FileName TEXT NOT NULL,
+                OutputFilePath TEXT,
+                QualityLabel TEXT NOT NULL DEFAULT '',
+                FormatLabel TEXT NOT NULL DEFAULT '',
+                CodecLabel TEXT NOT NULL DEFAULT '',
+                Status TEXT NOT NULL,
+                ProgressPercent REAL NOT NULL DEFAULT 0,
+                DownloadedBytes INTEGER NOT NULL DEFAULT 0,
+                TotalBytes INTEGER,
+                RequiresConversion INTEGER NOT NULL DEFAULT 0,
+                ErrorKind TEXT NOT NULL DEFAULT 'None',
+                ErrorMessage TEXT,
+                ErrorTechnicalDetails TEXT,
+                RetryCount INTEGER NOT NULL DEFAULT 0,
+                CreatedAtUtc TEXT NOT NULL,
+                UpdatedAtUtc TEXT NOT NULL,
+                CompletedAtUtc TEXT,
+                RequestJson TEXT NOT NULL
+            );
+            """;
+        await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task UpsertAsync(DownloadJob job, CancellationToken cancellationToken = default)
+    {
+        await using var conn = await _factory.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO DownloadQueue
+            (Id, Url, Title, Author, PlatformId, PlatformName, ThumbnailUrl, LocalThumbnailPath, FileName, OutputFilePath,
+             QualityLabel, FormatLabel, CodecLabel, Status, ProgressPercent, DownloadedBytes, TotalBytes, RequiresConversion,
+             ErrorKind, ErrorMessage, ErrorTechnicalDetails, RetryCount, CreatedAtUtc, UpdatedAtUtc, CompletedAtUtc, RequestJson)
+            VALUES
+            ($id, $url, $title, $author, $pid, $pname, $turl, $tlocal, $fname, $opath,
+             $qlabel, $flabel, $clabel, $status, $prog, $dlbytes, $totbytes, $reqconv,
+             $ekind, $emsg, $etech, $retries, $created, $updated, $completed, $reqjson)
+            ON CONFLICT(Id) DO UPDATE SET
+                Title = excluded.Title,
+                Author = excluded.Author,
+                LocalThumbnailPath = excluded.LocalThumbnailPath,
+                FileName = excluded.FileName,
+                OutputFilePath = excluded.OutputFilePath,
+                QualityLabel = excluded.QualityLabel,
+                FormatLabel = excluded.FormatLabel,
+                CodecLabel = excluded.CodecLabel,
+                Status = excluded.Status,
+                ProgressPercent = excluded.ProgressPercent,
+                DownloadedBytes = excluded.DownloadedBytes,
+                TotalBytes = excluded.TotalBytes,
+                RequiresConversion = excluded.RequiresConversion,
+                ErrorKind = excluded.ErrorKind,
+                ErrorMessage = excluded.ErrorMessage,
+                ErrorTechnicalDetails = excluded.ErrorTechnicalDetails,
+                RetryCount = excluded.RetryCount,
+                UpdatedAtUtc = excluded.UpdatedAtUtc,
+                CompletedAtUtc = excluded.CompletedAtUtc,
+                RequestJson = excluded.RequestJson;
+            """;
+
+        cmd.Parameters.AddWithValue("$id", job.Id);
+        cmd.Parameters.AddWithValue("$url", job.Url);
+        cmd.Parameters.AddWithValue("$title", job.Title);
+        cmd.Parameters.AddWithValue("$author", job.Author ?? string.Empty);
+        cmd.Parameters.AddWithValue("$pid", job.PlatformId);
+        cmd.Parameters.AddWithValue("$pname", job.PlatformName);
+        cmd.Parameters.AddWithValue("$turl", (object?)job.ThumbnailUrl ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$tlocal", (object?)job.LocalThumbnailPath ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$fname", job.FileName);
+        cmd.Parameters.AddWithValue("$opath", (object?)job.OutputFilePath ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$qlabel", job.QualityLabel);
+        cmd.Parameters.AddWithValue("$flabel", job.FormatLabel);
+        cmd.Parameters.AddWithValue("$clabel", job.CodecLabel);
+        cmd.Parameters.AddWithValue("$status", job.Status.ToString());
+        cmd.Parameters.AddWithValue("$prog", job.ProgressPercent);
+        cmd.Parameters.AddWithValue("$dlbytes", job.DownloadedBytes);
+        cmd.Parameters.AddWithValue("$totbytes", (object?)job.TotalBytes ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$reqconv", job.RequiresConversion ? 1 : 0);
+        cmd.Parameters.AddWithValue("$ekind", job.ErrorKind.ToString());
+        cmd.Parameters.AddWithValue("$emsg", (object?)job.ErrorMessage ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$etech", (object?)job.ErrorTechnicalDetails ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$retries", job.RetryCount);
+        cmd.Parameters.AddWithValue("$created", job.CreatedAtUtc.ToString("O", CultureInfo.InvariantCulture));
+        cmd.Parameters.AddWithValue("$updated", job.UpdatedAtUtc.ToString("O", CultureInfo.InvariantCulture));
+        cmd.Parameters.AddWithValue("$completed", job.CompletedAtUtc.HasValue ? job.CompletedAtUtc.Value.ToString("O", CultureInfo.InvariantCulture) : DBNull.Value);
+        cmd.Parameters.AddWithValue("$reqjson", job.RequestJson);
+
+        await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<IReadOnlyList<DownloadJob>> LoadAllAsync(CancellationToken cancellationToken = default)
+    {
+        await using var conn = await _factory.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT * FROM DownloadQueue ORDER BY CreatedAtUtc DESC;";
+
+        var list = new List<DownloadJob>();
+        await using var reader = await cmd.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            _ = Enum.TryParse<DownloadStatus>(reader.GetString(13), out var status);
+            _ = Enum.TryParse<DownloadErrorKind>(reader.GetString(18), out var errorKind);
+
+            list.Add(new DownloadJob
+            {
+                Id = reader.GetString(0),
+                Url = reader.GetString(1),
+                Title = reader.GetString(2),
+                Author = reader.GetString(3),
+                PlatformId = reader.GetString(4),
+                PlatformName = reader.GetString(5),
+                ThumbnailUrl = reader.IsDBNull(6) ? null : reader.GetString(6),
+                LocalThumbnailPath = reader.IsDBNull(7) ? null : reader.GetString(7),
+                FileName = reader.GetString(8),
+                OutputFilePath = reader.IsDBNull(9) ? null : reader.GetString(9),
+                QualityLabel = reader.GetString(10),
+                FormatLabel = reader.GetString(11),
+                CodecLabel = reader.GetString(12),
+                Status = status,
+                ProgressPercent = reader.GetDouble(14),
+                DownloadedBytes = reader.GetInt64(15),
+                TotalBytes = reader.IsDBNull(16) ? null : reader.GetInt64(16),
+                RequiresConversion = reader.GetInt32(17) == 1,
+                ErrorKind = errorKind,
+                ErrorMessage = reader.IsDBNull(19) ? null : reader.GetString(19),
+                ErrorTechnicalDetails = reader.IsDBNull(20) ? null : reader.GetString(20),
+                RetryCount = reader.GetInt32(21),
+                CreatedAtUtc = ParseDate(reader.GetString(22)),
+                UpdatedAtUtc = ParseDate(reader.GetString(23)),
+                CompletedAtUtc = reader.IsDBNull(24) ? null : ParseDate(reader.GetString(24)),
+                RequestJson = reader.GetString(25)
+            });
+        }
+
+        return list;
+    }
+
+    public async Task DeleteAsync(string id, CancellationToken cancellationToken = default)
+    {
+        await using var conn = await _factory.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "DELETE FROM DownloadQueue WHERE Id = $id;";
+        cmd.Parameters.AddWithValue("$id", id);
+        await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task DeleteByStatusAsync(DownloadStatus status, CancellationToken cancellationToken = default)
+    {
+        await using var conn = await _factory.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "DELETE FROM DownloadQueue WHERE Status = $status;";
+        cmd.Parameters.AddWithValue("$status", status.ToString());
+        await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private static DateTime ParseDate(string raw) =>
+        DateTime.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var dt) ? dt : DateTime.UtcNow;
+}

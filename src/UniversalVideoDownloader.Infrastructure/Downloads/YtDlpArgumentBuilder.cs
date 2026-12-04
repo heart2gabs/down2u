@@ -1,0 +1,241 @@
+using UniversalVideoDownloader.Core.Enums;
+using UniversalVideoDownloader.Core.Models;
+using UniversalVideoDownloader.Core.Services;
+
+namespace UniversalVideoDownloader.Infrastructure.Downloads;
+
+public static class YtDlpArgumentBuilder
+{
+    public const string ProgressPrefix = "UVD_PROG|";
+    public const string PostProcessPrefix = "UVD_PP|";
+    public const string FinalFilePrefix = "UVD_FILE|";
+
+    public static IReadOnlyList<string> BuildArguments(
+        DownloadRequest request,
+        string outputTemplateWithoutExt,
+        string? ffmpegDirectory,
+        HardwareEncoderCapabilities? hwCaps,
+        string conversionPreset,
+        bool preferRemuxOverRecode)
+    {
+        var args = new List<string>
+        {
+            "--newline",
+            "--progress",
+            "--no-color",
+            "--no-warnings",
+            "--no-playlist",
+            "--continue",
+            "--windows-filenames",
+            "--retries", "5",
+            "--fragment-retries", "5",
+            "--socket-timeout", "25",
+            "--progress-delta", "0.25",
+            "--progress-template", $"download:{ProgressPrefix}%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s|%(progress._percent_str)s",
+            "--progress-template", $"postprocess:{PostProcessPrefix}%(progress.status)s|%(progress.postprocessor)s",
+            "--print", $"after_move:{FinalFilePrefix}%(filepath)s",
+            "-o", $"{outputTemplateWithoutExt}.%(ext)s"
+        };
+
+        if (!string.IsNullOrWhiteSpace(ffmpegDirectory) && Directory.Exists(ffmpegDirectory))
+        {
+            args.Add("--ffmpeg-location");
+            args.Add(ffmpegDirectory);
+        }
+
+        if (request.DuplicatePolicy == DuplicateFilePolicy.Overwrite)
+        {
+            args.Add("--force-overwrites");
+        }
+        else
+        {
+            args.Add("--no-overwrites");
+        }
+
+        if (request.SpeedLimitKbps > 0)
+        {
+            args.Add("--limit-rate");
+            args.Add($"{request.SpeedLimitKbps}K");
+        }
+
+        var selector = !string.IsNullOrWhiteSpace(request.FormatSelectorOverride)
+            ? request.FormatSelectorOverride
+            : FormatSelectionEngine.Evaluate(
+                request.Mode,
+                request.VideoQuality,
+                request.VideoContainer,
+                request.AudioFormat,
+                request.AudioBitrate,
+                request.CodecPreference,
+                request.PreferWatermarkFree,
+                preferRemuxOverRecode,
+                availableFormats: null).FormatSelector;
+
+        args.Add("-f");
+        args.Add(selector);
+
+        if (request.Mode == DownloadMode.AudioOnly)
+        {
+            var audioExt = request.AudioFormat switch
+            {
+                AudioFormat.Ogg => "vorbis",
+                _ => request.AudioFormat.ToString().ToLowerInvariant()
+            };
+
+            args.Add("--extract-audio");
+            args.Add("--audio-format");
+            args.Add(audioExt);
+            args.Add("--audio-quality");
+            args.Add(request.AudioBitrate == AudioBitrate.Original ? "0" : $"{(int)request.AudioBitrate}K");
+        }
+        else if (request.Mode == DownloadMode.QuickMp4)
+        {
+            args.Add("--merge-output-format");
+            args.Add("mp4");
+
+            if (request.RequiresConversion)
+            {
+                args.Add("--recode-video");
+                args.Add("mp4");
+                var videoEncoderArgs = BuildFfmpegVideoEncoderArgs(
+                    VideoCodecPreference.H264,
+                    request.HardwareAcceleration,
+                    hwCaps,
+                    conversionPreset);
+                args.Add("--postprocessor-args");
+                args.Add($"VideoConvertor:{videoEncoderArgs} -c:a aac -b:a 192k -movflags +faststart");
+            }
+            else
+            {
+                args.Add("--remux-video");
+                args.Add("mp4");
+                args.Add("--postprocessor-args");
+                args.Add("Merger:-movflags +faststart");
+            }
+        }
+        else if (request.Mode == DownloadMode.Video)
+        {
+            var targetExt = request.VideoContainer.ToString().ToLowerInvariant();
+            args.Add("--merge-output-format");
+            args.Add(targetExt);
+
+            if (request.RequiresConversion)
+            {
+                args.Add("--recode-video");
+                args.Add(targetExt);
+
+                var codecForEncode = request.CodecPreference != VideoCodecPreference.Auto
+                    ? request.CodecPreference
+                    : request.VideoContainer == VideoContainer.WebM ? VideoCodecPreference.Vp9 : VideoCodecPreference.H264;
+
+                var videoEncoderArgs = BuildFfmpegVideoEncoderArgs(
+                    codecForEncode,
+                    request.HardwareAcceleration,
+                    hwCaps,
+                    conversionPreset);
+
+                var audioEncoder = request.VideoContainer == VideoContainer.WebM ? "-c:a libopus -b:a 160k" : "-c:a aac -b:a 192k";
+                var extra = request.VideoContainer is VideoContainer.Mp4 or VideoContainer.Mov ? " -movflags +faststart" : string.Empty;
+                args.Add("--postprocessor-args");
+                args.Add($"VideoConvertor:{videoEncoderArgs} {audioEncoder}{extra}");
+            }
+            else if (preferRemuxOverRecode)
+            {
+                args.Add("--remux-video");
+                args.Add(targetExt);
+            }
+        }
+
+        if (request.DownloadSubtitles)
+        {
+            args.Add("--write-subs");
+            args.Add("--write-auto-subs");
+            args.Add("--sub-langs");
+            args.Add(string.IsNullOrWhiteSpace(request.SubtitleLanguages) ? "pt,en,es" : request.SubtitleLanguages.Trim());
+
+            if (request.EmbedSubtitles &&
+                request.Mode != DownloadMode.AudioOnly &&
+                request.VideoContainer is VideoContainer.Mp4 or VideoContainer.Mkv or VideoContainer.WebM)
+            {
+                args.Add("--embed-subs");
+            }
+        }
+
+        if (request.DownloadThumbnail)
+        {
+            args.Add("--write-thumbnail");
+        }
+
+        if (request.PreserveMetadata)
+        {
+            args.Add("--embed-metadata");
+        }
+
+        // Security barrier: stop option parsing before passing user URL
+        args.Add("--");
+        args.Add(request.Url);
+
+        return args;
+    }
+
+    public static string BuildFfmpegVideoEncoderArgs(
+        VideoCodecPreference codec,
+        HardwareAccelerationMode requestedMode,
+        HardwareEncoderCapabilities? hwCaps,
+        string preset)
+    {
+        var effectiveMode = ResolveHardwareMode(requestedMode, hwCaps);
+        var normalizedPreset = preset is "fast" or "medium" or "slow" ? preset : "medium";
+
+        if (codec == VideoCodecPreference.H264)
+        {
+            return effectiveMode switch
+            {
+                HardwareAccelerationMode.NvidiaNvenc => "-c:v h264_nvenc -preset p4 -cq 20 -pix_fmt yuv420p",
+                HardwareAccelerationMode.AmdAmf => "-c:v h264_amf -quality balanced -pix_fmt yuv420p",
+                HardwareAccelerationMode.IntelQsv => "-c:v h264_qsv -global_quality 21 -pix_fmt yuv420p",
+                _ => $"-c:v libx264 -preset {normalizedPreset} -crf 20 -pix_fmt yuv420p"
+            };
+        }
+
+        if (codec == VideoCodecPreference.H265)
+        {
+            return effectiveMode switch
+            {
+                HardwareAccelerationMode.NvidiaNvenc => "-c:v hevc_nvenc -preset p4 -cq 23 -tag:v hvc1",
+                HardwareAccelerationMode.AmdAmf => "-c:v hevc_amf -quality balanced -tag:v hvc1",
+                HardwareAccelerationMode.IntelQsv => "-c:v hevc_qsv -global_quality 23 -tag:v hvc1",
+                _ => $"-c:v libx265 -preset {normalizedPreset} -crf 23 -tag:v hvc1"
+            };
+        }
+
+        if (codec == VideoCodecPreference.Vp9)
+        {
+            return "-c:v libvpx-vp9 -crf 30 -b:v 0 -row-mt 1";
+        }
+
+        if (codec == VideoCodecPreference.Av1)
+        {
+            return "-c:v libsvtav1 -crf 30 -preset 6";
+        }
+
+        return $"-c:v libx264 -preset {normalizedPreset} -crf 20 -pix_fmt yuv420p";
+    }
+
+    private static HardwareAccelerationMode ResolveHardwareMode(
+        HardwareAccelerationMode requested,
+        HardwareEncoderCapabilities? caps)
+    {
+        if (caps is null || requested == HardwareAccelerationMode.CpuOnly)
+            return HardwareAccelerationMode.CpuOnly;
+
+        return requested switch
+        {
+            HardwareAccelerationMode.NvidiaNvenc => caps.HasNvidiaNvenc ? HardwareAccelerationMode.NvidiaNvenc : HardwareAccelerationMode.CpuOnly,
+            HardwareAccelerationMode.AmdAmf => caps.HasAmdAmf ? HardwareAccelerationMode.AmdAmf : HardwareAccelerationMode.CpuOnly,
+            HardwareAccelerationMode.IntelQsv => caps.HasIntelQsv ? HardwareAccelerationMode.IntelQsv : HardwareAccelerationMode.CpuOnly,
+            HardwareAccelerationMode.Auto => caps.RecommendedMode,
+            _ => HardwareAccelerationMode.CpuOnly
+        };
+    }
+}

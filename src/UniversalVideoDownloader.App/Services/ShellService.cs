@@ -1,0 +1,169 @@
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Windows;
+using Microsoft.Win32;
+
+namespace UniversalVideoDownloader.App.Services;
+
+public sealed class ShellService
+{
+    private readonly ClipboardMonitorService _clipboardMonitor;
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern int SHParseDisplayName(string pszName, IntPtr pbc, out IntPtr ppidl, uint sfgaoIn, out uint psfgaoOut);
+
+    [DllImport("shell32.dll")]
+    private static extern int SHOpenFolderAndSelectItems(IntPtr pidlFolder, uint cidl, IntPtr[] apidl, uint dwFlags);
+
+    [DllImport("ole32.dll")]
+    private static extern void CoTaskMemFree(IntPtr pv);
+
+    public ShellService(ClipboardMonitorService clipboardMonitor)
+    {
+        _clipboardMonitor = clipboardMonitor;
+    }
+
+    public void OpenFile(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+            return;
+
+        try
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = path,
+                UseShellExecute = true
+            });
+        }
+        catch
+        {
+            // Ignore OS association failures
+        }
+    }
+
+    public void OpenInExplorer(string? fileOrFolderPath)
+    {
+        if (string.IsNullOrWhiteSpace(fileOrFolderPath))
+            return;
+
+        try
+        {
+            var fullPath = Path.GetFullPath(fileOrFolderPath);
+
+            if (File.Exists(fullPath))
+            {
+                // Native Win32 SHOpenFolderAndSelectItems handles accents, spaces, commas, and reuses open Explorer windows reliably
+                if (TryRevealFileWithShellApi(fullPath))
+                    return;
+
+                // Clean fallback using raw Arguments (never ArgumentList, which double-escapes quotes for explorer.exe)
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = "explorer.exe",
+                    Arguments = $"/select,\"{fullPath}\"",
+                    UseShellExecute = true
+                });
+                return;
+            }
+
+            var dir = Directory.Exists(fullPath)
+                ? fullPath
+                : Path.GetDirectoryName(fullPath);
+
+            if (!string.IsNullOrWhiteSpace(dir) && Directory.Exists(dir))
+            {
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = dir,
+                    UseShellExecute = true
+                });
+            }
+        }
+        catch
+        {
+            // Ignore shell failure
+        }
+    }
+
+    private static bool TryRevealFileWithShellApi(string fullFilePath)
+    {
+        IntPtr folderPidl = IntPtr.Zero;
+        IntPtr filePidl = IntPtr.Zero;
+        try
+        {
+            var folder = Path.GetDirectoryName(fullFilePath);
+            if (string.IsNullOrWhiteSpace(folder))
+                return false;
+
+            if (SHParseDisplayName(folder, IntPtr.Zero, out folderPidl, 0, out _) != 0 || folderPidl == IntPtr.Zero)
+                return false;
+
+            if (SHParseDisplayName(fullFilePath, IntPtr.Zero, out filePidl, 0, out _) != 0 || filePidl == IntPtr.Zero)
+                return false;
+
+            return SHOpenFolderAndSelectItems(folderPidl, 1, [filePidl], 0) == 0;
+        }
+        catch
+        {
+            return false;
+        }
+        finally
+        {
+            if (filePidl != IntPtr.Zero) CoTaskMemFree(filePidl);
+            if (folderPidl != IntPtr.Zero) CoTaskMemFree(folderPidl);
+        }
+    }
+
+    public void CopyTextSafely(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return;
+        try
+        {
+            _clipboardMonitor.SuppressNextCopy(text);
+            Clipboard.SetText(text);
+        }
+        catch
+        {
+            // Clipboard locked transiently
+        }
+    }
+
+    public string? GetClipboardText()
+    {
+        try
+        {
+            return Clipboard.ContainsText() ? Clipboard.GetText() : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    public string? PickFolder(string? initialDirectory, string title)
+    {
+        var dialog = new OpenFolderDialog
+        {
+            Title = title,
+            InitialDirectory = !string.IsNullOrWhiteSpace(initialDirectory) && Directory.Exists(initialDirectory)
+                ? initialDirectory
+                : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)
+        };
+
+        return dialog.ShowDialog() == true ? dialog.FolderName : null;
+    }
+
+    public string? PickTextFile(string title)
+    {
+        var dialog = new OpenFileDialog
+        {
+            Title = title,
+            Filter = "Text files (*.txt;*.url)|*.txt;*.url|All files (*.*)|*.*",
+            CheckFileExists = true
+        };
+
+        return dialog.ShowDialog() == true ? dialog.FileName : null;
+    }
+}

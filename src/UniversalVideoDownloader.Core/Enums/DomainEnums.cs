@@ -1,0 +1,133 @@
+namespace UniversalVideoDownloader.Core.Enums;
+
+public enum MediaKind
+{
+    Video,
+    Audio,
+    Image,
+    Gif,
+    Carousel,
+    Playlist
+}
+
+public enum DownloadMode
+{
+    QuickMp4,
+    Video,
+    AudioOnly,
+    ImageOrCarousel
+}
+
+public enum VideoQualityPreset
+{
+    Best = 0,
+    Uhd8K = 4320,
+    Uhd4K = 2160,
+    Qhd1440p = 1440,
+    Fhd1080p = 1080,
+    Hd720p = 720,
+    Sd480p = 480,
+    Low360p = 360,
+    Low240p = 240
+}
+
+public enum VideoContainer
+{
+    Mp4,
+    Mkv,
+    WebM,
+    Mov,
+    Avi
+}
+
+public enum AudioFormat
+{
+    Mp3,
+    M4a,
+    Aac,
+    Wav,
+    Flac,
+    Ogg,
+    Opus
+}
+
+public enum AudioBitrate
+{
+    Original = 0,
+    Kbps320 = 320,
+    Kbps256 = 256,
+    Kbps192 = 192,
+    Kbps128 = 128
+}
+
+public enum VideoCodecPreference
+{
+    Auto,
+    H264,
+    H265,
+    Av1,
+    Vp9
+}
+
+public enum DownloadStatus
+{
+    Queued,
+    Analyzing,
+    Downloading,
+    Merging,
+    Converting,
+    Paused,
+    Completed,
+    Failed,
+    Cancelled
+}
+
+public enum DuplicateFilePolicy
+{
+    AutoRename,
+    Skip,
+    Overwrite
+}
+
+public enum AppThemeMode
+{
+    System,
+    Light,
+    Dark
+}
+
+public enum HardwareAccelerationMode
+{
+    Auto,
+    NvidiaNvenc,
+    AmdAmf,
+    IntelQsv,
+    CpuOnly
+}
+
+public enum PlatformSupportLevel
+{
+    Verified,
+    VerifiedWithLimits,
+    PublicExtractor,
+    YtDlpGeneric
+}
+
+public enum DownloadErrorKind
+{
+    None,
+    InvalidUrl,
+    UnsupportedPlatform,
+    MediaUnavailable,
+    PrivateOrProtected,
+    AccessRestricted,
+    NetworkFailure,
+    ConversionFailure,
+    InsufficientDiskSpace,
+    DuplicateFile,
+    OutdatedDependencies,
+    RateLimited,
+    QualityUnavailable,
+    Interrupted,
+    Unknown
+}

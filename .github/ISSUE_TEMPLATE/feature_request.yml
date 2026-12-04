@@ -1,0 +1,23 @@
+name: Feature Request
+description: Suggest an improvement, new public extractor, or UI enhancement
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Note:** down2u strictly supports public or authorized media only and will never include DRM bypass, paywall circumvention, or credential scraping.
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: Describe the feature
+      description: What problem does this solve, and how should it work?
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Additional context or mockups (optional)
+      description: Screenshots, links to public APIs, or UX references.

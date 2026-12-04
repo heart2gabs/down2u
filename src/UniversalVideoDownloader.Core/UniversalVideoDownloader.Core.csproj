@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>UniversalVideoDownloader.Core</RootNamespace>
+    <AssemblyName>UniversalVideoDownloader.Core</AssemblyName>
+  </PropertyGroup>
+</Project>

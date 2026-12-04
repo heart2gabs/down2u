@@ -1,0 +1,178 @@
+<Window x:Class="UniversalVideoDownloader.App.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:views="clr-namespace:UniversalVideoDownloader.App.Views"
+        Title="{DynamicResource App_Title}"
+        Icon="Assets/app.ico"
+        Width="1160" Height="750"
+        MinWidth="860" MinHeight="580"
+        AllowDrop="True"
+        Background="{DynamicResource WindowFallbackBackgroundBrush}"
+        Foreground="{DynamicResource TextPrimaryBrush}"
+        FontFamily="{StaticResource AppFontFamily}"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
+        PreviewKeyDown="MainWindow_OnPreviewKeyDown"
+        DragEnter="MainWindow_OnDragEnter"
+        DragLeave="MainWindow_OnDragLeave"
+        Drop="MainWindow_OnDrop"
+        SizeChanged="MainWindow_OnSizeChanged"
+        StateChanged="MainWindow_OnStateChanged"
+        Closing="MainWindow_OnClosing">
+
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="42"
+                      CornerRadius="0"
+                      GlassFrameThickness="-1"
+                      ResizeBorderThickness="6"
+                      UseAeroCaptionButtons="True" />
+    </WindowChrome.WindowChrome>
+
+    <Window.TaskbarItemInfo>
+        <TaskbarItemInfo ProgressState="{Binding Downloads.TaskbarProgressState}"
+                         ProgressValue="{Binding Downloads.TaskbarProgressValue}" />
+    </Window.TaskbarItemInfo>
+
+    <!-- Seamless Unified Shell: Sidebar & Canvas run edge-to-edge from top to bottom with zero horizontal title-bar seam -->
+    <Grid x:Name="RootLayout">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition x:Name="SidebarColumn" Width="256" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+
+        <!-- Unified Full-Height Sidebar -->
+        <Border Grid.Column="0" Background="{DynamicResource SidebarBackgroundBrush}"
+                BorderBrush="{DynamicResource ShellDividerBrush}" BorderThickness="0,0,1,0">
+            <Grid Margin="0,0,0,16">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <!-- Blended Brand Header inside top of Sidebar (frameless glyph aligned cleanly with title + slogan) -->
+                <Grid Grid.Row="0" Margin="15,18,14,24" VerticalAlignment="Center">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Image Grid.Column="0" Source="pack://application:,,,/Assets/logo-mark.png" Width="34" Height="34"
+                           RenderOptions.BitmapScalingMode="HighQuality" VerticalAlignment="Center" />
+                    <StackPanel Grid.Column="1" Margin="11,0,0,0" VerticalAlignment="Center"
+                                Visibility="{Binding IsCompactSidebar, Converter={StaticResource InverseBoolToVis}}">
+                        <TextBlock Text="{DynamicResource App_Title}" FontSize="16" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextPrimaryBrush}" LineHeight="19" />
+                        <TextBlock Text="{DynamicResource App_Slogan}" FontSize="10"
+                                   Foreground="{DynamicResource TextTertiaryBrush}" Margin="0,2,0,0"
+                                   TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                </Grid>
+
+                <!-- Primary Navigation -->
+                <StackPanel Grid.Row="1">
+                    <RadioButton Style="{StaticResource NavItemStyle}" GroupName="PrimaryNav"
+                                 IsChecked="{Binding IsHomeSelected, Mode=OneWay}"
+                                 Command="{Binding NavigateHomeCommand}"
+                                 ToolTip="{DynamicResource Nav_Home}"
+                                 AutomationProperties.Name="{DynamicResource Nav_Home}">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE80F;" Style="{StaticResource GlyphIcon}" FontSize="15" Width="22" />
+                            <TextBlock Text="{DynamicResource Nav_Home}" Margin="12,0,0,0" VerticalAlignment="Center"
+                                       Visibility="{Binding IsCompactSidebar, Converter={StaticResource InverseBoolToVis}}" />
+                        </StackPanel>
+                    </RadioButton>
+
+                    <RadioButton Style="{StaticResource NavItemStyle}" GroupName="PrimaryNav"
+                                 IsChecked="{Binding IsDownloadsSelected, Mode=OneWay}"
+                                 Command="{Binding NavigateDownloadsCommand}"
+                                 ToolTip="{DynamicResource Nav_Downloads}"
+                                 AutomationProperties.Name="{DynamicResource Nav_Downloads}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="&#xE896;" Style="{StaticResource GlyphIcon}" FontSize="15" Width="22" />
+                            <TextBlock Grid.Column="1" Text="{DynamicResource Nav_Downloads}" Margin="12,0,0,0" VerticalAlignment="Center"
+                                       Visibility="{Binding IsCompactSidebar, Converter={StaticResource InverseBoolToVis}}" />
+                            <Border Grid.Column="2" Padding="7,1.5" CornerRadius="5" VerticalAlignment="Center"
+                                    Background="{DynamicResource AccentSubtleBrush}"
+                                    Visibility="{Binding Downloads.ActiveCount, Converter={StaticResource IntGtZeroToVis}}">
+                                <TextBlock Text="{Binding Downloads.ActiveCount}" FontSize="11" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource AccentBrush}" />
+                            </Border>
+                        </Grid>
+                    </RadioButton>
+
+                    <RadioButton Style="{StaticResource NavItemStyle}" GroupName="PrimaryNav"
+                                 IsChecked="{Binding IsHistorySelected, Mode=OneWay}"
+                                 Command="{Binding NavigateHistoryCommand}"
+                                 ToolTip="{DynamicResource Nav_History}"
+                                 AutomationProperties.Name="{DynamicResource Nav_History}">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE81C;" Style="{StaticResource GlyphIcon}" FontSize="15" Width="22" />
+                            <TextBlock Text="{DynamicResource Nav_History}" Margin="12,0,0,0" VerticalAlignment="Center"
+                                       Visibility="{Binding IsCompactSidebar, Converter={StaticResource InverseBoolToVis}}" />
+                        </StackPanel>
+                    </RadioButton>
+                </StackPanel>
+
+                <!-- Settings anchored cleanly at bottom -->
+                <StackPanel Grid.Row="2">
+                    <RadioButton Style="{StaticResource NavItemStyle}" GroupName="PrimaryNav"
+                                 IsChecked="{Binding IsSettingsSelected, Mode=OneWay}"
+                                 Command="{Binding NavigateSettingsCommand}"
+                                 ToolTip="{DynamicResource Nav_Settings}"
+                                 AutomationProperties.Name="{DynamicResource Nav_Settings}">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE713;" Style="{StaticResource GlyphIcon}" FontSize="15" Width="22" />
+                            <TextBlock Text="{DynamicResource Nav_Settings}" Margin="12,0,0,0" VerticalAlignment="Center"
+                                       Visibility="{Binding IsCompactSidebar, Converter={StaticResource InverseBoolToVis}}" />
+                        </StackPanel>
+                    </RadioButton>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Seamless Full-Height Content Workspace -->
+        <Border Grid.Column="1" Background="{DynamicResource ContentCanvasBrush}">
+            <Grid>
+                <!-- Floating discreet background dependency pill (top-right, cleanly left of native Win11 caption controls) -->
+                <Border VerticalAlignment="Top" HorizontalAlignment="Right" Margin="0,8,152,0" Panel.ZIndex="5"
+                        Padding="10,4" CornerRadius="6"
+                        Background="{DynamicResource AccentSubtleBrush}"
+                        Visibility="{Binding DependencyBannerMessage, Converter={StaticResource StringToVis}}">
+                    <TextBlock Text="{Binding DependencyBannerMessage}" FontSize="11.5"
+                               Foreground="{DynamicResource AccentBrush}" />
+                </Border>
+
+                <!-- Views (start directly below the invisible 34px drag-caption clearance so everything feels unified) -->
+                <Grid Margin="0,24,0,0">
+                    <views:HomeView x:Name="HomeViewControl" DataContext="{Binding Home}"
+                                    Visibility="{Binding DataContext.IsHomeSelected, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVis}}" />
+                    <views:DownloadsView x:Name="DownloadsViewControl" DataContext="{Binding Downloads}"
+                                         Visibility="{Binding DataContext.IsDownloadsSelected, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVis}}" />
+                    <views:HistoryView x:Name="HistoryViewControl" DataContext="{Binding History}"
+                                       Visibility="{Binding DataContext.IsHistorySelected, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVis}}" />
+                    <views:SettingsView x:Name="SettingsViewControl" DataContext="{Binding Settings}"
+                                        Visibility="{Binding DataContext.IsSettingsSelected, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVis}}" />
+                </Grid>
+            </Grid>
+        </Border>
+
+        <!-- Drag & Drop Subtle Visual Overlay -->
+        <Grid x:Name="DropOverlay" Grid.ColumnSpan="2" Background="{DynamicResource OverlayBackdropBrush}"
+              Visibility="Collapsed" IsHitTestVisible="False">
+            <Border Padding="32,24" CornerRadius="14" HorizontalAlignment="Center" VerticalAlignment="Center"
+                    Background="{DynamicResource SurfaceElevatedBrush}"
+                    BorderBrush="{DynamicResource AccentBrush}" BorderThickness="1.5">
+                <StackPanel HorizontalAlignment="Center">
+                    <Image Source="pack://application:,,,/Assets/logo-mark.png" Width="50" Height="50"
+                           RenderOptions.BitmapScalingMode="HighQuality" Margin="0,0,0,12" />
+                    <TextBlock Text="{DynamicResource Home_DropHint}" FontSize="14.5" FontWeight="SemiBold" />
+                </StackPanel>
+            </Border>
+        </Grid>
+    </Grid>
+</Window>
