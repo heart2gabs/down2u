@@ -1,12 +1,19 @@
+using System.Net;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using UniversalVideoDownloader.Core.Enums;
+using UniversalVideoDownloader.Core.Interfaces;
 using UniversalVideoDownloader.Core.Models;
+using UniversalVideoDownloader.Infrastructure.Companion;
 using UniversalVideoDownloader.Infrastructure.Dependencies;
 using UniversalVideoDownloader.Infrastructure.Downloads;
 using UniversalVideoDownloader.Infrastructure.Logging;
 using UniversalVideoDownloader.Infrastructure.Media;
 using UniversalVideoDownloader.Infrastructure.ProcessManagement;
 using UniversalVideoDownloader.Infrastructure.Storage;
+using UniversalVideoDownloader.Infrastructure.Updates;
 using Xunit;
 
 namespace UniversalVideoDownloader.Tests;
@@ -290,5 +297,150 @@ public sealed class InfrastructureTests : IDisposable
         var caps = await detector.DetectAsync(status.FfmpegPath);
         Assert.NotNull(caps);
         Assert.NotNull(caps.DetectedGpus);
+    }
+
+    [Fact]
+    public void AppUpdateService_ParsesReleaseAndComparesVersionsCorrectly()
+    {
+        Assert.Equal("1.1.0", AppUpdateService.NormalizeVersionString("v1.1.0+sha123"));
+        Assert.True(AppUpdateService.IsNewerVersion("1.0.1", "v1.1.0"));
+        Assert.False(AppUpdateService.IsNewerVersion("1.1.0", "v1.1.0"));
+        Assert.False(AppUpdateService.IsNewerVersion("1.2.0", "v1.1.0"));
+
+        const string releaseJson = """
+        {
+          "tag_name": "v1.2.0",
+          "html_url": "https://github.com/heart2gabs/down2u/releases/tag/v1.2.0",
+          "body": "Security improvements\nNew browser companion",
+          "assets": [
+            { "name": "down2u-Setup-1.2.0-win-x64.exe", "browser_download_url": "https://github.com/heart2gabs/down2u/releases/download/v1.2.0/down2u-Setup-1.2.0-win-x64.exe" },
+            { "name": "down2u-1.2.0-win-x64-portable.zip", "browser_download_url": "https://github.com/heart2gabs/down2u/releases/download/v1.2.0/down2u-1.2.0-win-x64-portable.zip" },
+            { "name": "down2u-1.2.0-win-arm64-portable.zip", "browser_download_url": "https://github.com/heart2gabs/down2u/releases/download/v1.2.0/down2u-1.2.0-win-arm64-portable.zip" },
+            { "name": "CHECKSUMS.txt", "browser_download_url": "https://github.com/heart2gabs/down2u/releases/download/v1.2.0/CHECKSUMS.txt" }
+          ]
+        }
+        """;
+
+        using var doc = JsonDocument.Parse(releaseJson);
+        var installed = AppUpdateService.ParseReleaseJson(doc.RootElement, "1.1.0", isPortable: false, Architecture.X64);
+        Assert.True(installed.IsUpdateAvailable);
+        Assert.False(installed.IsPortableInstall);
+        Assert.Equal("down2u-Setup-1.2.0-win-x64.exe", installed.AssetName);
+
+        var portableX64 = AppUpdateService.ParseReleaseJson(doc.RootElement, "1.1.0", isPortable: true, Architecture.X64);
+        Assert.True(portableX64.IsUpdateAvailable);
+        Assert.True(portableX64.IsPortableInstall);
+        Assert.Equal("down2u-1.2.0-win-x64-portable.zip", portableX64.AssetName);
+
+        var portableArm = AppUpdateService.ParseReleaseJson(doc.RootElement, "1.1.0", isPortable: false, Architecture.Arm64);
+        Assert.True(portableArm.IsUpdateAvailable);
+        Assert.Equal("down2u-1.2.0-win-arm64-portable.zip", portableArm.AssetName);
+
+        // Refuses update if CHECKSUMS.txt is absent
+        const string noChecksumsJson = """
+        {
+          "tag_name": "v1.2.0",
+          "assets": [
+            { "name": "down2u-Setup-1.2.0-win-x64.exe", "browser_download_url": "https://github.com/heart2gabs/down2u/releases/download/v1.2.0/down2u-Setup-1.2.0-win-x64.exe" }
+          ]
+        }
+        """;
+        using var noSumDoc = JsonDocument.Parse(noChecksumsJson);
+        var refused = AppUpdateService.ParseReleaseJson(noSumDoc.RootElement, "1.1.0", isPortable: false, Architecture.X64);
+        Assert.False(refused.IsUpdateAvailable);
+    }
+
+    [Fact]
+    public async Task CompanionBridgeServer_EnforcesExtensionOriginCsrfHeaderAndSsrfChecks()
+    {
+        Assert.True(CompanionBridgeServer.IsAllowedOrigin("chrome-extension://abcdefghijklmnop"));
+        Assert.True(CompanionBridgeServer.IsAllowedOrigin("edge-extension://abcdefghijklmnop"));
+        Assert.False(CompanionBridgeServer.IsAllowedOrigin("https://evil.example"));
+        Assert.False(CompanionBridgeServer.IsAllowedOrigin("http://localhost:3000"));
+        Assert.False(CompanionBridgeServer.IsAllowedOrigin(null));
+
+        var logger = new DiagnosticsLogger(_paths);
+        var settings = new SettingsService(_paths);
+        using var http = new HttpClient();
+        var updater = new AppUpdateService(_paths, http, logger, currentVersionOverride: "1.1.0");
+        using var bridge = new CompanionBridgeServer(
+            new DummyAnalysisService(),
+            new DummyDownloadManager(),
+            settings,
+            updater,
+            logger);
+
+        const int testPort = 47399;
+        Assert.True(bridge.Start(testPort));
+
+        using var client = new HttpClient();
+        var baseUrl = $"http://127.0.0.1:{testPort}";
+
+        // 1. Valid extension ping succeeds with exact CORS echo
+        using (var req = new HttpRequestMessage(HttpMethod.Get, $"{baseUrl}/api/ping"))
+        {
+            req.Headers.Add("Origin", "chrome-extension://testext123");
+            using var resp = await client.SendAsync(req);
+            Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+            Assert.Equal("chrome-extension://testext123", resp.Headers.GetValues("Access-Control-Allow-Origin").Single());
+            var json = await resp.Content.ReadAsStringAsync();
+            Assert.Contains("\"version\":\"1.1.0\"", json);
+        }
+
+        // 2. Arbitrary website origin is rejected with 403
+        using (var req = new HttpRequestMessage(HttpMethod.Get, $"{baseUrl}/api/ping"))
+        {
+            req.Headers.Add("Origin", "https://evil.example");
+            using var resp = await client.SendAsync(req);
+            Assert.Equal(HttpStatusCode.Forbidden, resp.StatusCode);
+        }
+
+        // 3. POST without X-Down2u-Client header is rejected with 403 (CSRF protection)
+        using (var req = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/api/analyze"))
+        {
+            req.Headers.Add("Origin", "chrome-extension://testext123");
+            req.Content = new StringContent("""{"url":"https://youtube.com/watch?v=jNQXAC9IVRw"}""", Encoding.UTF8, "application/json");
+            using var resp = await client.SendAsync(req);
+            Assert.Equal(HttpStatusCode.Forbidden, resp.StatusCode);
+        }
+
+        // 4. POST with SSRF local address is rejected with 400
+        using (var req = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/api/analyze"))
+        {
+            req.Headers.Add("Origin", "chrome-extension://testext123");
+            req.Headers.Add("X-Down2u-Client", "extension");
+            req.Content = new StringContent("""{"url":"http://127.0.0.1:8080/internal"}""", Encoding.UTF8, "application/json");
+            using var resp = await client.SendAsync(req);
+            Assert.Equal(HttpStatusCode.BadRequest, resp.StatusCode);
+        }
+    }
+
+    private sealed class DummyAnalysisService : IMediaAnalysisService
+    {
+        public Task<MediaAnalysisResult> AnalyzeAsync(string rawUrl, CancellationToken cancellationToken = default) =>
+            throw new NotImplementedException();
+    }
+
+    private sealed class DummyDownloadManager : IDownloadManager
+    {
+        public event EventHandler<DownloadJob>? JobAdded { add { } remove { } }
+        public event EventHandler<DownloadJob>? JobUpdated { add { } remove { } }
+        public event EventHandler<DownloadJob>? JobRemoved { add { } remove { } }
+        public event EventHandler<DownloadJob>? JobCompleted { add { } remove { } }
+        public event EventHandler<DownloadJob>? JobFailed { add { } remove { } }
+        public IReadOnlyList<DownloadJob> GetSnapshot() => [];
+        public Task InitializeAndRestoreQueueAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task<DownloadJob> EnqueueAsync(DownloadRequest request, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<IReadOnlyList<DownloadJob>> EnqueueBatchAsync(IEnumerable<DownloadRequest> requests, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task PauseAsync(string jobId) => Task.CompletedTask;
+        public Task ResumeAsync(string jobId) => Task.CompletedTask;
+        public Task CancelAsync(string jobId) => Task.CompletedTask;
+        public Task RetryAsync(string jobId) => Task.CompletedTask;
+        public Task PauseAllAsync() => Task.CompletedTask;
+        public Task ResumeAllAsync() => Task.CompletedTask;
+        public Task RemoveAsync(string jobId) => Task.CompletedTask;
+        public Task ClearCompletedAsync() => Task.CompletedTask;
+        public void ApplySettings(AppSettings settings) { }
+        public Task ShutdownAsync() => Task.CompletedTask;
     }
 }

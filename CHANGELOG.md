@@ -4,6 +4,17 @@ All notable changes to **down2u** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-12-04
+
+### Added
+- **Dynamic Version Display & GitHub Releases Self-Updater (`AppUpdateService`)**:
+  - Shows the active application version dynamically in the sidebar footer and Settings.
+  - Automatically checks official `heart2gabs/down2u` GitHub Releases on startup (configurable) and shows a sleek in-app prompt asking whether to update or keep the current version.
+  - Verifies SHA-256 against official `CHECKSUMS.txt` before updating both Installed (Inno Setup) and Portable builds (preserving `./data/`).
+- **Chromium Browser Companion Extension (`extension/down2u-companion`) + Localhost Bridge (`CompanionBridgeServer`)**:
+  - Manifest V3 companion extension for Chrome, Edge, Brave, Opera, Vivaldi, and Arc with Shadow DOM floating video download button, live real resolution & audio format picker, toolbar popup, and right-click context menu.
+  - Hardened loopback-only HTTP bridge (`127.0.0.1:47291`) restricted to browser extension origins + CSRF header, plus per-user `down2u://` URI protocol registration.
+
 ## [1.0.1] - 2026-12-04
 
 ### Security

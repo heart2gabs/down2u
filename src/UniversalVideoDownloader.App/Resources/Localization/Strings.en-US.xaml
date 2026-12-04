@@ -179,10 +179,30 @@
     <sys:String x:Key="Settings_RefreshLogs">Refresh logs</sys:String>
     <sys:String x:Key="Settings_RestoreDefaults">Restore defaults</sys:String>
     <sys:String x:Key="Settings_RestoreConfirm">Reset all settings back to their default values?</sys:String>
+    <sys:String x:Key="Settings_BrowserCompanion">Browser companion extension (Chromium)</sys:String>
+    <sys:String x:Key="Settings_BrowserCompanionDesc">Connects the Chrome, Edge, Brave, or Opera companion extension locally (127.0.0.1) to detect videos and pick formats directly on websites.</sys:String>
+    <sys:String x:Key="Settings_OpenExtensionFolder">Open extension folder</sys:String>
+    <sys:String x:Key="Settings_AppUpdates">App updates (GitHub Releases)</sys:String>
+    <sys:String x:Key="Settings_AppUpdatesDesc">Checks official GitHub Releases on startup and asks before updating (SHA-256 verified).</sys:String>
+    <sys:String x:Key="Settings_CheckAppUpdate">Check for app update</sys:String>
+    <sys:String x:Key="Settings_OpenGitHub">Open on GitHub</sys:String>
+    <sys:String x:Key="Settings_CheckingAppUpdate">Checking GitHub Releases...</sys:String>
+    <sys:String x:Key="Settings_AppUpdateFound">New version v{0} is available on GitHub!</sys:String>
+    <sys:String x:Key="Settings_AppUpToDate">You are already on the latest version (v{0}).</sys:String>
+
+    <sys:String x:Key="Update_PromptTitle">New down2u version available</sys:String>
+    <sys:String x:Key="Update_PromptQuestion">Would you like to download and update now? If you decline, your current version will be kept.</sys:String>
+    <sys:String x:Key="Update_DefaultNotes">Includes SHA-256 verified security, stability, and compatibility improvements.</sys:String>
+    <sys:String x:Key="Update_KeepCurrent">Keep current version</sys:String>
+    <sys:String x:Key="Update_InstallNow">Update now</sys:String>
+    <sys:String x:Key="Update_Downloading">Downloading official release...</sys:String>
+    <sys:String x:Key="Update_Restarting">Restarting to apply update...</sys:String>
+    <sys:String x:Key="Update_Failed">Could not apply the update. Check logs or download from GitHub.</sys:String>
 
     <sys:String x:Key="Tray_Show">Open window</sys:String>
     <sys:String x:Key="Tray_PasteAnalyze">Paste and analyze link</sys:String>
     <sys:String x:Key="Tray_Exit">Exit</sys:String>
+    <sys:String x:Key="Notif_BrowserDownloadStarted">Download started from browser</sys:String>
     <sys:String x:Key="Notif_DownloadComplete">Download complete</sys:String>
     <sys:String x:Key="Notif_DownloadFailed">Download failed</sys:String>
     <sys:String x:Key="Notif_ClipboardDetected">Compatible link detected ({0})</sys:String>

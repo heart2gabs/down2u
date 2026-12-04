@@ -187,11 +187,32 @@
     <sys:String x:Key="Settings_RefreshLogs">Atualizar logs</sys:String>
     <sys:String x:Key="Settings_RestoreDefaults">Restaurar padrões</sys:String>
     <sys:String x:Key="Settings_RestoreConfirm">Deseja restaurar todas as configurações para os valores padrão?</sys:String>
+    <sys:String x:Key="Settings_BrowserCompanion">Extensão do navegador (Chromium)</sys:String>
+    <sys:String x:Key="Settings_BrowserCompanionDesc">Conecta a extensão do Chrome, Edge, Brave ou Opera ao down2u localmente (127.0.0.1) para detectar vídeos e escolher a resolução na hora.</sys:String>
+    <sys:String x:Key="Settings_OpenExtensionFolder">Abrir pasta da extensão</sys:String>
+    <sys:String x:Key="Settings_AppUpdates">Atualizações do aplicativo (GitHub)</sys:String>
+    <sys:String x:Key="Settings_AppUpdatesDesc">Verifica novas versões oficiais no GitHub ao iniciar e pergunta antes de atualizar (com validação SHA-256).</sys:String>
+    <sys:String x:Key="Settings_CheckAppUpdate">Verificar atualização</sys:String>
+    <sys:String x:Key="Settings_OpenGitHub">Abrir no GitHub</sys:String>
+    <sys:String x:Key="Settings_CheckingAppUpdate">Verificando novas versões no GitHub...</sys:String>
+    <sys:String x:Key="Settings_AppUpdateFound">Nova versão v{0} disponível no GitHub!</sys:String>
+    <sys:String x:Key="Settings_AppUpToDate">Você já está usando a versão mais recente (v{0}).</sys:String>
+
+    <!-- App Self-Update Modal -->
+    <sys:String x:Key="Update_PromptTitle">Nova versão do down2u disponível</sys:String>
+    <sys:String x:Key="Update_PromptQuestion">Deseja baixar e atualizar o aplicativo agora? Se escolher não atualizar, a versão atual será mantida.</sys:String>
+    <sys:String x:Key="Update_DefaultNotes">Esta atualização traz melhorias de segurança, estabilidade e compatibilidade verificadas via SHA-256.</sys:String>
+    <sys:String x:Key="Update_KeepCurrent">Manter versão atual</sys:String>
+    <sys:String x:Key="Update_InstallNow">Atualizar agora</sys:String>
+    <sys:String x:Key="Update_Downloading">Baixando atualização oficial...</sys:String>
+    <sys:String x:Key="Update_Restarting">Reiniciando para concluir a atualização...</sys:String>
+    <sys:String x:Key="Update_Failed">Não foi possível aplicar a atualização. Consulte os logs ou baixe no GitHub.</sys:String>
 
     <!-- Notifications & Tray -->
     <sys:String x:Key="Tray_Show">Abrir janela</sys:String>
     <sys:String x:Key="Tray_PasteAnalyze">Colar e analisar link</sys:String>
     <sys:String x:Key="Tray_Exit">Sair</sys:String>
+    <sys:String x:Key="Notif_BrowserDownloadStarted">Download iniciado pelo navegador</sys:String>
     <sys:String x:Key="Notif_DownloadComplete">Download concluído</sys:String>
     <sys:String x:Key="Notif_DownloadFailed">Falha no download</sys:String>
     <sys:String x:Key="Notif_ClipboardDetected">Link compatível detectado ({0})</sys:String>

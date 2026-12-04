@@ -14,6 +14,9 @@ public sealed class AppSettings
     public bool EnableClipboardMonitor { get; set; } = false; // Disabled by default for privacy
     public bool ClipboardAutoDownload { get; set; } = false;
     public DownloadMode ClipboardAutoDownloadMode { get; set; } = DownloadMode.QuickMp4;
+    public bool AutoCheckAppUpdates { get; set; } = true;
+    public bool EnableBrowserCompanion { get; set; } = true;
+    public int BrowserCompanionPort { get; set; } = 47291;
 
     // Downloads
     public string OutputDirectory { get; set; } = GetDefaultDownloadsFolder();

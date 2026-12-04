@@ -24,6 +24,29 @@ public sealed class ShellService
         _clipboardMonitor = clipboardMonitor;
     }
 
+    public void OpenUrl(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url) ||
+            !Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
+            (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp))
+        {
+            return;
+        }
+
+        try
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = uri.AbsoluteUri,
+                UseShellExecute = true
+            });
+        }
+        catch
+        {
+            // Ignore browser association failure
+        }
+    }
+
     public void OpenFile(string? path)
     {
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))

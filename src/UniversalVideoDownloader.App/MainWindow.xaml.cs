@@ -84,6 +84,12 @@ public partial class MainWindow : Window
             Close();
         });
 
+        _viewModel.RequestAppExitForUpdate += (_, _) => Dispatcher.Invoke(() =>
+        {
+            AllowTrueClose = true;
+            Close();
+        });
+
         _notifications.ToastActionInvoked += (_, eArgs) => Dispatcher.Invoke(async () =>
         {
             if (eArgs.Action is "analyze_url" or "quick_download_url")

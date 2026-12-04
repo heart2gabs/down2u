@@ -118,7 +118,7 @@
                     </RadioButton>
                 </StackPanel>
 
-                <!-- Settings anchored cleanly at bottom -->
+                <!-- Settings + subtle dynamic version label anchored cleanly at bottom -->
                 <StackPanel Grid.Row="2">
                     <RadioButton Style="{StaticResource NavItemStyle}" GroupName="PrimaryNav"
                                  IsChecked="{Binding IsSettingsSelected, Mode=OneWay}"
@@ -131,6 +131,15 @@
                                        Visibility="{Binding IsCompactSidebar, Converter={StaticResource InverseBoolToVis}}" />
                         </StackPanel>
                     </RadioButton>
+
+                    <!-- Subtle clickable current version indicator -->
+                    <Button Style="{StaticResource GhostButton}" HorizontalAlignment="Left"
+                            Margin="24,4,14,0" Padding="4,2" MinHeight="22"
+                            Command="{Binding NavigateSettingsCommand}"
+                            Visibility="{Binding IsCompactSidebar, Converter={StaticResource InverseBoolToVis}}">
+                        <TextBlock Text="{Binding AppVersionLabel}" FontSize="11"
+                                   Foreground="{DynamicResource TextTertiaryBrush}" />
+                    </Button>
                 </StackPanel>
             </Grid>
         </Border>
@@ -170,7 +179,74 @@
                 <StackPanel HorizontalAlignment="Center">
                     <Image Source="pack://application:,,,/Assets/logo-mark.png" Width="50" Height="50"
                            RenderOptions.BitmapScalingMode="HighQuality" Margin="0,0,0,12" />
-                    <TextBlock Text="{DynamicResource Home_DropHint}" FontSize="14.5" FontWeight="SemiBold" />
+                    <TextBlock Text="{DynamicResource Home_DropHint}" FontSize="14.5" FontWeight="SemiBold"
+                               Foreground="{DynamicResource TextPrimaryBrush}" />
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <!-- Clean GitHub Release Update Prompt Modal -->
+        <Grid Grid.ColumnSpan="2" Background="{DynamicResource OverlayBackdropBrush}" Panel.ZIndex="20"
+              Visibility="{Binding IsAppUpdatePromptVisible, Converter={StaticResource BoolToVis}}">
+            <Border Style="{StaticResource SurfacePanel}" Background="{DynamicResource SurfaceElevatedBrush}"
+                    Width="460" Padding="26,24" HorizontalAlignment="Center" VerticalAlignment="Center">
+                <StackPanel>
+                    <Grid Margin="0,0,0,14">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Image Grid.Column="0" Source="pack://application:,,,/Assets/logo-mark.png" Width="36" Height="36"
+                               RenderOptions.BitmapScalingMode="HighQuality" VerticalAlignment="Center" />
+                        <StackPanel Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding AppUpdateTitleText}" FontSize="16" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource TextPrimaryBrush}" />
+                            <Border HorizontalAlignment="Left" Margin="0,4,0,0" Padding="8,2" CornerRadius="5"
+                                    Background="{DynamicResource AccentSubtleBrush}">
+                                <TextBlock Text="{Binding AppUpdateVersionsText}" FontSize="11.5" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource AccentBrush}" />
+                            </Border>
+                        </StackPanel>
+                    </Grid>
+
+                    <TextBlock Text="{DynamicResource Update_PromptQuestion}" Style="{StaticResource SecondaryText}"
+                               TextWrapping="Wrap" Margin="0,0,0,12" />
+
+                    <!-- Release Notes Preview -->
+                    <Border Background="{DynamicResource InputFillBrush}"
+                            BorderBrush="{DynamicResource HairlineBorderBrush}" BorderThickness="1"
+                            CornerRadius="8" Padding="12,10" Margin="0,0,0,16" MaxHeight="140">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto">
+                            <TextBlock Text="{Binding AppUpdateReleaseNotes}" FontSize="12"
+                                       Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" />
+                        </ScrollViewer>
+                    </Border>
+
+                    <!-- Live Download / Verification Progress -->
+                    <StackPanel Margin="0,0,0,16" Visibility="{Binding AppUpdateStatusText, Converter={StaticResource StringToVis}}">
+                        <ProgressBar Value="{Binding AppUpdateProgressPercent}" Maximum="100" Margin="0,0,0,6"
+                                     Visibility="{Binding IsApplyingAppUpdate, Converter={StaticResource BoolToVis}}" />
+                        <TextBlock Text="{Binding AppUpdateStatusText}" Style="{StaticResource CaptionText}" />
+                    </StackPanel>
+
+                    <!-- Action Buttons -->
+                    <Grid>
+                        <Button Style="{StaticResource GhostButton}" HorizontalAlignment="Left" Padding="8,6"
+                                Command="{Binding OpenReleaseOnGitHubCommand}"
+                                IsEnabled="{Binding IsApplyingAppUpdate, Converter={StaticResource InverseBool}}"
+                                Content="GitHub" />
+
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                            <Button Style="{StaticResource SecondaryButton}" Margin="0,0,10,0"
+                                    Command="{Binding DismissAppUpdateCommand}"
+                                    IsEnabled="{Binding IsApplyingAppUpdate, Converter={StaticResource InverseBool}}"
+                                    Content="{DynamicResource Update_KeepCurrent}" />
+                            <Button Style="{StaticResource PrimaryButton}"
+                                    Command="{Binding AcceptAppUpdateCommand}"
+                                    IsEnabled="{Binding IsApplyingAppUpdate, Converter={StaticResource InverseBool}}"
+                                    Content="{DynamicResource Update_InstallNow}" />
+                        </StackPanel>
+                    </Grid>
                 </StackPanel>
             </Border>
         </Grid>

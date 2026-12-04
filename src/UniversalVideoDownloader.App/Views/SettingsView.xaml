@@ -190,6 +190,74 @@
                             </Grid>
                         </StackPanel>
                     </Border>
+
+                    <!-- Browser Companion Extension (Chromium) -->
+                    <Border Style="{StaticResource SurfacePanel}" Padding="20,16" Margin="0,0,0,12">
+                        <StackPanel>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="{DynamicResource Settings_BrowserCompanion}" Style="{StaticResource SectionHeadingText}" VerticalAlignment="Center" />
+                                        <Border Margin="10,0,0,0" Padding="7,1.5" CornerRadius="5" VerticalAlignment="Center"
+                                                Background="{DynamicResource AccentSubtleBrush}">
+                                            <TextBlock Text="{Binding CompanionStatusText}" FontSize="10.5" FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource AccentBrush}" />
+                                        </Border>
+                                    </StackPanel>
+                                    <TextBlock Text="{DynamicResource Settings_BrowserCompanionDesc}" Style="{StaticResource SecondaryText}" Margin="0,3,0,0" TextWrapping="Wrap" />
+                                </StackPanel>
+                                <CheckBox Grid.Column="1" Style="{StaticResource ToggleSwitchStyle}" IsChecked="{Binding EnableBrowserCompanion}" />
+                            </Grid>
+
+                            <WrapPanel Margin="0,12,0,0">
+                                <Button Style="{StaticResource SecondaryButton}" MinHeight="34" Padding="14,6"
+                                        Command="{Binding OpenExtensionFolderCommand}"
+                                        Content="{DynamicResource Settings_OpenExtensionFolder}" />
+                            </WrapPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- App Version & GitHub Releases Self-Updater -->
+                    <Border Style="{StaticResource SurfacePanel}" Padding="20,16" Margin="0,0,0,20">
+                        <StackPanel>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="{DynamicResource Settings_AppUpdates}" Style="{StaticResource SectionHeadingText}" VerticalAlignment="Center" />
+                                        <Border Margin="10,0,0,0" Padding="7,1.5" CornerRadius="5" VerticalAlignment="Center"
+                                                Background="{DynamicResource BadgeNeutralBgBrush}">
+                                            <TextBlock Text="{Binding AppVersionShort}" FontSize="11" FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource TextPrimaryBrush}" />
+                                        </Border>
+                                    </StackPanel>
+                                    <TextBlock Text="{DynamicResource Settings_AppUpdatesDesc}" Style="{StaticResource SecondaryText}" Margin="0,3,0,0" TextWrapping="Wrap" />
+                                </StackPanel>
+                                <CheckBox Grid.Column="1" Style="{StaticResource ToggleSwitchStyle}" IsChecked="{Binding AutoCheckAppUpdates}" />
+                            </Grid>
+
+                            <WrapPanel Margin="0,12,0,0">
+                                <Button Style="{StaticResource SecondaryButton}" MinHeight="34" Padding="14,6" Margin="0,0,10,0"
+                                        Command="{Binding CheckAppUpdateCommand}"
+                                        IsEnabled="{Binding IsCheckingAppUpdate, Converter={StaticResource InverseBool}}"
+                                        Content="{DynamicResource Settings_CheckAppUpdate}" />
+                                <Button Style="{StaticResource GhostButton}" MinHeight="34" Padding="12,6"
+                                        Command="{Binding OpenGitHubCommand}"
+                                        Content="{DynamicResource Settings_OpenGitHub}" />
+                            </WrapPanel>
+
+                            <TextBlock Text="{Binding AppUpdateCheckMessage}" Style="{StaticResource CaptionText}"
+                                       Margin="2,8,0,0"
+                                       Visibility="{Binding AppUpdateCheckMessage, Converter={StaticResource StringToVis}}" />
+                        </StackPanel>
+                    </Border>
                 </StackPanel>
 
                 <!-- ==================== DOWNLOADS TAB ==================== -->
@@ -511,7 +579,7 @@
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                             <Image Source="pack://application:,,,/Assets/logo-mark.png" Width="22" Height="22"
                                    RenderOptions.BitmapScalingMode="HighQuality" Margin="0,0,8,0" />
-                            <TextBlock Text="down2u v1.0.1" FontSize="12" FontWeight="SemiBold"
+                            <TextBlock Text="{Binding AppVersionDisplay}" FontSize="12" FontWeight="SemiBold"
                                        Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
                             <TextBlock Text=" · " FontSize="12" Foreground="{DynamicResource TextTertiaryBrush}" VerticalAlignment="Center" />
                             <TextBlock Text="{DynamicResource App_Slogan}" FontSize="11.5"

@@ -4,6 +4,7 @@ using CommunityToolkit.Mvvm.Input;
 using UniversalVideoDownloader.App.Services;
 using UniversalVideoDownloader.Core.Interfaces;
 using UniversalVideoDownloader.Core.Models;
+using UniversalVideoDownloader.Infrastructure.Companion;
 
 namespace UniversalVideoDownloader.App.ViewModels;
 
@@ -12,6 +13,8 @@ public sealed partial class MainViewModel : ObservableObject
     private readonly ISettingsService _settingsService;
     private readonly IDownloadManager _downloadManager;
     private readonly IDependencyManager _dependencyManager;
+    private readonly IAppUpdateService _appUpdateService;
+    private readonly CompanionBridgeServer _companionBridge;
     private readonly NotificationService _notifications;
     private readonly ShellService _shell;
 
@@ -20,9 +23,24 @@ public sealed partial class MainViewModel : ObservableObject
     public HistoryViewModel History { get; }
     public SettingsViewModel Settings { get; }
 
+    public string AppVersionLabel => $"v{_appUpdateService.CurrentVersion}";
+    public bool SuppressStartupUpdateCheck { get; set; }
+
     [ObservableProperty] private int _selectedTabIndex;
     [ObservableProperty] private bool _isCompactSidebar;
     [ObservableProperty] private string _dependencyBannerMessage = string.Empty;
+
+    // App Self-Update Prompt State
+    [ObservableProperty] private bool _isAppUpdatePromptVisible;
+    [ObservableProperty] private AppUpdateInfo? _availableAppUpdate;
+    [ObservableProperty] private string _appUpdateTitleText = string.Empty;
+    [ObservableProperty] private string _appUpdateVersionsText = string.Empty;
+    [ObservableProperty] private string _appUpdateReleaseNotes = string.Empty;
+    [ObservableProperty] private bool _isApplyingAppUpdate;
+    [ObservableProperty] private double _appUpdateProgressPercent;
+    [ObservableProperty] private string _appUpdateStatusText = string.Empty;
+
+    public event EventHandler? RequestAppExitForUpdate;
 
     public bool IsHomeSelected => SelectedTabIndex == 0;
     public bool IsDownloadsSelected => SelectedTabIndex == 1;
@@ -37,6 +55,8 @@ public sealed partial class MainViewModel : ObservableObject
         ISettingsService settingsService,
         IDownloadManager downloadManager,
         IDependencyManager dependencyManager,
+        IAppUpdateService appUpdateService,
+        CompanionBridgeServer companionBridge,
         NotificationService notifications,
         ShellService shell)
     {
@@ -47,6 +67,8 @@ public sealed partial class MainViewModel : ObservableObject
         _settingsService = settingsService;
         _downloadManager = downloadManager;
         _dependencyManager = dependencyManager;
+        _appUpdateService = appUpdateService;
+        _companionBridge = companionBridge;
         _notifications = notifications;
         _shell = shell;
 
@@ -55,6 +77,14 @@ public sealed partial class MainViewModel : ObservableObject
         {
             SelectedTabIndex = 0;
             await Home.AnalyzeUrlExternalAsync(url);
+        };
+
+        Settings.AppUpdateAvailable += (_, info) => ShowAppUpdatePrompt(info);
+
+        _companionBridge.DownloadEnqueuedFromBrowser += (_, job) =>
+        {
+            _notifications.ShowBrowserDownloadStarted(job.Title, job.FormatLabel, job.QualityLabel);
+            _ = Home.RefreshRecentDownloadsAsync();
         };
 
         _downloadManager.JobCompleted += (_, job) =>
@@ -92,7 +122,7 @@ public sealed partial class MainViewModel : ObservableObject
         await History.RefreshAsync();
         await Home.RefreshRecentDownloadsAsync();
 
-        // Check dependencies asynchronously in background so startup stays instantaneous
+        // Check dependencies & GitHub app releases asynchronously so startup stays instantaneous
         _ = Task.Run(async () =>
         {
             var status = await _dependencyManager.GetStatusAsync();
@@ -120,7 +150,81 @@ public sealed partial class MainViewModel : ObservableObject
 
             SetBanner(string.Empty);
             await Settings.InitializeDiagnosticsAsync();
+
+            if (!SuppressStartupUpdateCheck && _settingsService.Current.AutoCheckAppUpdates)
+            {
+                await Task.Delay(1200);
+                var appUpdate = await _appUpdateService.CheckForUpdateAsync();
+                if (appUpdate.IsUpdateAvailable)
+                {
+                    ShowAppUpdatePrompt(appUpdate);
+                }
+            }
         });
+    }
+
+    public void ShowAppUpdatePrompt(AppUpdateInfo info)
+    {
+        Application.Current?.Dispatcher.BeginInvoke(() =>
+        {
+            var loc = LocalizationService.Instance;
+            AvailableAppUpdate = info;
+            AppUpdateTitleText = loc["Update_PromptTitle"];
+            AppUpdateVersionsText = $"v{info.CurrentVersion}  →  v{info.LatestVersion}";
+            AppUpdateReleaseNotes = string.IsNullOrWhiteSpace(info.ReleaseNotes)
+                ? loc["Update_DefaultNotes"]
+                : info.ReleaseNotes;
+            AppUpdateStatusText = string.Empty;
+            AppUpdateProgressPercent = 0;
+            IsApplyingAppUpdate = false;
+            IsAppUpdatePromptVisible = true;
+        });
+    }
+
+    [RelayCommand]
+    private async Task AcceptAppUpdateAsync()
+    {
+        if (AvailableAppUpdate is null || IsApplyingAppUpdate)
+            return;
+
+        IsApplyingAppUpdate = true;
+        AppUpdateProgressPercent = 5;
+        AppUpdateStatusText = LocalizationService.Instance["Update_Downloading"];
+
+        var progress = new Progress<(double Percent, string Message)>(p =>
+        {
+            AppUpdateProgressPercent = p.Percent;
+            AppUpdateStatusText = p.Message;
+        });
+
+        var ok = await _appUpdateService.DownloadAndApplyUpdateAsync(AvailableAppUpdate, progress);
+        if (ok)
+        {
+            AppUpdateProgressPercent = 100;
+            AppUpdateStatusText = LocalizationService.Instance["Update_Restarting"];
+            await Task.Delay(350);
+            RequestAppExitForUpdate?.Invoke(this, EventArgs.Empty);
+        }
+        else
+        {
+            IsApplyingAppUpdate = false;
+            AppUpdateStatusText = LocalizationService.Instance["Update_Failed"];
+        }
+    }
+
+    [RelayCommand]
+    private void DismissAppUpdate()
+    {
+        if (IsApplyingAppUpdate)
+            return;
+        IsAppUpdatePromptVisible = false;
+    }
+
+    [RelayCommand]
+    private void OpenReleaseOnGitHub()
+    {
+        var url = AvailableAppUpdate?.ReleaseHtmlUrl ?? $"{_appUpdateService.RepositoryUrl}/releases";
+        _shell.OpenUrl(url);
     }
 
     public async Task HandleClipboardDetectedAsync(Uri uri, PlatformDescriptor platform)

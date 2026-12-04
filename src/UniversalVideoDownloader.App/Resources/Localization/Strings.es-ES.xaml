@@ -179,10 +179,30 @@
     <sys:String x:Key="Settings_RefreshLogs">Actualizar logs</sys:String>
     <sys:String x:Key="Settings_RestoreDefaults">Restaurar valores</sys:String>
     <sys:String x:Key="Settings_RestoreConfirm">¿Restaurar toda la configuración a los valores predeterminados?</sys:String>
+    <sys:String x:Key="Settings_BrowserCompanion">Extensión de navegador (Chromium)</sys:String>
+    <sys:String x:Key="Settings_BrowserCompanionDesc">Conecta la extensión de Chrome, Edge, Brave u Opera localmente (127.0.0.1) para detectar videos y elegir resolución al instante.</sys:String>
+    <sys:String x:Key="Settings_OpenExtensionFolder">Abrir carpeta de la extensión</sys:String>
+    <sys:String x:Key="Settings_AppUpdates">Actualizaciones de la app (GitHub)</sys:String>
+    <sys:String x:Key="Settings_AppUpdatesDesc">Comprueba nuevas versiones oficiales en GitHub al iniciar y pregunta antes de actualizar (con SHA-256).</sys:String>
+    <sys:String x:Key="Settings_CheckAppUpdate">Buscar actualización</sys:String>
+    <sys:String x:Key="Settings_OpenGitHub">Abrir en GitHub</sys:String>
+    <sys:String x:Key="Settings_CheckingAppUpdate">Buscando versiones en GitHub...</sys:String>
+    <sys:String x:Key="Settings_AppUpdateFound">¡Nueva versión v{0} disponible en GitHub!</sys:String>
+    <sys:String x:Key="Settings_AppUpToDate">Ya estás usando la versión más reciente (v{0}).</sys:String>
+
+    <sys:String x:Key="Update_PromptTitle">Nueva versión de down2u disponible</sys:String>
+    <sys:String x:Key="Update_PromptQuestion">¿Deseas descargar y actualizar ahora? Si eliges que no, se mantendrá tu versión actual.</sys:String>
+    <sys:String x:Key="Update_DefaultNotes">Incluye mejoras verificadas por SHA-256 de seguridad, estabilidad y compatibilidad.</sys:String>
+    <sys:String x:Key="Update_KeepCurrent">Mantener versión actual</sys:String>
+    <sys:String x:Key="Update_InstallNow">Actualizar ahora</sys:String>
+    <sys:String x:Key="Update_Downloading">Descargando actualización oficial...</sys:String>
+    <sys:String x:Key="Update_Restarting">Reiniciando para completar la actualización...</sys:String>
+    <sys:String x:Key="Update_Failed">No se pudo aplicar la actualización. Revisa los logs o descárgala en GitHub.</sys:String>
 
     <sys:String x:Key="Tray_Show">Abrir ventana</sys:String>
     <sys:String x:Key="Tray_PasteAnalyze">Pegar y analizar enlace</sys:String>
     <sys:String x:Key="Tray_Exit">Salir</sys:String>
+    <sys:String x:Key="Notif_BrowserDownloadStarted">Descarga iniciada desde el navegador</sys:String>
     <sys:String x:Key="Notif_DownloadComplete">Descarga completada</sys:String>
     <sys:String x:Key="Notif_DownloadFailed">Error de descarga</sys:String>
     <sys:String x:Key="Notif_ClipboardDetected">Enlace compatible detectado ({0})</sys:String>

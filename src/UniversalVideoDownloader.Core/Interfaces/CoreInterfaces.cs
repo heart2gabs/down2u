@@ -102,3 +102,14 @@ public interface IDiagnosticsLogger
     void Error(string category, string message, Exception? exception = null);
     Task<string> ReadRecentLogsAsync(int maxLines = 250, CancellationToken cancellationToken = default);
 }
+
+public interface IAppUpdateService
+{
+    string CurrentVersion { get; }
+    string RepositoryUrl { get; }
+    Task<AppUpdateInfo> CheckForUpdateAsync(CancellationToken cancellationToken = default);
+    Task<bool> DownloadAndApplyUpdateAsync(
+        AppUpdateInfo update,
+        IProgress<(double Percent, string Message)>? progress = null,
+        CancellationToken cancellationToken = default);
+}

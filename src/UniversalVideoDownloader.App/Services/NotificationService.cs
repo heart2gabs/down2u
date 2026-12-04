@@ -34,6 +34,28 @@ public sealed class NotificationService : IDisposable
         }
     }
 
+    public void ShowBrowserDownloadStarted(string title, string formatLabel, string qualityLabel)
+    {
+        if (!_settings.Current.EnableNotifications) return;
+        var loc = LocalizationService.Instance;
+        var header = loc["Notif_BrowserDownloadStarted"];
+        var detail = string.IsNullOrWhiteSpace(qualityLabel)
+            ? $"{title} ({formatLabel})"
+            : $"{title} ({qualityLabel} · {formatLabel})";
+
+        try
+        {
+            new ToastContentBuilder()
+                .AddText(header)
+                .AddText(detail)
+                .Show();
+        }
+        catch
+        {
+            _tray.ShowBalloonFallback(header, detail, Forms.ToolTipIcon.Info);
+        }
+    }
+
     public void ShowDownloadCompleted(string title, string? filePath)
     {
         if (!_settings.Current.EnableNotifications) return;

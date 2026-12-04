@@ -194,6 +194,17 @@ public sealed record DependencyStatus(
     string? LatestYtDlpVersion = null,
     bool IsUpdateAvailable = false);
 
+public sealed record AppUpdateInfo(
+    string CurrentVersion,
+    string LatestVersion,
+    bool IsUpdateAvailable,
+    string? ReleaseNotes,
+    string? ReleaseHtmlUrl,
+    string? AssetName,
+    string? AssetDownloadUrl,
+    string? ChecksumsDownloadUrl,
+    bool IsPortableInstall);
+
 public sealed record HardwareEncoderCapabilities(
     bool HasNvidiaNvenc,
     bool HasAmdAmf,

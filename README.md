@@ -49,6 +49,8 @@
 - **Resilient Download Manager**: Real-time progress telemetry, batch links, selectable playlists/carousels, pause & resume (`.part` + `--continue` / HTTP `Range`), clean cancellation via Windows Job Objects (zero orphan processes), speed limits, concurrency control, duplicate policies, and automatic SQLite queue recovery on restart.
 - **Persistent SQLite History**: Instant search, platform & format filters, sorting, native File Explorer reveal (`SHOpenFolderAndSelectItems`), and one-click re-download.
 - **Native Windows Integrations**: Dark / Light / System themes, customizable accent colors, System Tray, Taskbar progress indicator, native Toast notifications, Drag & Drop, optional privacy-first clipboard monitor (disabled by default), keyboard shortcuts (`Ctrl+V`, `Ctrl+N`, `Ctrl+J`, `Ctrl+H`, `Ctrl+F`, `Ctrl+,`), and live language switching (`pt-BR`, `en-US`, `es-ES`).
+- **Built-In GitHub Self-Updater**: Displays the running app version in the sidebar and Settings, checks official GitHub Releases automatically (optional), asks before upgrading (with SHA-256 verification against `CHECKSUMS.txt`), and updates both Installed and Portable builds seamlessly.
+- **Chromium Browser Companion Extension**: Included Manifest V3 extension (`extension/down2u-companion`) for **Chrome, Edge, Brave, Opera, Vivaldi, and Arc** — detects videos on websites, shows a clean floating format & resolution picker (Video resolutions & Audio formats), and sends chosen downloads straight to `down2u` over a hardened localhost bridge (`127.0.0.1:47291`).
 
 ---
 
@@ -59,15 +61,23 @@
 ├── .github/                  # GitHub Actions CI & Release workflows, Issue/PR templates
 ├── assets/                   # Brand icons (app.ico, 256px/512px PNG, frameless logo mark)
 ├── docs/                     # Architecture, Platform Matrix, Third-Party Licenses & screenshots
+├── extension/
+│   └── down2u-companion/     # Manifest V3 Chromium companion extension (Chrome, Edge, Brave, Opera, Vivaldi)
 ├── installer/                # Release build script, Inno Setup script (down2u.iss) & icon generator
 ├── src/
 │   ├── UniversalVideoDownloader.Core/            # Domain models, validation, format selection, error classifier
-│   ├── UniversalVideoDownloader.Infrastructure/  # Modular extractors, DownloadManager, SQLite, GPU probe, SHA-256 updater
+│   ├── UniversalVideoDownloader.Infrastructure/  # Modular extractors, DownloadManager, SQLite, AppUpdateService, CompanionBridge
 │   └── UniversalVideoDownloader.App/             # Native WPF shell, themes, Geist font, localization, ViewModels & Views
 ├── tests/
-│   └── UniversalVideoDownloader.Tests/           # Unit, SQLite, security, GPU probe & live E2E FFprobe tests
+│   └── UniversalVideoDownloader.Tests/           # Unit, SQLite, security, updater, companion bridge & live E2E FFprobe tests
 └── UniversalVideoDownloader.slnx
 ```
+
+---
+
+## Browser Companion Extension (Chrome / Edge / Brave)
+
+See [extension/down2u-companion/README.md](extension/down2u-companion/README.md) — or inside **down2u → Settings → General**, click **Open extension folder** and load it in `chrome://extensions` (or `edge://extensions`) with **Developer mode → Load unpacked**.
 
 ---
 

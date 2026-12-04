@@ -7,6 +7,7 @@ using UniversalVideoDownloader.App.Services;
 using UniversalVideoDownloader.App.ViewModels;
 using UniversalVideoDownloader.Core.Interfaces;
 using UniversalVideoDownloader.Core.Services;
+using UniversalVideoDownloader.Infrastructure.Companion;
 using UniversalVideoDownloader.Infrastructure.Dependencies;
 using UniversalVideoDownloader.Infrastructure.Downloads;
 using UniversalVideoDownloader.Infrastructure.Extractors;
@@ -14,6 +15,7 @@ using UniversalVideoDownloader.Infrastructure.Logging;
 using UniversalVideoDownloader.Infrastructure.Media;
 using UniversalVideoDownloader.Infrastructure.ProcessManagement;
 using UniversalVideoDownloader.Infrastructure.Storage;
+using UniversalVideoDownloader.Infrastructure.Updates;
 
 namespace UniversalVideoDownloader.App;
 
@@ -69,6 +71,15 @@ public partial class App : Application
         var themeManager = _serviceProvider.GetRequiredService<ThemeManager>();
         themeManager.ApplyTheme(settings.Theme, settings.AccentColorHex);
 
+        var startupService = _serviceProvider.GetRequiredService<WindowsStartupService>();
+        startupService.EnsureUriProtocolRegistered();
+
+        var companionBridge = _serviceProvider.GetRequiredService<CompanionBridgeServer>();
+        if (settings.EnableBrowserCompanion)
+        {
+            companionBridge.Start(settings.BrowserCompanionPort);
+        }
+
         var mainWindow = _serviceProvider.GetRequiredService<MainWindow>();
         MainWindow = mainWindow;
 
@@ -86,23 +97,56 @@ public partial class App : Application
             mainWindow.Show();
         }
 
-        // If user launched with a URL argument, analyze immediately
-        var urlArg = e.Args.FirstOrDefault(a => a.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
-                                                a.StartsWith("https://", StringComparison.OrdinalIgnoreCase));
-        if (!string.IsNullOrWhiteSpace(urlArg))
+        // Handle direct URL argument or custom down2u:// protocol launch
+        var launchUrl = ExtractLaunchUrl(e.Args);
+        if (!string.IsNullOrWhiteSpace(launchUrl))
         {
             var vm = _serviceProvider.GetRequiredService<MainViewModel>();
-            _ = vm.Home.AnalyzeUrlExternalAsync(urlArg);
+            _ = vm.Home.AnalyzeUrlExternalAsync(launchUrl);
         }
 
 #if DEBUG
         var qaIndex = Array.FindIndex(e.Args, a => a.Equals("--render-qa", StringComparison.OrdinalIgnoreCase));
         if (qaIndex >= 0 && qaIndex + 1 < e.Args.Length)
         {
+            var vm = _serviceProvider.GetRequiredService<MainViewModel>();
+            vm.SuppressStartupUpdateCheck = true;
             var outDir = e.Args[qaIndex + 1];
-            _ = RunVisualQaCaptureAsync(mainWindow, _serviceProvider.GetRequiredService<MainViewModel>(), themeManager, outDir);
+            _ = RunVisualQaCaptureAsync(mainWindow, vm, themeManager, outDir);
         }
 #endif
+    }
+
+    private static string? ExtractLaunchUrl(string[] args)
+    {
+        foreach (var raw in args)
+        {
+            if (raw.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                raw.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            {
+                return raw;
+            }
+
+            if (raw.StartsWith("down2u://", StringComparison.OrdinalIgnoreCase) &&
+                Uri.TryCreate(raw, UriKind.Absolute, out var customUri))
+            {
+                var query = customUri.Query.TrimStart('?');
+                foreach (var pair in query.Split('&', StringSplitOptions.RemoveEmptyEntries))
+                {
+                    var eq = pair.IndexOf('=');
+                    if (eq > 0 && pair[..eq].Equals("url", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var decoded = Uri.UnescapeDataString(pair[(eq + 1)..]);
+                        if (decoded.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                            decoded.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                        {
+                            return decoded;
+                        }
+                    }
+                }
+            }
+        }
+        return null;
     }
 
 #if DEBUG
@@ -142,25 +186,23 @@ public partial class App : Application
             vm.SelectedTabIndex = 0;
             await SnapAsync("qa_1_home_dark.png");
 
-            vm.SelectedTabIndex = 2;
-            await Task.Delay(500);
-            await SnapAsync("qa_3_history_dark.png");
-
             vm.SelectedTabIndex = 3;
             await Task.Delay(500);
             await SnapAsync("qa_4_settings_dark.png");
 
-            vm.Settings.SelectedCategory = "advanced";
-            await Task.Delay(400);
-            await SnapAsync("qa_4b_settings_advanced_dark.png");
+            vm.ShowAppUpdatePrompt(new Core.Models.AppUpdateInfo(
+                "1.1.0", "1.2.0", true,
+                "- Extensão Chromium Companion integrada\n- Atualizador automático verificado via SHA-256\n- Melhorias de segurança e estabilidade",
+                "https://github.com/heart2gabs/down2u/releases",
+                "down2u-Setup-1.2.0-win-x64.exe",
+                null, null, false));
+            await Task.Delay(350);
+            await SnapAsync("qa_7_update_modal_dark.png");
+            vm.DismissAppUpdateCommand.Execute(null);
 
             themeManager.ApplyTheme(Core.Enums.AppThemeMode.Light, "#A7CCF7", window);
             vm.SelectedTabIndex = 0;
             await SnapAsync("qa_5_home_light.png");
-
-            vm.SelectedTabIndex = 2;
-            await Task.Delay(400);
-            await SnapAsync("qa_6_history_light.png");
         }
         finally
         {
@@ -205,6 +247,7 @@ public partial class App : Application
                 var thumbs = _serviceProvider.GetService<IThumbnailCache>();
                 thumbs?.PruneOldEntries();
 
+                _serviceProvider.GetService<CompanionBridgeServer>()?.Dispose();
                 _serviceProvider.GetService<ClipboardMonitorService>()?.Dispose();
                 _serviceProvider.GetService<NotificationService>()?.Dispose();
                 _serviceProvider.GetService<TrayIconService>()?.Dispose();
@@ -291,6 +334,8 @@ public partial class App : Application
         services.AddSingleton<IMediaAnalysisService, MediaAnalysisService>();
 
         services.AddSingleton<IDownloadManager, DownloadManager>();
+        services.AddSingleton<IAppUpdateService, AppUpdateService>();
+        services.AddSingleton<CompanionBridgeServer>();
 
         // Native Windows Services
         services.AddSingleton<ThemeManager>();

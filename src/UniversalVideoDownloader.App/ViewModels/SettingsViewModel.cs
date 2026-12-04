@@ -1,3 +1,4 @@
+using System.IO;
 using System.Windows;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -6,6 +7,7 @@ using UniversalVideoDownloader.Core.Enums;
 using UniversalVideoDownloader.Core.Interfaces;
 using UniversalVideoDownloader.Core.Models;
 using UniversalVideoDownloader.Core.Services;
+using UniversalVideoDownloader.Infrastructure.Companion;
 
 namespace UniversalVideoDownloader.App.ViewModels;
 
@@ -17,12 +19,19 @@ public sealed partial class SettingsViewModel : ObservableObject
     private readonly IDependencyManager _dependencyManager;
     private readonly IHardwareAccelerationDetector _hwDetector;
     private readonly IDownloadManager _downloadManager;
+    private readonly IAppUpdateService _appUpdateService;
+    private readonly CompanionBridgeServer _companionBridge;
     private readonly ThemeManager _themeManager;
     private readonly WindowsStartupService _startupService;
     private readonly ClipboardMonitorService _clipboardMonitor;
     private readonly ShellService _shell;
     private readonly IDiagnosticsLogger _logger;
     private bool _suppressSave;
+
+    public event EventHandler<AppUpdateInfo>? AppUpdateAvailable;
+
+    public string AppVersionDisplay => $"down2u v{_appUpdateService.CurrentVersion}";
+    public string AppVersionShort => $"v{_appUpdateService.CurrentVersion}";
 
     [ObservableProperty] private string _selectedCategory = "general";
 
@@ -36,6 +45,11 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private bool _enableClipboardMonitor;
     [ObservableProperty] private bool _clipboardAutoDownload;
     [ObservableProperty] private DownloadMode _clipboardAutoDownloadMode = DownloadMode.QuickMp4;
+    [ObservableProperty] private bool _autoCheckAppUpdates = true;
+    [ObservableProperty] private bool _enableBrowserCompanion = true;
+    [ObservableProperty] private string _companionStatusText = string.Empty;
+    [ObservableProperty] private bool _isCheckingAppUpdate;
+    [ObservableProperty] private string _appUpdateCheckMessage = string.Empty;
 
     // Downloads
     [ObservableProperty] private string _outputDirectory = string.Empty;
@@ -107,6 +121,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         IDependencyManager dependencyManager,
         IHardwareAccelerationDetector hwDetector,
         IDownloadManager downloadManager,
+        IAppUpdateService appUpdateService,
+        CompanionBridgeServer companionBridge,
         ThemeManager themeManager,
         WindowsStartupService startupService,
         ClipboardMonitorService clipboardMonitor,
@@ -117,6 +133,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         _dependencyManager = dependencyManager;
         _hwDetector = hwDetector;
         _downloadManager = downloadManager;
+        _appUpdateService = appUpdateService;
+        _companionBridge = companionBridge;
         _themeManager = themeManager;
         _startupService = startupService;
         _clipboardMonitor = clipboardMonitor;
@@ -124,6 +142,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         _logger = logger;
 
         LoadFromModel(settingsService.Current);
+        RefreshCompanionStatus();
     }
 
     public async Task InitializeDiagnosticsAsync()
@@ -168,6 +187,8 @@ public sealed partial class SettingsViewModel : ObservableObject
             EnableClipboardMonitor = s.EnableClipboardMonitor;
             ClipboardAutoDownload = s.ClipboardAutoDownload;
             ClipboardAutoDownloadMode = s.ClipboardAutoDownloadMode;
+            AutoCheckAppUpdates = s.AutoCheckAppUpdates;
+            EnableBrowserCompanion = s.EnableBrowserCompanion;
 
             OutputDirectory = s.OutputDirectory;
             DefaultDownloadMode = s.DefaultDownloadMode;
@@ -244,6 +265,27 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     partial void OnClipboardAutoDownloadChanged(bool value) => PersistSettings();
     partial void OnClipboardAutoDownloadModeChanged(DownloadMode value) => PersistSettings();
+    partial void OnAutoCheckAppUpdatesChanged(bool value) => PersistSettings();
+
+    partial void OnEnableBrowserCompanionChanged(bool value)
+    {
+        if (!_suppressSave)
+        {
+            if (value)
+                _companionBridge.Start(_settingsService.Current.BrowserCompanionPort);
+            else
+                _companionBridge.Stop();
+            RefreshCompanionStatus();
+        }
+        PersistSettings();
+    }
+
+    private void RefreshCompanionStatus()
+    {
+        CompanionStatusText = _companionBridge.IsRunning
+            ? $"127.0.0.1:{_companionBridge.Port}"
+            : "Offline";
+    }
     partial void OnOutputDirectoryChanged(string value) => PersistSettings();
     partial void OnDefaultDownloadModeChanged(DownloadMode value) => PersistSettings();
     partial void OnDefaultVideoQualityChanged(VideoQualityPreset value) => PersistSettings();
@@ -297,6 +339,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         s.EnableClipboardMonitor = EnableClipboardMonitor;
         s.ClipboardAutoDownload = ClipboardAutoDownload;
         s.ClipboardAutoDownloadMode = ClipboardAutoDownloadMode;
+        s.AutoCheckAppUpdates = AutoCheckAppUpdates;
+        s.EnableBrowserCompanion = EnableBrowserCompanion;
 
         s.OutputDirectory = OutputDirectory;
         s.DefaultDownloadMode = DefaultDownloadMode;
@@ -410,6 +454,67 @@ public sealed partial class SettingsViewModel : ObservableObject
         {
             IsUpdatingDependency = false;
         }
+    }
+
+    [RelayCommand]
+    private async Task CheckAppUpdateAsync()
+    {
+        if (IsCheckingAppUpdate) return;
+        IsCheckingAppUpdate = true;
+        var loc = LocalizationService.Instance;
+        AppUpdateCheckMessage = loc["Settings_CheckingAppUpdate"];
+        try
+        {
+            var info = await _appUpdateService.CheckForUpdateAsync();
+            if (info.IsUpdateAvailable)
+            {
+                AppUpdateCheckMessage = loc.Format("Settings_AppUpdateFound", info.LatestVersion);
+                AppUpdateAvailable?.Invoke(this, info);
+            }
+            else
+            {
+                AppUpdateCheckMessage = loc.Format("Settings_AppUpToDate", info.CurrentVersion);
+            }
+        }
+        finally
+        {
+            IsCheckingAppUpdate = false;
+        }
+    }
+
+    [RelayCommand]
+    private void OpenGitHub() => _shell.OpenUrl(_appUpdateService.RepositoryUrl);
+
+    [RelayCommand]
+    private void OpenExtensionFolder()
+    {
+        var extDir = ResolveExtensionDirectory();
+        if (!string.IsNullOrWhiteSpace(extDir))
+        {
+            _shell.OpenInExplorer(extDir);
+        }
+        else
+        {
+            _shell.OpenUrl($"{_appUpdateService.RepositoryUrl}/tree/main/extension/down2u-companion");
+        }
+    }
+
+    private static string? ResolveExtensionDirectory()
+    {
+        var bundled = Path.Combine(AppContext.BaseDirectory, "extension", "down2u-companion");
+        if (Directory.Exists(bundled))
+            return bundled;
+
+        // Walk up during local development builds
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        for (var i = 0; i < 7 && dir is not null; i++)
+        {
+            var candidate = Path.Combine(dir.FullName, "extension", "down2u-companion");
+            if (Directory.Exists(candidate))
+                return candidate;
+            dir = dir.Parent;
+        }
+        return null;
     }
 
     [RelayCommand]
