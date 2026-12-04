@@ -123,3 +123,9 @@ powershell -ExecutionPolicy Bypass -File .\installer\generate-icon.ps1
 ## License
 
 Released under the [MIT License](LICENSE). Bundled third-party binaries (`yt-dlp`, `FFmpeg`/`FFprobe`) and embedded fonts (`Geist`) retain their respective open-source licenses; see [docs/THIRD_PARTY_LICENSES.md](docs/THIRD_PARTY_LICENSES.md).
+
+---
+
+<p align="center">
+  <sub>Built by <strong>heart2gabs</strong> with the assistance of <strong>Antigravity</strong> (Google DeepMind).</sub>
+</p>
