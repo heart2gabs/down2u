@@ -51,7 +51,9 @@ public sealed class AppUpdateService : IAppUpdateService
             await using var stream = await resp.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
             using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken).ConfigureAwait(false);
 
-            return ParseReleaseJson(doc.RootElement, CurrentVersion, _paths.IsPortableMode, RuntimeInformation.OSArchitecture);
+            var result = ParseReleaseJson(doc.RootElement, CurrentVersion, _paths.IsPortableMode, RuntimeInformation.OSArchitecture);
+            _logger.Info("AppUpdate", $"Checked GitHub release: current=v{result.CurrentVersion}, latest=v{result.LatestVersion}, updateAvailable={result.IsUpdateAvailable}");
+            return result;
         }
         catch (Exception ex)
         {

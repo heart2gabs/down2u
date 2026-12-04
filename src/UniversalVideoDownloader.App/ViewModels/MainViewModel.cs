@@ -122,43 +122,67 @@ public sealed partial class MainViewModel : ObservableObject
         await History.RefreshAsync();
         await Home.RefreshRecentDownloadsAsync();
 
-        // Check dependencies & GitHub app releases asynchronously so startup stays instantaneous
+        // 1. Check GitHub app releases immediately in parallel (never blocked by FFmpeg/GPU diagnostics)
+        if (!SuppressStartupUpdateCheck && _settingsService.Current.AutoCheckAppUpdates)
+        {
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await Task.Delay(400).ConfigureAwait(false);
+                    var appUpdate = await _appUpdateService.CheckForUpdateAsync().ConfigureAwait(false);
+                    if (appUpdate.IsUpdateAvailable)
+                    {
+                        ShowAppUpdatePrompt(appUpdate);
+                    }
+                }
+                catch
+                {
+                    // Never crash startup on background update check failures
+                }
+            });
+        }
+
+        // 2. Check dependencies & hardware diagnostics independently so startup stays instantaneous
         _ = Task.Run(async () =>
         {
-            var status = await _dependencyManager.GetStatusAsync();
-            if (!status.IsYtDlpReady)
+            try
             {
-                SetBanner("Downloading official yt-dlp extractor...");
-                await _dependencyManager.EnsureYtDlpAsync();
-            }
-
-            if (!status.IsFfmpegReady)
-            {
-                SetBanner("Downloading official FFmpeg & FFprobe...");
-                await _dependencyManager.EnsureFfmpegAsync();
-            }
-
-            if (_settingsService.Current.AutoCheckDependencyUpdates)
-            {
-                var updated = await _dependencyManager.CheckForUpdatesAsync();
-                if (updated.IsUpdateAvailable)
+                var status = await _dependencyManager.GetStatusAsync();
+                if (!status.IsYtDlpReady)
                 {
-                    SetBanner($"Updating yt-dlp to {updated.LatestYtDlpVersion}...");
-                    await _dependencyManager.EnsureYtDlpAsync(forceUpdate: true);
+                    SetBanner("Downloading official yt-dlp extractor...");
+                    await _dependencyManager.EnsureYtDlpAsync();
+                }
+
+                if (!status.IsFfmpegReady)
+                {
+                    SetBanner("Downloading official FFmpeg & FFprobe...");
+                    await _dependencyManager.EnsureFfmpegAsync();
+                }
+
+                if (_settingsService.Current.AutoCheckDependencyUpdates)
+                {
+                    var updated = await _dependencyManager.CheckForUpdatesAsync();
+                    if (updated.IsUpdateAvailable)
+                    {
+                        SetBanner($"Updating yt-dlp to {updated.LatestYtDlpVersion}...");
+                        await _dependencyManager.EnsureYtDlpAsync(forceUpdate: true);
+                    }
                 }
             }
-
-            SetBanner(string.Empty);
-            await Settings.InitializeDiagnosticsAsync();
-
-            if (!SuppressStartupUpdateCheck && _settingsService.Current.AutoCheckAppUpdates)
+            finally
             {
-                await Task.Delay(1200);
-                var appUpdate = await _appUpdateService.CheckForUpdateAsync();
-                if (appUpdate.IsUpdateAvailable)
-                {
-                    ShowAppUpdatePrompt(appUpdate);
-                }
+                SetBanner(string.Empty);
+            }
+
+            try
+            {
+                await Settings.InitializeDiagnosticsAsync();
+            }
+            catch
+            {
+                // Ignore diagnostics probe failures on startup
             }
         });
     }

@@ -4,6 +4,13 @@ All notable changes to **down2u** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.3] - 2026-12-04
+
+### Fixed
+- **Instant Startup Auto-Update Check (`MainViewModel`, `AppUpdateService`)**:
+  - Decoupled GitHub Releases auto-update check into an independent, fault-isolated parallel task that runs ~400 ms after window load instead of waiting 10–18 seconds behind FFmpeg SHA-256 verification and GPU encoder probing.
+  - Added explicit `[AppUpdate]` diagnostic logging for release check results.
+
 ## [1.1.2] - 2026-12-04
 
 ### Fixed
