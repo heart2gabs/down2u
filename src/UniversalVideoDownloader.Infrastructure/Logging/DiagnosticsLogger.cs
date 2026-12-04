@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.RegularExpressions;
 using UniversalVideoDownloader.Core.Interfaces;
 using UniversalVideoDownloader.Core.Services;
 using UniversalVideoDownloader.Infrastructure.Storage;
@@ -7,6 +8,9 @@ namespace UniversalVideoDownloader.Infrastructure.Logging;
 
 public sealed class DiagnosticsLogger : IDiagnosticsLogger
 {
+    private static readonly Regex UrlRegex = new(@"https?://[^\s<>""']+", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex SensitiveHeaderRegex = new(@"(?im)\b(authorization|proxy-authorization|cookie|set-cookie)\s*:\s*[^\r\n]+", RegexOptions.Compiled);
+
     private readonly object _gate = new();
     public string LogDirectory { get; }
     public string CurrentLogFilePath => Path.Combine(LogDirectory, $"uvd-{DateTime.Now:yyyy-MM-dd}.log");
@@ -57,7 +61,10 @@ public sealed class DiagnosticsLogger : IDiagnosticsLogger
 
     private void Write(string level, string category, string message)
     {
-        var clean = ErrorClassifier.SanitizeTechnicalDetails(message).Replace("\r\n", " ").Replace('\n', ' ');
+        var clean = ErrorClassifier.SanitizeTechnicalDetails(message);
+        clean = UrlRegex.Replace(clean, "[url redacted]");
+        clean = SensitiveHeaderRegex.Replace(clean, "$1: [redacted]");
+        clean = clean.Replace("\r\n", " ").Replace('\r', ' ').Replace('\n', ' ');
         var line = $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] [{level}] [{category}] {clean}{Environment.NewLine}";
         lock (_gate)
         {

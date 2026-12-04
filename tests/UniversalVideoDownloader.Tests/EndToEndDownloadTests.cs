@@ -50,9 +50,26 @@ public sealed class EndToEndDownloadTests : IDisposable
         var settings = new SettingsService(_paths);
         await settings.LoadAsync();
         var deps = new DependencyManager(_paths, settings, runner, http, logger);
+
+        // Reuse locally verified down2u tools if present; otherwise download official SHA-256 verified binaries
+        var localDown2uBin = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "down2u", "bin");
+        if (DependencyManager.HasRecordedIntegrity(Path.Combine(localDown2uBin, "yt-dlp.exe")) &&
+            DependencyManager.HasRecordedIntegrity(Path.Combine(localDown2uBin, "ffmpeg.exe")) &&
+            DependencyManager.HasRecordedIntegrity(Path.Combine(localDown2uBin, "ffprobe.exe")))
+        {
+            settings.Current.CustomDependenciesDirectory = localDown2uBin;
+        }
+        else
+        {
+            Assert.True(await deps.EnsureYtDlpAsync(), "Official verified yt-dlp download failed");
+            Assert.True(await deps.EnsureFfmpegAsync(), "Official verified FFmpeg download failed");
+        }
+
         var status = await deps.GetStatusAsync();
-        Assert.True(status.IsYtDlpReady, "yt-dlp must be available for E2E test");
-        Assert.True(status.IsFfmpegReady, "ffmpeg must be available for E2E test");
+        Assert.True(status.IsYtDlpReady, "verified yt-dlp must be available for E2E test");
+        Assert.True(status.IsFfmpegReady, "verified ffmpeg + ffprobe must be available for E2E test");
 
         var thumbs = new ThumbnailCache(_paths, http);
         var analysis = new MediaAnalysisService(

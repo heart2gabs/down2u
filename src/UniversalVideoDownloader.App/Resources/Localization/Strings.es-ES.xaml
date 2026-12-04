@@ -200,6 +200,7 @@
     <sys:String x:Key="Error_DuplicateFile">El archivo ya existe en la carpeta de destino y se omitió según la configuración.</sys:String>
     <sys:String x:Key="Error_OutdatedDependencies">El extractor puede estar desactualizado. Actualiza yt-dlp en Configuración &gt; Avanzado.</sys:String>
     <sys:String x:Key="Error_MissingYtDlp">No se encontró yt-dlp. Descárgalo en Configuración &gt; Avanzado.</sys:String>
+    <sys:String x:Key="Error_MissingFfmpeg">FFmpeg y FFprobe verificados no se encontraron juntos. Instálalos en Configuración &gt; Avanzado.</sys:String>
     <sys:String x:Key="Error_RateLimited">La plataforma limitó temporalmente las solicitudes. Espera un momento e inténtalo de nuevo.</sys:String>
     <sys:String x:Key="Error_QualityUnavailable">La calidad o formato seleccionado no está disponible para este contenido.</sys:String>
     <sys:String x:Key="Error_Interrupted">La descarga fue interrumpida antes de completarse.</sys:String>

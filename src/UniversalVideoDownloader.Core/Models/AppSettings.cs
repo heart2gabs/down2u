@@ -37,7 +37,7 @@ public sealed class AppSettings
 
     // Advanced
     public string CustomDependenciesDirectory { get; set; } = string.Empty;
-    public bool AutoCheckDependencyUpdates { get; set; } = true;
+    public bool AutoCheckDependencyUpdates { get; set; } = false; // Disabled by default (no background network calls on startup)
     public string ConversionPreset { get; set; } = "medium"; // fast, medium, slow
     public HardwareAccelerationMode HardwareAcceleration { get; set; } = HardwareAccelerationMode.Auto;
     public bool PreferRemuxOverRecode { get; set; } = true;

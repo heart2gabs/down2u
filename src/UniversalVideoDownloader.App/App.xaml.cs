@@ -1,9 +1,12 @@
+using System.Net;
 using System.Net.Http;
+using System.Net.Sockets;
 using System.Windows;
 using Microsoft.Extensions.DependencyInjection;
 using UniversalVideoDownloader.App.Services;
 using UniversalVideoDownloader.App.ViewModels;
 using UniversalVideoDownloader.Core.Interfaces;
+using UniversalVideoDownloader.Core.Services;
 using UniversalVideoDownloader.Infrastructure.Dependencies;
 using UniversalVideoDownloader.Infrastructure.Downloads;
 using UniversalVideoDownloader.Infrastructure.Extractors;
@@ -233,10 +236,44 @@ public partial class App : Application
 
         services.AddSingleton(_ =>
         {
-            var handler = new HttpClientHandler
+            var handler = new SocketsHttpHandler
             {
                 AllowAutoRedirect = true,
-                AutomaticDecompression = System.Net.DecompressionMethods.All
+                MaxAutomaticRedirections = 5,
+                UseProxy = false,
+                UseCookies = false,
+                AutomaticDecompression = DecompressionMethods.All,
+                ConnectCallback = async (context, cancellationToken) =>
+                {
+                    var host = context.DnsEndPoint.Host;
+                    if (!PublicNetworkAddress.IsAllowedHost(host))
+                        throw new HttpRequestException("Non-public host blocked.");
+
+                    var addresses = await Dns.GetHostAddressesAsync(host, cancellationToken).ConfigureAwait(false);
+                    if (addresses.Length == 0 || !addresses.All(PublicNetworkAddress.IsAllowed))
+                        throw new HttpRequestException("Non-public DNS destination blocked.");
+
+                    Exception? lastError = null;
+                    foreach (var ip in addresses)
+                    {
+                        var socket = new Socket(ip.AddressFamily, SocketType.Stream, ProtocolType.Tcp)
+                        {
+                            NoDelay = true
+                        };
+                        try
+                        {
+                            await socket.ConnectAsync(ip, context.DnsEndPoint.Port, cancellationToken).ConfigureAwait(false);
+                            return new NetworkStream(socket, ownsSocket: true);
+                        }
+                        catch (Exception ex)
+                        {
+                            socket.Dispose();
+                            lastError = ex;
+                        }
+                    }
+
+                    throw new HttpRequestException("Public endpoint connection failed.", lastError);
+                }
             };
             return new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(45) };
         });

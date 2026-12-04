@@ -181,4 +181,53 @@ public sealed class CoreLogicTests
         Assert.DoesNotContain("alice", classified.SanitizedTechnicalDetails);
         Assert.DoesNotContain("abc123", classified.SanitizedTechnicalDetails);
     }
+
+    [Theory]
+    [InlineData("localhost", false)]
+    [InlineData("sub.localhost", false)]
+    [InlineData("printer.local", false)]
+    [InlineData("api.internal", false)]
+    [InlineData("router.home.arpa", false)]
+    [InlineData("127.0.0.1", false)]
+    [InlineData("10.0.0.1", false)]
+    [InlineData("172.16.0.1", false)]
+    [InlineData("192.168.1.5", false)]
+    [InlineData("169.254.169.254", false)]
+    [InlineData("100.64.0.1", false)]
+    [InlineData("0.0.0.0", false)]
+    [InlineData("224.0.0.1", false)]
+    [InlineData("::1", false)]
+    [InlineData("fc00::1", false)]
+    [InlineData("fe80::1", false)]
+    [InlineData("::ffff:127.0.0.1", false)]
+    [InlineData("::ffff:10.0.0.5", false)]
+    [InlineData("youtube.com", true)]
+    [InlineData("8.8.8.8", true)]
+    [InlineData("1.1.1.1", true)]
+    [InlineData("2606:4700:4700::1111", true)]
+    public void PublicNetworkAddress_BlocksNonPublicAndAllowsPublicEndpoints(string host, bool expectedAllowed)
+    {
+        Assert.Equal(expectedAllowed, PublicNetworkAddress.IsAllowedHost(host));
+    }
+
+    [Theory]
+    [InlineData("http://10.0.0.1/video.mp4")]
+    [InlineData("http://192.168.1.10/watch")]
+    [InlineData("https://172.16.5.2/media")]
+    [InlineData("http://nas.local/movie.mp4")]
+    [InlineData("https://metadata.internal/latest")]
+    [InlineData("http://[::1]/secret")]
+    public void UrlValidator_RejectsPrivateAndInternalTargets(string raw)
+    {
+        var result = UrlValidator.Validate(raw);
+        Assert.False(result.IsValid);
+    }
+
+    [Fact]
+    public void AppSettings_DefaultsToSilentPrivacyFirstStartup()
+    {
+        var defaults = AppSettings.CreateDefault();
+        Assert.False(defaults.AutoCheckDependencyUpdates);
+        Assert.False(defaults.EnableClipboardMonitor);
+    }
 }

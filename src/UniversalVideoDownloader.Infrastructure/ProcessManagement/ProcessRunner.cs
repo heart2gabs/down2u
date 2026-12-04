@@ -1,5 +1,7 @@
 using System.Diagnostics;
+using System.Net;
 using System.Text;
+using UniversalVideoDownloader.Core.Services;
 
 namespace UniversalVideoDownloader.Infrastructure.ProcessManagement;
 
@@ -44,6 +46,41 @@ public sealed class ProcessRunner : IDisposable
         string? workingDirectory = null,
         CancellationToken cancellationToken = default)
     {
+        if (string.IsNullOrWhiteSpace(executablePath) ||
+            !Path.IsPathFullyQualified(executablePath) ||
+            !File.Exists(executablePath))
+        {
+            throw new InvalidOperationException("An explicit existing executable path is required.");
+        }
+
+        var argList = arguments.ToList();
+        var exeFileName = Path.GetFileName(executablePath);
+
+        if (exeFileName.Equals("yt-dlp.exe", StringComparison.OrdinalIgnoreCase))
+        {
+            // Enforce DNS public-address pre-check for any media URL passed after '--'
+            var separatorIndex = argList.IndexOf("--");
+            if (separatorIndex >= 0 && separatorIndex + 1 < argList.Count)
+            {
+                for (var i = separatorIndex + 1; i < argList.Count; i++)
+                {
+                    var validation = UrlValidator.Validate(argList[i]);
+                    if (!validation.IsValid || validation.NormalizedUri is null)
+                        throw new InvalidOperationException("Invalid media URL.");
+
+                    var addresses = await Dns.GetHostAddressesAsync(validation.NormalizedUri.IdnHost, cancellationToken).ConfigureAwait(false);
+                    if (addresses.Length == 0 || !addresses.All(PublicNetworkAddress.IsAllowed))
+                        throw new InvalidOperationException("Non-public media host blocked.");
+                }
+            }
+
+            // Prevent external user config files or third-party yt-dlp plugins from executing arbitrary code
+            if (!argList.Contains("--no-plugin-dirs", StringComparer.Ordinal))
+                argList.Insert(0, "--no-plugin-dirs");
+            if (!argList.Contains("--ignore-config", StringComparer.Ordinal))
+                argList.Insert(0, "--ignore-config");
+        }
+
         var psi = new ProcessStartInfo
         {
             FileName = executablePath,
@@ -62,7 +99,7 @@ public sealed class ProcessRunner : IDisposable
         }
 
         // Strict ArgumentList usage eliminates shell command injection completely
-        foreach (var arg in arguments)
+        foreach (var arg in argList)
         {
             psi.ArgumentList.Add(arg);
         }

@@ -58,16 +58,13 @@ public static partial class UrlValidator
             return new UrlValidationResult(false, null, "UnsupportedScheme");
         }
 
-        if (string.IsNullOrWhiteSpace(uri.Host) || !uri.Host.Contains('.', StringComparison.Ordinal))
+        if (string.IsNullOrWhiteSpace(uri.Host))
         {
             return new UrlValidationResult(false, null, "InvalidHost");
         }
 
-        // Disallow loopback/link-local/private SSRF targets
-        if (uri.IsLoopback ||
-            uri.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase) ||
-            uri.Host.StartsWith("127.", StringComparison.Ordinal) ||
-            uri.Host.StartsWith("169.254.", StringComparison.Ordinal))
+        // Disallow loopback, link-local, RFC 1918 private, CGNAT, and internal SSRF targets
+        if (uri.IsLoopback || !PublicNetworkAddress.IsAllowedHost(uri.IdnHost))
         {
             return new UrlValidationResult(false, null, "LocalAddressBlocked");
         }

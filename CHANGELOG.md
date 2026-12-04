@@ -4,6 +4,18 @@ All notable changes to **down2u** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Security
+- Added `PublicNetworkAddress` to block RFC 1918 private, loopback, link-local, CGNAT, multicast/reserved IPv4/IPv6 ranges, and internal domains (`.local`, `.internal`, `.localhost`, `.home.arpa`).
+- Hardened `HttpClient` with `SocketsHttpHandler` (`UseProxy = false`, `UseCookies = false`, capped redirects) and DNS-resolving `ConnectCallback` to prevent SSRF and DNS rebinding.
+- Hardened `ProcessRunner` to require explicit absolute executable paths, pre-validate DNS destinations for `yt-dlp`, and enforce `--ignore-config --no-plugin-dirs`.
+- Restricted local FFmpeg conversions in `DownloadManager` with `-protocol_whitelist file,pipe` and enforced co-located verified `ffmpeg.exe` + `ffprobe.exe` pair checks (`Error_MissingFfmpeg`).
+- Hardened `DependencyManager` to remove implicit `PATH` fallback, require recorded `.sha256` sidecars, refuse missing official SHA-256 manifests, validate official GitHub release origins, reject ambiguous/invalid checksums, and cap extracted archive binary sizes.
+- Redacted full URLs (`[url redacted]`) and sensitive HTTP headers (`Authorization`, `Cookie`, `Set-Cookie`) in `DiagnosticsLogger`.
+- Disabled `AutoCheckDependencyUpdates` by default for silent, zero-network startup.
+- Updated `installer/build-release.ps1` to always bundle official SHA-256 verified binaries with `.sha256` integrity sidecars.
+
 ## [1.0.0] - 2026-12-03
 
 ### Added

@@ -57,7 +57,7 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     // Advanced
     [ObservableProperty] private string _customDependenciesDirectory = string.Empty;
-    [ObservableProperty] private bool _autoCheckDependencyUpdates = true;
+    [ObservableProperty] private bool _autoCheckDependencyUpdates;
     [ObservableProperty] private string _conversionPreset = "medium";
     [ObservableProperty] private HardwareAccelerationMode _hardwareAcceleration = HardwareAccelerationMode.Auto;
     [ObservableProperty] private bool _preferRemuxOverRecode = true;

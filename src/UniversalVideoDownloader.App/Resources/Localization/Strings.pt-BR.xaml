@@ -210,6 +210,7 @@
     <sys:String x:Key="Error_DuplicateFile">O arquivo já existe na pasta de destino e foi ignorado conforme sua configuração.</sys:String>
     <sys:String x:Key="Error_OutdatedDependencies">O extrator pode estar desatualizado para esta plataforma. Atualize o yt-dlp em Configurações &gt; Avançado.</sys:String>
     <sys:String x:Key="Error_MissingYtDlp">O executável do yt-dlp não foi encontrado. Baixe-o em Configurações &gt; Avançado.</sys:String>
+    <sys:String x:Key="Error_MissingFfmpeg">FFmpeg e FFprobe não foram encontrados juntos em uma pasta verificada. Baixe-os em Configurações &gt; Avançado.</sys:String>
     <sys:String x:Key="Error_RateLimited">A plataforma aplicou uma limitação temporária de requisições. Aguarde alguns minutos e tente novamente.</sys:String>
     <sys:String x:Key="Error_QualityUnavailable">A qualidade ou formato selecionado não está disponível para esta mídia.</sys:String>
     <sys:String x:Key="Error_Interrupted">O download foi interrompido antes da conclusão.</sys:String>

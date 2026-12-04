@@ -544,8 +544,30 @@ public sealed class DownloadManager : IDownloadManager
         }
 
         var ffmpegPath = _dependencies.ResolveToolPath("ffmpeg.exe");
-        var ffmpegDir = File.Exists(ffmpegPath) ? Path.GetDirectoryName(ffmpegPath) : null;
-        var hwCaps = request.RequiresConversion && File.Exists(ffmpegPath)
+        var ffprobePath = _dependencies.ResolveToolPath("ffprobe.exe");
+        string? ffmpegDir = null;
+        if (File.Exists(ffmpegPath) && File.Exists(ffprobePath))
+        {
+            var dir1 = Path.GetDirectoryName(ffmpegPath);
+            var dir2 = Path.GetDirectoryName(ffprobePath);
+            if (!string.IsNullOrWhiteSpace(dir1) &&
+                string.Equals(dir1, dir2, StringComparison.OrdinalIgnoreCase))
+            {
+                ffmpegDir = dir1;
+            }
+        }
+
+        if (ffmpegDir is null &&
+            (request.RequiresConversion ||
+             request.Mode is DownloadMode.AudioOnly or DownloadMode.QuickMp4 or DownloadMode.Video))
+        {
+            throw new DownloadFailureException(new ClassifiedError(
+                DownloadErrorKind.OutdatedDependencies,
+                "Error_MissingFfmpeg",
+                "Verified FFmpeg and FFprobe must be in the same directory; install them in Settings."));
+        }
+
+        var hwCaps = request.RequiresConversion && ffmpegDir is not null
             ? await _hwDetector.DetectAsync(ffmpegPath, cancellationToken).ConfigureAwait(false)
             : null;
 
@@ -746,7 +768,12 @@ public sealed class DownloadManager : IDownloadManager
                 job.EtaSeconds = null;
                 JobUpdated?.Invoke(this, job);
 
-                var ffArgs = new List<string> { "-y", "-hide_banner", "-loglevel", "error", "-i", partPath };
+                var ffArgs = new List<string>
+                {
+                    "-y", "-hide_banner", "-loglevel", "error",
+                    "-protocol_whitelist", "file,pipe",
+                    "-i", partPath
+                };
                 if (request.Mode == DownloadMode.AudioOnly)
                 {
                     ffArgs.Add("-vn");

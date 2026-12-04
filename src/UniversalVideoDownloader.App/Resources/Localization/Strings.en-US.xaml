@@ -200,6 +200,7 @@
     <sys:String x:Key="Error_DuplicateFile">File already exists in the destination folder and was skipped per your settings.</sys:String>
     <sys:String x:Key="Error_OutdatedDependencies">The extractor may be outdated for this platform. Update yt-dlp in Settings &gt; Advanced.</sys:String>
     <sys:String x:Key="Error_MissingYtDlp">yt-dlp binary was not found. Download it in Settings &gt; Advanced.</sys:String>
+    <sys:String x:Key="Error_MissingFfmpeg">Verified FFmpeg and FFprobe were not found together. Install them in Settings &gt; Advanced.</sys:String>
     <sys:String x:Key="Error_RateLimited">The platform temporarily rate-limited requests. Please wait a moment and try again.</sys:String>
     <sys:String x:Key="Error_QualityUnavailable">The selected quality or format is not available for this media.</sys:String>
     <sys:String x:Key="Error_Interrupted">The download was interrupted before completing.</sys:String>

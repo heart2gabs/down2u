@@ -169,17 +169,108 @@ public sealed class InfrastructureTests : IDisposable
     }
 
     [Fact]
-    public void DependencyManager_VerifiesSha256Integrity()
+    public void DependencyManager_VerifiesSha256IntegrityAndRejectsInvalidManifests()
     {
         var sampleFile = Path.Combine(_tempDir, "yt-dlp.exe");
         var bytes = "official-binary-content"u8.ToArray();
         File.WriteAllBytes(sampleFile, bytes);
         var validHash = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
 
-        DependencyManager.VerifySha256OrThrow(sampleFile, "yt-dlp.exe", $"{validHash}  yt-dlp.exe");
+        // Valid manifest (including optional './' prefix)
+        var verified = DependencyManager.VerifySha256OrThrow(sampleFile, "yt-dlp.exe", $"{validHash}  ./yt-dlp.exe");
+        Assert.Equal(validHash, verified);
 
+        // Wrong hash rejected
         Assert.Throws<InvalidOperationException>(() =>
             DependencyManager.VerifySha256OrThrow(sampleFile, "yt-dlp.exe", "0000000000000000000000000000000000000000000000000000000000000000  yt-dlp.exe"));
+
+        // Missing entry rejected
+        Assert.Throws<InvalidOperationException>(() =>
+            DependencyManager.VerifySha256OrThrow(sampleFile, "yt-dlp.exe", $"{validHash}  other.exe"));
+
+        // Ambiguous duplicate entry rejected
+        Assert.Throws<InvalidOperationException>(() =>
+            DependencyManager.VerifySha256OrThrow(sampleFile, "yt-dlp.exe", $"{validHash}  yt-dlp.exe\n{validHash}  yt-dlp.exe"));
+
+        // Malformed hash rejected
+        Assert.Throws<InvalidOperationException>(() =>
+            DependencyManager.VerifySha256OrThrow(sampleFile, "yt-dlp.exe", "not-a-valid-sha256  yt-dlp.exe"));
+    }
+
+    [Fact]
+    public void DependencyManager_ValidatesOfficialReleaseAssetOrigins()
+    {
+        DependencyManager.ValidateReleaseAssetUrl(
+            "https://github.com/yt-dlp/yt-dlp/releases/download/2026.11.23/yt-dlp.exe",
+            "yt-dlp/yt-dlp");
+
+        Assert.Throws<InvalidOperationException>(() =>
+            DependencyManager.ValidateReleaseAssetUrl("http://github.com/yt-dlp/yt-dlp/releases/download/1/yt-dlp.exe", "yt-dlp/yt-dlp"));
+
+        Assert.Throws<InvalidOperationException>(() =>
+            DependencyManager.ValidateReleaseAssetUrl("https://evil.example/yt-dlp/yt-dlp/releases/download/1/yt-dlp.exe", "yt-dlp/yt-dlp"));
+
+        Assert.Throws<InvalidOperationException>(() =>
+            DependencyManager.ValidateReleaseAssetUrl("https://github.com/other/repo/releases/download/1/yt-dlp.exe", "yt-dlp/yt-dlp"));
+    }
+
+    [Fact]
+    public void DependencyManager_RequiresRecordedIntegrityAndCoLocatedFfmpegPair()
+    {
+        using var runner = new ProcessRunner();
+        var logger = new DiagnosticsLogger(_paths);
+        var settings = new SettingsService(_paths);
+        using var http = new HttpClient();
+        var depMgr = new DependencyManager(_paths, settings, runner, http, logger);
+
+        // Reject arbitrary executable names
+        Assert.Throws<ArgumentException>(() => depMgr.ResolveToolPath("cmd.exe"));
+
+        // Unverified binary without .sha256 sidecar must not be treated as ready
+        var customDir = Path.Combine(_tempDir, "custom-bin");
+        Directory.CreateDirectory(customDir);
+        settings.Current.CustomDependenciesDirectory = customDir;
+
+        var ffmpegPath = Path.Combine(customDir, "ffmpeg.exe");
+        var ffprobePath = Path.Combine(customDir, "ffprobe.exe");
+        File.WriteAllText(ffmpegPath, "fake-ffmpeg");
+        Assert.False(DependencyManager.HasRecordedIntegrity(ffmpegPath));
+
+        // Even with ffmpeg sidecar, missing co-located ffprobe must prevent resolving customDir
+        File.WriteAllText(ffmpegPath + ".sha256", DependencyManager.ComputeSha256Hex(ffmpegPath));
+        Assert.True(DependencyManager.HasRecordedIntegrity(ffmpegPath));
+        Assert.NotEqual(ffmpegPath, depMgr.ResolveToolPath("ffmpeg.exe"));
+
+        // Once both ffmpeg + ffprobe have valid sidecars in the same directory, pair resolves cleanly
+        File.WriteAllText(ffprobePath, "fake-ffprobe");
+        File.WriteAllText(ffprobePath + ".sha256", DependencyManager.ComputeSha256Hex(ffprobePath));
+        Assert.Equal(ffmpegPath, depMgr.ResolveToolPath("ffmpeg.exe"));
+        Assert.Equal(ffprobePath, depMgr.ResolveToolPath("ffprobe.exe"));
+    }
+
+    [Fact]
+    public async Task ProcessRunner_RejectsRelativeOrMissingExecutablePaths()
+    {
+        using var runner = new ProcessRunner();
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            runner.RunBufferedAsync("cmd.exe", ["/c", "echo hi"]));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            runner.RunBufferedAsync(Path.Combine(_tempDir, "nonexistent.exe"), []));
+    }
+
+    [Fact]
+    public async Task DiagnosticsLogger_RedactsUrlsAndSensitiveHeaders()
+    {
+        var logger = new DiagnosticsLogger(_paths);
+        logger.Warn("SecurityTest", "Fetching https://example.com/private?token=xyz\nAuthorization: Bearer topsecret\nCookie: sid=12345");
+
+        var content = await logger.ReadRecentLogsAsync();
+        Assert.Contains("[url redacted]", content);
+        Assert.Contains("Authorization: [redacted]", content);
+        Assert.Contains("Cookie: [redacted]", content);
+        Assert.DoesNotContain("example.com", content);
+        Assert.DoesNotContain("topsecret", content);
+        Assert.DoesNotContain("sid=12345", content);
     }
 
     [Fact]

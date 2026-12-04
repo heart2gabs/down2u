@@ -16,27 +16,44 @@ function Get-FileSha256([string]$Path) {
     return (Get-FileHash -Path $Path -Algorithm SHA256).Hash.ToLowerInvariant()
 }
 
+function Fetch-Utf8Text([string]$Url) {
+    $resp = Invoke-WebRequest -Uri $Url -UseBasicParsing
+    if ($resp.Content -is [byte[]]) {
+        return [System.Text.Encoding]::UTF8.GetString($resp.Content)
+    }
+    return [string]$resp.Content
+}
+
 function Verify-Checksum([string]$FilePath, [string]$AssetName, [string]$SumsText) {
-    $expected = $null
+    $foundHashes = @()
     foreach ($line in ($SumsText -split "`r?`n")) {
         $trimmed = $line.Trim()
         if ([string]::IsNullOrWhiteSpace($trimmed)) { continue }
         $parts = $trimmed -split "\s+"
         if ($parts.Length -ge 2) {
             $name = $parts[-1].TrimStart('*')
+            if ($name.StartsWith("./")) { $name = $name.Substring(2) }
             if ($name -ieq $AssetName -or $name -ilike "*/$AssetName") {
-                $expected = $parts[0].Trim().ToLowerInvariant()
-                break
+                $foundHashes += $parts[0].Trim().ToLowerInvariant()
             }
         }
     }
-    if ($expected) {
-        $actual = Get-FileSha256 $FilePath
-        if ($actual -ne $expected) {
-            throw "SHA-256 mismatch for $AssetName! Expected $expected, got $actual"
-        }
-        Write-Host "  [SHA-256 OK] $AssetName ($actual)" -ForegroundColor Green
+    if ($foundHashes.Count -ne 1 -or $foundHashes[0] -notmatch '^[0-9a-f]{64}$') {
+        throw "Missing, ambiguous or invalid SHA-256 entry for $AssetName in official checksum manifest (matches=$($foundHashes.Count))!"
     }
+    $expected = $foundHashes[0]
+    $actual = Get-FileSha256 $FilePath
+    if ($actual -ne $expected) {
+        throw "SHA-256 mismatch for $AssetName! Expected $expected, got $actual"
+    }
+    Write-Host "  [SHA-256 OK] $AssetName ($actual)" -ForegroundColor Green
+    return $actual
+}
+
+function Write-BinaryWithIntegrity([string]$SourcePath, [string]$DestPath) {
+    Copy-Item $SourcePath $DestPath -Force
+    $hash = Get-FileSha256 $DestPath
+    Set-Content -Path "$DestPath.sha256" -Value $hash -Encoding ASCII
 }
 
 function Ensure-BundledTools([string]$Rid, [string]$TargetBinDir) {
@@ -48,55 +65,52 @@ function Ensure-BundledTools([string]$Rid, [string]$TargetBinDir) {
     $cachedFfmpeg = Join-Path $ToolsCache "$Rid-ffmpeg.exe"
     $cachedFfprobe = Join-Path $ToolsCache "$Rid-ffprobe.exe"
 
-    # 1. Official yt-dlp with SHA-256 verification
+    # 1. Official yt-dlp with mandatory SHA-256 verification
     if (!(Test-Path $cachedYt)) {
         Write-Host "Fetching official yt-dlp ($ytAsset)..."
-        $ytRel = Invoke-RestMethod "https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest" -Headers @{"User-Agent"="UVD-ReleaseBuilder"}
+        $ytRel = Invoke-RestMethod "https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest" -Headers @{"User-Agent"="down2u-ReleaseBuilder"}
         $binUrl = ($ytRel.assets | Where-Object { $_.name -eq $ytAsset }).browser_download_url
         $sumsUrl = ($ytRel.assets | Where-Object { $_.name -eq "SHA2-256SUMS" }).browser_download_url
+        if ([string]::IsNullOrWhiteSpace($binUrl) -or [string]::IsNullOrWhiteSpace($sumsUrl)) {
+            throw "Official yt-dlp binary or SHA2-256SUMS missing from release!"
+        }
         Invoke-WebRequest -Uri $binUrl -OutFile $cachedYt -UseBasicParsing
-        $sums = (Invoke-WebRequest -Uri $sumsUrl -UseBasicParsing).Content
-        Verify-Checksum -FilePath $cachedYt -AssetName $ytAsset -SumsText $sums
+        $sums = Fetch-Utf8Text $sumsUrl
+        Verify-Checksum -FilePath $cachedYt -AssetName $ytAsset -SumsText $sums | Out-Null
     }
-    Copy-Item $cachedYt (Join-Path $TargetBinDir "yt-dlp.exe") -Force
+    Write-BinaryWithIntegrity -SourcePath $cachedYt -DestPath (Join-Path $TargetBinDir "yt-dlp.exe")
 
-    # 2. Official FFmpeg & FFprobe
+    # 2. Official FFmpeg & FFprobe with mandatory SHA-256 verification
     if (!(Test-Path $cachedFfmpeg) -or !(Test-Path $cachedFfprobe)) {
-        # Reuse verified local winget yt-dlp.FFmpeg binaries for win-x64 if present, else download official release with SHA-256 verification
-        $localFfmpeg = (Get-Command ffmpeg -ErrorAction SilentlyContinue).Source
-        $localFfprobe = (Get-Command ffprobe -ErrorAction SilentlyContinue).Source
-        if ($Rid -eq "win-x64" -and $localFfmpeg -and $localFfprobe -and (Test-Path $localFfmpeg) -and (Test-Path $localFfprobe)) {
-            Write-Host "Using local verified WinGet yt-dlp.FFmpeg win64 binaries..."
-            Copy-Item $localFfmpeg $cachedFfmpeg -Force
-            Copy-Item $localFfprobe $cachedFfprobe -Force
-        } else {
-            Write-Host "Fetching official FFmpeg ($ffAsset)..."
-            $ffRel = Invoke-RestMethod "https://api.github.com/repos/yt-dlp/FFmpeg-Builds/releases/latest" -Headers @{"User-Agent"="UVD-ReleaseBuilder"}
-            $zipUrl = ($ffRel.assets | Where-Object { $_.name -eq $ffAsset }).browser_download_url
-            $sumsUrl = ($ffRel.assets | Where-Object { $_.name -eq "checksums.sha256" }).browser_download_url
-            $tmpZip = Join-Path $ToolsCache $ffAsset
-            & curl.exe -fsSL -L $zipUrl -o $tmpZip
-            if ($LASTEXITCODE -ne 0) { throw "Failed downloading $ffAsset" }
-            if ($sumsUrl) {
-                $sums = (Invoke-WebRequest -Uri $sumsUrl -UseBasicParsing).Content
-                Verify-Checksum -FilePath $tmpZip -AssetName $ffAsset -SumsText $sums
+        Write-Host "Fetching official FFmpeg ($ffAsset)..."
+        $ffRel = Invoke-RestMethod "https://api.github.com/repos/yt-dlp/FFmpeg-Builds/releases/latest" -Headers @{"User-Agent"="down2u-ReleaseBuilder"}
+        $zipUrl = ($ffRel.assets | Where-Object { $_.name -eq $ffAsset }).browser_download_url
+        $sumsUrl = ($ffRel.assets | Where-Object { $_.name -eq "checksums.sha256" }).browser_download_url
+        if ([string]::IsNullOrWhiteSpace($zipUrl) -or [string]::IsNullOrWhiteSpace($sumsUrl)) {
+            throw "Official FFmpeg archive or checksums.sha256 missing from release!"
+        }
+        $tmpZip = Join-Path $ToolsCache $ffAsset
+        & curl.exe -fsSL -L $zipUrl -o $tmpZip
+        if ($LASTEXITCODE -ne 0) { throw "Failed downloading $ffAsset" }
+        $sums = Fetch-Utf8Text $sumsUrl
+        Verify-Checksum -FilePath $tmpZip -AssetName $ffAsset -SumsText $sums | Out-Null
+
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $zip = [System.IO.Compression.ZipFile]::OpenRead($tmpZip)
+        try {
+            foreach ($binName in @("ffmpeg.exe", "ffprobe.exe")) {
+                $binEntries = @($zip.Entries | Where-Object { $_.Name -ieq $binName -and $_.FullName -like "*/bin/*" })
+                if ($binEntries.Count -ne 1) { throw "Missing or ambiguous $binName in $ffAsset" }
+                $dest = if ($binName -eq "ffmpeg.exe") { $cachedFfmpeg } else { $cachedFfprobe }
+                [System.IO.Compression.ZipFileExtensions]::ExtractToFile($binEntries[0], $dest, $true)
             }
-            Add-Type -AssemblyName System.IO.Compression.FileSystem
-            $zip = [System.IO.Compression.ZipFile]::OpenRead($tmpZip)
-            try {
-                foreach ($binName in @("ffmpeg.exe", "ffprobe.exe")) {
-                    $entry = $zip.Entries | Where-Object { $_.Name -ieq $binName -and $_.FullName -like "*/bin/*" } | Select-Object -First 1
-                    $dest = if ($binName -eq "ffmpeg.exe") { $cachedFfmpeg } else { $cachedFfprobe }
-                    [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $dest, $true)
-                }
-            } finally {
-                $zip.Dispose()
-                Remove-Item $tmpZip -Force -ErrorAction SilentlyContinue
-            }
+        } finally {
+            $zip.Dispose()
+            Remove-Item $tmpZip -Force -ErrorAction SilentlyContinue
         }
     }
-    Copy-Item $cachedFfmpeg (Join-Path $TargetBinDir "ffmpeg.exe") -Force
-    Copy-Item $cachedFfprobe (Join-Path $TargetBinDir "ffprobe.exe") -Force
+    Write-BinaryWithIntegrity -SourcePath $cachedFfmpeg -DestPath (Join-Path $TargetBinDir "ffmpeg.exe")
+    Write-BinaryWithIntegrity -SourcePath $cachedFfprobe -DestPath (Join-Path $TargetBinDir "ffprobe.exe")
 }
 
 function Build-Target([string]$Rid) {
