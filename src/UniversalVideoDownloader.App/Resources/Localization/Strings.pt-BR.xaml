@@ -187,8 +187,8 @@
     <sys:String x:Key="Settings_RefreshLogs">Atualizar logs</sys:String>
     <sys:String x:Key="Settings_RestoreDefaults">Restaurar padrões</sys:String>
     <sys:String x:Key="Settings_RestoreConfirm">Deseja restaurar todas as configurações para os valores padrão?</sys:String>
-    <sys:String x:Key="Settings_BrowserCompanion">Extensão do navegador (Chromium)</sys:String>
-    <sys:String x:Key="Settings_BrowserCompanionDesc">Conecta a extensão do Chrome, Edge, Brave ou Opera ao down2u localmente (127.0.0.1) para detectar vídeos e escolher a resolução na hora.</sys:String>
+    <sys:String x:Key="Settings_BrowserCompanion">Extensão do navegador (Chrome, Edge, Brave e Firefox)</sys:String>
+    <sys:String x:Key="Settings_BrowserCompanionDesc">Conecta as extensões de Chromium e Firefox ao down2u localmente (127.0.0.1) apenas em sites de vídeo compatíveis.</sys:String>
     <sys:String x:Key="Settings_OpenExtensionFolder">Abrir pasta da extensão</sys:String>
     <sys:String x:Key="Settings_AppUpdates">Atualizações do aplicativo (GitHub)</sys:String>
     <sys:String x:Key="Settings_AppUpdatesDesc">Verifica novas versões oficiais no GitHub ao iniciar e pergunta antes de atualizar (com validação SHA-256).</sys:String>

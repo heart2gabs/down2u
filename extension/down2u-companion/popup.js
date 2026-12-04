@@ -1,7 +1,38 @@
+const ext = globalThis.browser ?? globalThis.chrome;
 const statusPill = document.getElementById("status-pill");
 const contentEl = document.getElementById("content");
 const toastEl = document.getElementById("toast");
 const toggleFloating = document.getElementById("toggle-floating");
+
+const COMPATIBLE_DOMAINS = [
+  "youtube.com", "youtu.be", "youtube-nocookie.com",
+  "instagram.com", "instagr.am",
+  "tiktok.com",
+  "facebook.com", "fb.watch", "fb.com",
+  "x.com", "twitter.com", "fxtwitter.com", "vxtwitter.com",
+  "bsky.app", "bluesky.app",
+  "pinterest.com", "pin.it", "pinterest.com.br", "pinterest.co.uk", "pinterest.de", "pinterest.fr", "pinterest.es",
+  "reddit.com", "redd.it", "v.redd.it",
+  "vimeo.com",
+  "dailymotion.com", "dai.ly",
+  "bilibili.com", "b23.tv", "bilibili.tv",
+  "archive.org",
+  "streamable.com",
+  "tumblr.com",
+  "vk.com", "vkvideo.ru", "vk.ru", "vkplay.live",
+  "threads.net", "threads.com",
+  "rumble.com",
+  "odysee.com", "lbry.tv",
+  "kwai.com", "kw.ai", "kwai-video.com",
+  "twitch.tv",
+  "kick.com",
+  "snapchat.com",
+  "peertube.tv", "tilvids.com", "framatube.org", "makertube.net", "spectra.video", "tube.tchncs.de", "peertube.social", "video.blender.org",
+  "bitchute.com",
+  "medal.tv",
+  "nicovideo.jp", "nico.ms",
+  "soundcloud.com", "bandcamp.com", "loom.com", "ted.com", "imgur.com", "coub.com"
+];
 
 let activeTabMode = "video";
 let selectedContainer = "Mp4";
@@ -9,12 +40,28 @@ let currentUrl = null;
 let analysisData = null;
 let toastTimer = null;
 
-chrome.storage.local.get({ showFloatingButton: true }, (res) => {
-  toggleFloating.checked = res.showFloatingButton !== false;
-});
+function isCompatibleUrl(rawUrl) {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+    return COMPATIBLE_DOMAINS.some((d) => host === d || host.endsWith("." + d));
+  } catch {
+    return false;
+  }
+}
+
+(async () => {
+  try {
+    const res = await ext.storage.local.get({ showFloatingButton: true });
+    toggleFloating.checked = res?.showFloatingButton !== false;
+  } catch {
+    toggleFloating.checked = true;
+  }
+})();
 
 toggleFloating.addEventListener("change", () => {
-  chrome.storage.local.set({ showFloatingButton: toggleFloating.checked });
+  ext.storage.local.set({ showFloatingButton: toggleFloating.checked });
 });
 
 function showToast(msg, isError = false) {
@@ -64,7 +111,7 @@ function renderLoading(text) {
 }
 
 async function sendDownload(payload) {
-  const resp = await chrome.runtime.sendMessage({ type: "DOWN2U_DOWNLOAD", payload });
+  const resp = await ext.runtime.sendMessage({ type: "DOWN2U_DOWNLOAD", payload });
   if (resp && resp.ok) {
     showToast("Enviado para o down2u ✓");
   } else if (resp && resp.offline) {
@@ -220,41 +267,24 @@ function setOfflineUi() {
       label: "Abrir down2u",
       primary: true,
       onClick: () => {
-        chrome.tabs.create({ url: "down2u://open", active: false });
-        setTimeout(init, 2500);
+        ext.tabs.create({ url: "down2u://open", active: false });
+        setTimeout(() => init(false), 2500);
       }
     },
-    { label: "Reconectar", primary: false, onClick: init }
+    { label: "Reconectar", primary: false, onClick: () => init(false) }
   ]);
 }
 
-async function init() {
-  renderLoading("Conectando ao down2u...");
-  const ping = await chrome.runtime.sendMessage({ type: "DOWN2U_PING" });
-  if (!ping || !ping.online) {
-    setOfflineUi();
-    return;
-  }
-
-  statusPill.className = "status-pill online";
-  statusPill.textContent = `v${ping.version || "1.1.0"} · Ativo`;
-
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  currentUrl = tab?.url || "";
-  if (!/^https?:\/\//i.test(currentUrl)) {
-    renderState("Abra uma página com vídeo (YouTube, TikTok, Instagram, X, Vimeo, Twitch e 1.700+ sites) para baixar.");
-    return;
-  }
-
+async function analyzeActiveUrl() {
   renderLoading("Analisando formatos e resoluções...");
-  const res = await chrome.runtime.sendMessage({ type: "DOWN2U_ANALYZE", url: currentUrl });
+  const res = await ext.runtime.sendMessage({ type: "DOWN2U_ANALYZE", url: currentUrl });
   if (!res || res.offline) {
     setOfflineUi();
     return;
   }
   if (!res.ok) {
     renderState("Nenhuma mídia pública compatível encontrada nesta página.", [
-      { label: "Tentar novamente", primary: false, onClick: init }
+      { label: "Tentar novamente", primary: false, onClick: analyzeActiveUrl }
     ]);
     return;
   }
@@ -263,4 +293,32 @@ async function init() {
   renderFormats();
 }
 
-init();
+async function init(forceAnalyze = false) {
+  renderLoading("Conectando ao down2u...");
+  const ping = await ext.runtime.sendMessage({ type: "DOWN2U_PING" });
+  if (!ping || !ping.online) {
+    setOfflineUi();
+    return;
+  }
+
+  statusPill.className = "status-pill online";
+  statusPill.textContent = `v${ping.version || "1.1.1"} · Ativo`;
+
+  const [tab] = await ext.tabs.query({ active: true, currentWindow: true });
+  currentUrl = tab?.url || "";
+  if (!/^https?:\/\//i.test(currentUrl)) {
+    renderState("Abra um site de vídeo compatível (YouTube, TikTok, Instagram, X, Vimeo, Twitch, etc.) para baixar.");
+    return;
+  }
+
+  if (!forceAnalyze && !isCompatibleUrl(currentUrl)) {
+    renderState("Este site não está na lista de plataformas de vídeo com detecção automática.", [
+      { label: "Analisar mesmo assim", primary: false, onClick: analyzeActiveUrl }
+    ]);
+    return;
+  }
+
+  await analyzeActiveUrl();
+}
+
+init(false);

@@ -50,7 +50,7 @@
 - **Persistent SQLite History**: Instant search, platform & format filters, sorting, native File Explorer reveal (`SHOpenFolderAndSelectItems`), and one-click re-download.
 - **Native Windows Integrations**: Dark / Light / System themes, customizable accent colors, System Tray, Taskbar progress indicator, native Toast notifications, Drag & Drop, optional privacy-first clipboard monitor (disabled by default), keyboard shortcuts (`Ctrl+V`, `Ctrl+N`, `Ctrl+J`, `Ctrl+H`, `Ctrl+F`, `Ctrl+,`), and live language switching (`pt-BR`, `en-US`, `es-ES`).
 - **Built-In GitHub Self-Updater**: Displays the running app version in the sidebar and Settings, checks official GitHub Releases automatically (optional), asks before upgrading (with SHA-256 verification against `CHECKSUMS.txt`), and updates both Installed and Portable builds seamlessly.
-- **Chromium Browser Companion Extension**: Included Manifest V3 extension (`extension/down2u-companion`) for **Chrome, Edge, Brave, Opera, Vivaldi, and Arc** — detects videos on websites, shows a clean floating format & resolution picker (Video resolutions & Audio formats), and sends chosen downloads straight to `down2u` over a hardened localhost bridge (`127.0.0.1:47291`).
+- **Browser Companion Extension (Chromium & Firefox)**: Included Manifest V3 extensions for **Chrome, Edge, Brave, Opera, Vivaldi, Arc** (`extension/down2u-companion`) and **Mozilla Firefox** (`extension/down2u-companion-firefox`) — activates **strictly on compatible video sites** (never cluttering unrelated web pages), detects real playable videos, displays a floating format & resolution picker (Video resolutions & Audio formats), and sends chosen downloads straight to `down2u` over a hardened localhost bridge (`127.0.0.1:47291`).
 
 ---
 
@@ -62,7 +62,8 @@
 ├── assets/                   # Brand icons (app.ico, 256px/512px PNG, frameless logo mark)
 ├── docs/                     # Architecture, Platform Matrix, Third-Party Licenses & screenshots
 ├── extension/
-│   └── down2u-companion/     # Manifest V3 Chromium companion extension (Chrome, Edge, Brave, Opera, Vivaldi)
+│   ├── down2u-companion/          # Manifest V3 Chromium extension (Chrome, Edge, Brave, Opera, Vivaldi)
+│   └── down2u-companion-firefox/  # Manifest V3 Mozilla Firefox extension (Firefox 109+)
 ├── installer/                # Release build script, Inno Setup script (down2u.iss) & icon generator
 ├── src/
 │   ├── UniversalVideoDownloader.Core/            # Domain models, validation, format selection, error classifier
@@ -75,9 +76,14 @@
 
 ---
 
-## Browser Companion Extension (Chrome / Edge / Brave)
+## Browser Companion Extension (Chromium & Firefox)
 
-See [extension/down2u-companion/README.md](extension/down2u-companion/README.md) — or inside **down2u → Settings → General**, click **Open extension folder** and load it in `chrome://extensions` (or `edge://extensions`) with **Developer mode → Load unpacked**.
+Inside **down2u → Settings → General**, click **Open extension folder** to find both browser packages:
+
+- **Chrome / Edge / Brave / Opera / Vivaldi / Arc**: load `extension/down2u-companion/` in `chrome://extensions` (or `edge://extensions`) with **Developer mode → Load unpacked**. See [extension/down2u-companion/README.md](extension/down2u-companion/README.md).
+- **Mozilla Firefox (109+)**: open `about:debugging#/runtime/this-firefox` → **Load Temporary Add-on…** and select `extension/down2u-companion-firefox/manifest.json`. See [extension/down2u-companion-firefox/README.md](extension/down2u-companion-firefox/README.md).
+
+The floating download button only activates on compatible video platforms (all 26 priority sites plus major verified media hosts) and never injects into unrelated web pages.
 
 ---
 

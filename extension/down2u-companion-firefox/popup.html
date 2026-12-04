@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>down2u Companion</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="container">
+    <header class="header">
+      <div class="brand">
+        <img src="icons/logo-mark.png" alt="down2u" />
+        <div>
+          <div class="brand-name">down2u</div>
+          <div class="brand-slogan">From the internet, straight to you.</div>
+        </div>
+      </div>
+      <span id="status-pill" class="status-pill checking">Conectando...</span>
+    </header>
+
+    <main id="content" class="content">
+      <div class="state-box">
+        <div class="spinner"></div>
+        <div class="state-text">Analisando a aba atual...</div>
+      </div>
+    </main>
+
+    <div id="toast" class="toast"></div>
+
+    <footer class="footer">
+      <label class="toggle-row">
+        <input type="checkbox" id="toggle-floating" checked />
+        <span>Mostrar botão flutuante nos vídeos</span>
+      </label>
+    </footer>
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>

@@ -1,3 +1,4 @@
+const ext = globalThis.browser ?? globalThis.chrome;
 const BRIDGE_BASE = "http://127.0.0.1:47291";
 const CLIENT_HEADERS = {
   "Content-Type": "application/json",
@@ -59,54 +60,64 @@ async function bridgeDownload(payload) {
 
 function flashBadge(text, color) {
   try {
-    chrome.action.setBadgeBackgroundColor({ color });
-    chrome.action.setBadgeText({ text });
+    ext.action.setBadgeBackgroundColor({ color });
+    ext.action.setBadgeText({ text });
     setTimeout(() => {
-      chrome.action.setBadgeText({ text: "" });
+      ext.action.setBadgeText({ text: "" });
     }, 2600);
   } catch {
     // Ignore badge errors
   }
 }
 
-chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+ext.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (!msg || typeof msg !== "object") return false;
 
+  let task = null;
   if (msg.type === "DOWN2U_PING") {
-    bridgePing().then(sendResponse);
-    return true;
+    task = bridgePing();
+  } else if (msg.type === "DOWN2U_ANALYZE") {
+    task = bridgeAnalyze(msg.url);
+  } else if (msg.type === "DOWN2U_DOWNLOAD") {
+    task = bridgeDownload(msg.payload);
   }
 
-  if (msg.type === "DOWN2U_ANALYZE") {
-    bridgeAnalyze(msg.url).then(sendResponse);
-    return true;
+  if (!task) return false;
+
+  // Firefox native browser.* API resolves returned Promises; Chromium chrome.* uses sendResponse + return true
+  if (typeof globalThis.browser !== "undefined") {
+    return task;
   }
 
-  if (msg.type === "DOWN2U_DOWNLOAD") {
-    bridgeDownload(msg.payload).then(sendResponse);
-    return true;
-  }
-
-  return false;
+  task.then(sendResponse);
+  return true;
 });
 
-// Right-click context menus for instant one-click downloads
-chrome.runtime.onInstalled.addListener(() => {
-  chrome.contextMenus.removeAll(() => {
-    chrome.contextMenus.create({
-      id: "down2u-quick-mp4",
-      title: "Baixar com down2u (MP4 rápido)",
-      contexts: ["page", "video", "link"]
+function setupContextMenus() {
+  try {
+    ext.contextMenus.removeAll(() => {
+      ext.contextMenus.create({
+        id: "down2u-quick-mp4",
+        title: "Baixar com down2u (MP4 rápido)",
+        contexts: ["video", "link", "page"]
+      });
+      ext.contextMenus.create({
+        id: "down2u-audio-mp3",
+        title: "Baixar áudio com down2u (MP3 320 kbps)",
+        contexts: ["video", "audio", "link", "page"]
+      });
     });
-    chrome.contextMenus.create({
-      id: "down2u-audio-mp3",
-      title: "Baixar áudio com down2u (MP3 320 kbps)",
-      contexts: ["page", "video", "link"]
-    });
-  });
-});
+  } catch {
+    // Ignore duplicate menu race
+  }
+}
 
-chrome.contextMenus.onClicked.addListener(async (info, tab) => {
+ext.runtime.onInstalled.addListener(setupContextMenus);
+if (ext.runtime.onStartup) {
+  ext.runtime.onStartup.addListener(setupContextMenus);
+}
+
+ext.contextMenus.onClicked.addListener(async (info, tab) => {
   const targetUrl = info.linkUrl || info.pageUrl || tab?.url;
   if (!targetUrl || !/^https?:\/\//i.test(targetUrl)) return;
 

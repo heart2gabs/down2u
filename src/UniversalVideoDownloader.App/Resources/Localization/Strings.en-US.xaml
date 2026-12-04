@@ -179,8 +179,8 @@
     <sys:String x:Key="Settings_RefreshLogs">Refresh logs</sys:String>
     <sys:String x:Key="Settings_RestoreDefaults">Restore defaults</sys:String>
     <sys:String x:Key="Settings_RestoreConfirm">Reset all settings back to their default values?</sys:String>
-    <sys:String x:Key="Settings_BrowserCompanion">Browser companion extension (Chromium)</sys:String>
-    <sys:String x:Key="Settings_BrowserCompanionDesc">Connects the Chrome, Edge, Brave, or Opera companion extension locally (127.0.0.1) to detect videos and pick formats directly on websites.</sys:String>
+    <sys:String x:Key="Settings_BrowserCompanion">Browser companion extension (Chromium &amp; Firefox)</sys:String>
+    <sys:String x:Key="Settings_BrowserCompanionDesc">Connects the Chrome, Edge, Brave, Opera, and Firefox extensions locally (127.0.0.1) strictly on compatible video sites.</sys:String>
     <sys:String x:Key="Settings_OpenExtensionFolder">Open extension folder</sys:String>
     <sys:String x:Key="Settings_AppUpdates">App updates (GitHub Releases)</sys:String>
     <sys:String x:Key="Settings_AppUpdatesDesc">Checks official GitHub Releases on startup and asks before updating (SHA-256 verified).</sys:String>

@@ -4,6 +4,20 @@ All notable changes to **down2u** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.1] - 2026-12-04
+
+### Added
+- **Mozilla Firefox Companion Extension (`extension/down2u-companion-firefox`)**:
+  - Full Manifest V3 Firefox port (Firefox 109+) with `browser_specific_settings.gecko` metadata, background scripts, Promise-based WebExtension messaging, and bundled icons.
+  - Added `moz-extension://` origin support in `CompanionBridgeServer` while keeping all regular web page origins strictly blocked.
+  - Bundled both Chromium and Firefox extensions inside release packages (`extension/`) and updated Settings → **Open extension folder** to open the parent `extension/` directory directly.
+
+### Changed
+- **Strict Compatible-Video-Site Scoping (Chromium & Firefox)**:
+  - Replaced global `<all_urls>` / `https://*/*` content-script injection with 67 explicit compatible platform match patterns matching all 26 priority platforms in `PlatformRegistry` plus verified media hosts (SoundCloud, Bandcamp, Loom, TED, Imgur, Coub).
+  - On mixed feeds/social platforms (X/Twitter, Reddit, Instagram `/p/`, Bluesky, Threads, Pinterest, Tumblr, Internet Archive, Imgur), the floating download button now only appears when a real playable `<video>` element is detected — staying completely invisible on homepages, text posts, and non-video sites.
+  - Toolbar popup now indicates whether the active tab is a verified video site and offers an optional **Analyze anyway** trigger for generic `yt-dlp`-compatible URLs.
+
 ## [1.1.0] - 2026-12-04
 
 ### Added

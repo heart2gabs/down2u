@@ -2,39 +2,96 @@
   if (window.__down2uCompanionLoaded) return;
   window.__down2uCompanionLoaded = true;
 
+  const ext = globalThis.browser ?? globalThis.chrome;
   const HOST_ID = "down2u-companion-host";
-  const KNOWN_VIDEO_URL_PATTERNS = [
-    /(^|\.)youtube\.com\/(watch|shorts\/|live\/)/i,
-    /(^|\.)youtu\.be\/[^/?#]+/i,
-    /(^|\.)tiktok\.com\/.*\/video\//i,
-    /(^|\.)instagram\.com\/(reel|reels|p|tv)\//i,
-    /(^|\.)(x|twitter)\.com\/[^/]+\/status\//i,
-    /(^|\.)vimeo\.com\/\d+/i,
-    /(^|\.)dailymotion\.com\/video\//i,
-    /(^|\.)twitch\.tv\/(videos\/|[^/]+\/clip\/)/i,
-    /(^|\.)clips\.twitch\.tv\//i,
-    /(^|\.)reddit\.com\/r\/[^/]+\/comments\//i,
-    /(^|\.)facebook\.com\/(watch|reel|.*\/videos\/)/i,
-    /(^|\.)fb\.watch\//i,
-    /(^|\.)bilibili\.com\/video\//i,
-    /(^|\.)streamable\.com\/[^/?#]+/i,
-    /(^|\.)threads\.(net|com)\/@[^/]+\/post\//i,
-    /(^|\.)kwai\.com\//i,
-    /(^|\.)kick\.com\/.*(videos|clip)/i,
-    /(^|\.)rumble\.com\/v/i,
-    /(^|\.)odysee\.com\/@/i,
-    /(^|\.)nicovideo\.jp\/watch\//i,
-    /(^|\.)vk\.com\/video/i,
-    /(^|\.)vkvideo\.ru\/video/i,
-    /(^|\.)archive\.org\/details\//i,
-    /\/videos\/watch\//i
+
+  // All verified down2u compatible media domains (26 priority platforms + top verified media hosts)
+  const COMPATIBLE_DOMAINS = [
+    "youtube.com", "youtu.be", "youtube-nocookie.com",
+    "instagram.com", "instagr.am",
+    "tiktok.com",
+    "facebook.com", "fb.watch", "fb.com",
+    "x.com", "twitter.com", "fxtwitter.com", "vxtwitter.com",
+    "bsky.app", "bluesky.app",
+    "pinterest.com", "pin.it", "pinterest.com.br", "pinterest.co.uk", "pinterest.de", "pinterest.fr", "pinterest.es",
+    "reddit.com", "redd.it", "v.redd.it",
+    "vimeo.com",
+    "dailymotion.com", "dai.ly",
+    "bilibili.com", "b23.tv", "bilibili.tv",
+    "archive.org",
+    "streamable.com",
+    "tumblr.com",
+    "vk.com", "vkvideo.ru", "vk.ru", "vkplay.live",
+    "threads.net", "threads.com",
+    "rumble.com",
+    "odysee.com", "lbry.tv",
+    "kwai.com", "kw.ai", "kwai-video.com",
+    "twitch.tv",
+    "kick.com",
+    "snapchat.com",
+    "peertube.tv", "tilvids.com", "framatube.org", "makertube.net", "spectra.video", "tube.tchncs.de", "peertube.social", "video.blender.org",
+    "bitchute.com",
+    "medal.tv",
+    "nicovideo.jp", "nico.ms",
+    "soundcloud.com", "bandcamp.com", "loom.com", "ted.com", "imgur.com", "coub.com"
+  ];
+
+  // URLs guaranteed to be dedicated watch / video / audio pages on compatible platforms
+  const DIRECT_VIDEO_URL_PATTERNS = [
+    /^https?:\/\/([^/]+\.)?youtube\.com\/(watch|shorts\/[^/?#]+|live\/[^/?#]+)/i,
+    /^https?:\/\/youtu\.be\/[^/?#]+/i,
+    /^https?:\/\/([^/]+\.)?youtube-nocookie\.com\/embed\/[^/?#]+/i,
+    /^https?:\/\/([^/]+\.)?tiktok\.com\/(@[^/]+\/video\/|video\/|t\/)/i,
+    /^https?:\/\/(vm|vt)\.tiktok\.com\/[^/?#]+/i,
+    /^https?:\/\/([^/]+\.)?instagram\.com\/(reel|reels|tv)\/[^/?#]+/i,
+    /^https?:\/\/([^/]+\.)?facebook\.com\/(watch|reel\/|.*\/videos\/)/i,
+    /^https?:\/\/fb\.watch\/[^/?#]+/i,
+    /^https?:\/\/([^/]+\.)?vimeo\.com\/(\d+|video\/\d+)/i,
+    /^https?:\/\/([^/]+\.)?dailymotion\.com\/video\/[^/?#]+/i,
+    /^https?:\/\/dai\.ly\/[^/?#]+/i,
+    /^https?:\/\/([^/]+\.)?bilibili\.(com|tv)\/(video|play)\//i,
+    /^https?:\/\/b23\.tv\/[^/?#]+/i,
+    /^https?:\/\/([^/]+\.)?streamable\.com\/[a-z0-9]{4,}/i,
+    /^https?:\/\/([^/]+\.)?(vk\.com|vkvideo\.ru|vk\.ru)\/(video|clip)/i,
+    /^https?:\/\/([^/]+\.)?rumble\.com\/v[a-z0-9]+/i,
+    /^https?:\/\/([^/]+\.)?(odysee\.com|lbry\.tv)\/@[^/]+\/[^/?#]+/i,
+    /^https?:\/\/([^/]+\.)?kwai\.com\/(@[^/]+\/video\/|video\/)/i,
+    /^https?:\/\/(s\.kw\.ai|k\.kwai\.com)\/[^/?#]+/i,
+    /^https?:\/\/([^/]+\.)?twitch\.tv\/(videos\/\d+|[^/]+\/clip\/[^/?#]+)/i,
+    /^https?:\/\/clips\.twitch\.tv\/[^/?#]+/i,
+    /^https?:\/\/([^/]+\.)?kick\.com\/[^/]+\/(videos|clips)\//i,
+    /^https?:\/\/([^/]+\.)?snapchat\.com\/spotlight\/[^/?#]+/i,
+    /^https?:\/\/[^/]+\/(videos\/watch\/|w\/)[^/?#]+/i,
+    /^https?:\/\/([^/]+\.)?bitchute\.com\/video\/[^/?#]+/i,
+    /^https?:\/\/([^/]+\.)?medal\.tv\/.*\/clips\/[^/?#]+/i,
+    /^https?:\/\/([^/]+\.)?nicovideo\.jp\/watch\/[^/?#]+/i,
+    /^https?:\/\/nico\.ms\/[^/?#]+/i,
+    /^https?:\/\/v\.redd\.it\/[^/?#]+/i,
+    /^https?:\/\/([^/]+\.)?loom\.com\/share\/[^/?#]+/i,
+    /^https?:\/\/([^/]+\.)?ted\.com\/talks\/[^/?#]+/i,
+    /^https?:\/\/([^/]+\.)?coub\.com\/view\/[^/?#]+/i,
+    /^https?:\/\/([^/]+\.)?bandcamp\.com\/(track|album)\/[^/?#]+/i,
+    /^https?:\/\/([^/]+\.)?soundcloud\.com\/[^/]+\/[^/?#]+/i
+  ];
+
+  // Mixed text/photo/video post pages where the button appears ONLY when a real <video> element is present
+  const MIXED_POST_URL_PATTERNS = [
+    /^https?:\/\/([^/]+\.)?(x|twitter|fxtwitter|vxtwitter)\.com\/[^/]+\/status\/\d+/i,
+    /^https?:\/\/([^/]+\.)?instagram\.com\/p\/[^/?#]+/i,
+    /^https?:\/\/([^/]+\.)?reddit\.com\/r\/[^/]+\/comments\/[^/?#]+/i,
+    /^https?:\/\/([^/]+\.)?(bsky|bluesky)\.app\/profile\/[^/]+\/post\/[^/?#]+/i,
+    /^https?:\/\/([^/]+\.)?threads\.(net|com)\/@[^/]+\/post\/[^/?#]+/i,
+    /^https?:\/\/([^/]+\.)?pinterest\.[a-z.]+\/pin\/[^/?#]+/i,
+    /^https?:\/\/([^/]+\.)?tumblr\.com\/[^/]+\/\d+/i,
+    /^https?:\/\/([^/]+\.)?archive\.org\/details\/[^/?#]+/i,
+    /^https?:\/\/([^/]+\.)?imgur\.com\/(gallery|a|t)\/[^/?#]+/i
   ];
 
   let floatingEnabled = true;
   let dismissedForUrl = null;
   let lastUrl = location.href;
   let panelOpen = false;
-  let activeTab = "video"; // "video" | "audio"
+  let activeTab = "video";
   let selectedContainer = "Mp4";
   let analysisState = { url: null, loading: false, offline: false, error: null, data: null };
   let toastTimer = null;
@@ -44,13 +101,46 @@
   let fabEl = null;
   let popoverEl = null;
 
-  function loadPreferences() {
+  function isCompatibleHost(hostname) {
+    const h = (hostname || "").toLowerCase().replace(/^www\./, "");
+    return COMPATIBLE_DOMAINS.some((d) => h === d || h.endsWith("." + d));
+  }
+
+  function hasVisiblePlayableVideo() {
+    const videos = document.querySelectorAll("video");
+    for (const v of videos) {
+      const rect = v.getBoundingClientRect();
+      if (rect.width >= 180 && rect.height >= 120 && (v.currentSrc || v.src || v.querySelector("source") || v.readyState > 0)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function shouldActivateOnCurrentPage() {
+    const url = location.href;
+    if (!/^https?:\/\//i.test(url)) return false;
+    if (!isCompatibleHost(location.hostname)) return false;
+
+    // 1. Dedicated video/audio watch page on a compatible site
+    if (DIRECT_VIDEO_URL_PATTERNS.some((re) => re.test(url))) {
+      return true;
+    }
+
+    // 2. Mixed-content post page on a compatible site ONLY when an actual video element is mounted
+    if (MIXED_POST_URL_PATTERNS.some((re) => re.test(url))) {
+      return hasVisiblePlayableVideo();
+    }
+
+    return false;
+  }
+
+  async function loadPreferences() {
     try {
-      chrome.storage.local.get({ showFloatingButton: true }, (res) => {
-        floatingEnabled = res.showFloatingButton !== false;
-        evaluateVisibility();
-      });
-      chrome.storage.onChanged.addListener((changes, area) => {
+      const res = await ext.storage.local.get({ showFloatingButton: true });
+      floatingEnabled = res?.showFloatingButton !== false;
+      evaluateVisibility();
+      ext.storage.onChanged.addListener((changes, area) => {
         if (area === "local" && changes.showFloatingButton) {
           floatingEnabled = changes.showFloatingButton.newValue !== false;
           evaluateVisibility();
@@ -59,24 +149,6 @@
     } catch {
       floatingEnabled = true;
     }
-  }
-
-  function hasDetectableVideo() {
-    const url = location.href;
-    if (!/^https?:\/\//i.test(url)) return false;
-
-    if (KNOWN_VIDEO_URL_PATTERNS.some((re) => re.test(url))) {
-      return true;
-    }
-
-    const videos = document.querySelectorAll("video");
-    for (const v of videos) {
-      const rect = v.getBoundingClientRect();
-      if (rect.width >= 240 && rect.height >= 135 && (v.currentSrc || v.src || v.querySelector("source") || v.readyState > 0)) {
-        return true;
-      }
-    }
-    return false;
   }
 
   function ensureShadowDom() {
@@ -163,7 +235,7 @@
     const fabBtn = document.createElement("button");
     fabBtn.className = "d2u-fab-btn";
     const fabImg = document.createElement("img");
-    fabImg.src = chrome.runtime.getURL("icons/logo-mark.png");
+    fabImg.src = ext.runtime.getURL("icons/logo-mark.png");
     fabImg.alt = "down2u";
     const fabLbl = document.createElement("span");
     fabLbl.textContent = "Baixar";
@@ -192,7 +264,7 @@
       floatingEnabled &&
       !document.fullscreenElement &&
       dismissedForUrl !== location.href &&
-      hasDetectableVideo();
+      shouldActivateOnCurrentPage();
 
     if (shouldShow) {
       ensureShadowDom();
@@ -223,7 +295,7 @@
     analysisState = { url: targetUrl, loading: true, offline: false, error: null, data: null };
     renderPopover();
 
-    const resp = await chrome.runtime.sendMessage({ type: "DOWN2U_ANALYZE", url: targetUrl });
+    const resp = await ext.runtime.sendMessage({ type: "DOWN2U_ANALYZE", url: targetUrl });
     if (location.href !== targetUrl) return;
 
     if (!resp || resp.offline) {
@@ -238,7 +310,7 @@
 
   async function triggerDownload(payload) {
     const toast = popoverEl.querySelector(".d2u-toast");
-    const resp = await chrome.runtime.sendMessage({ type: "DOWN2U_DOWNLOAD", payload });
+    const resp = await ext.runtime.sendMessage({ type: "DOWN2U_DOWNLOAD", payload });
     if (!toast) return;
 
     clearTimeout(toastTimer);
@@ -261,13 +333,12 @@
     if (!popoverEl) return;
     popoverEl.textContent = "";
 
-    // Header
     const head = document.createElement("div");
     head.className = "d2u-head";
     const brand = document.createElement("div");
     brand.className = "d2u-brand";
     const img = document.createElement("img");
-    img.src = chrome.runtime.getURL("icons/logo-mark.png");
+    img.src = ext.runtime.getURL("icons/logo-mark.png");
     const brandTitle = document.createElement("span");
     brandTitle.className = "d2u-brand-title";
     brandTitle.textContent = "down2u";
@@ -341,7 +412,6 @@
 
     const d = analysisState.data;
 
-    // Metadata box
     const meta = document.createElement("div");
     meta.className = "d2u-meta";
     const titleEl = document.createElement("div");
@@ -366,7 +436,6 @@
     meta.append(titleEl, sub);
     popoverEl.appendChild(meta);
 
-    // Tabs: Vídeo | Áudio
     const tabs = document.createElement("div");
     tabs.className = "d2u-tabs";
     const vidTab = document.createElement("button");
@@ -388,7 +457,6 @@
     popoverEl.appendChild(tabs);
 
     if (activeTab === "video") {
-      // Container selector
       const contRow = document.createElement("div");
       contRow.className = "d2u-containers";
       const lbl = document.createElement("span");
@@ -410,7 +478,6 @@
       const list = document.createElement("div");
       list.className = "d2u-list";
 
-      // Quick MP4 Primary CTA
       const quickBtn = document.createElement("button");
       quickBtn.className = "d2u-opt primary";
       const qMain = document.createElement("span");
@@ -492,7 +559,6 @@
     }
   }
 
-  // Observe SPA navigation & dynamic <video> injection cleanly
   document.addEventListener("fullscreenchange", evaluateVisibility);
   window.addEventListener("popstate", handleUrlChange);
   window.addEventListener("yt-navigate-finish", handleUrlChange);
@@ -509,5 +575,5 @@
 
   setInterval(handleUrlChange, 1200);
   loadPreferences();
-  setTimeout(evaluateVisibility, 700);
+  setTimeout(evaluateVisibility, 650);
 })();

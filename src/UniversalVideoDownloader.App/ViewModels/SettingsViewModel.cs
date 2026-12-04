@@ -495,13 +495,13 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
         else
         {
-            _shell.OpenUrl($"{_appUpdateService.RepositoryUrl}/tree/main/extension/down2u-companion");
+            _shell.OpenUrl($"{_appUpdateService.RepositoryUrl}/tree/main/extension");
         }
     }
 
     private static string? ResolveExtensionDirectory()
     {
-        var bundled = Path.Combine(AppContext.BaseDirectory, "extension", "down2u-companion");
+        var bundled = Path.Combine(AppContext.BaseDirectory, "extension");
         if (Directory.Exists(bundled))
             return bundled;
 
@@ -509,7 +509,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
         for (var i = 0; i < 7 && dir is not null; i++)
         {
-            var candidate = Path.Combine(dir.FullName, "extension", "down2u-companion");
+            var candidate = Path.Combine(dir.FullName, "extension");
             if (Directory.Exists(candidate))
                 return candidate;
             dir = dir.Parent;

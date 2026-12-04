@@ -355,6 +355,7 @@ public sealed class InfrastructureTests : IDisposable
     {
         Assert.True(CompanionBridgeServer.IsAllowedOrigin("chrome-extension://abcdefghijklmnop"));
         Assert.True(CompanionBridgeServer.IsAllowedOrigin("edge-extension://abcdefghijklmnop"));
+        Assert.True(CompanionBridgeServer.IsAllowedOrigin("moz-extension://12345678-1234-1234-1234-123456789abc"));
         Assert.False(CompanionBridgeServer.IsAllowedOrigin("https://evil.example"));
         Assert.False(CompanionBridgeServer.IsAllowedOrigin("http://localhost:3000"));
         Assert.False(CompanionBridgeServer.IsAllowedOrigin(null));
@@ -376,7 +377,7 @@ public sealed class InfrastructureTests : IDisposable
         using var client = new HttpClient();
         var baseUrl = $"http://127.0.0.1:{testPort}";
 
-        // 1. Valid extension ping succeeds with exact CORS echo
+        // 1. Valid Chromium & Firefox extension pings succeed with exact CORS echo
         using (var req = new HttpRequestMessage(HttpMethod.Get, $"{baseUrl}/api/ping"))
         {
             req.Headers.Add("Origin", "chrome-extension://testext123");
@@ -385,6 +386,16 @@ public sealed class InfrastructureTests : IDisposable
             Assert.Equal("chrome-extension://testext123", resp.Headers.GetValues("Access-Control-Allow-Origin").Single());
             var json = await resp.Content.ReadAsStringAsync();
             Assert.Contains("\"version\":\"1.1.0\"", json);
+        }
+
+        using (var req = new HttpRequestMessage(HttpMethod.Get, $"{baseUrl}/api/ping"))
+        {
+            req.Headers.Add("Origin", "moz-extension://firefox-test-uuid");
+            using var resp = await client.SendAsync(req);
+            Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+            Assert.Equal("moz-extension://firefox-test-uuid", resp.Headers.GetValues("Access-Control-Allow-Origin").Single());
+            var json = await resp.Content.ReadAsStringAsync();
+            Assert.Contains("\"ready\":true", json);
         }
 
         // 2. Arbitrary website origin is rejected with 403

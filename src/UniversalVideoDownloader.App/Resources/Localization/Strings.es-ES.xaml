@@ -179,8 +179,8 @@
     <sys:String x:Key="Settings_RefreshLogs">Actualizar logs</sys:String>
     <sys:String x:Key="Settings_RestoreDefaults">Restaurar valores</sys:String>
     <sys:String x:Key="Settings_RestoreConfirm">¿Restaurar toda la configuración a los valores predeterminados?</sys:String>
-    <sys:String x:Key="Settings_BrowserCompanion">Extensión de navegador (Chromium)</sys:String>
-    <sys:String x:Key="Settings_BrowserCompanionDesc">Conecta la extensión de Chrome, Edge, Brave u Opera localmente (127.0.0.1) para detectar videos y elegir resolución al instante.</sys:String>
+    <sys:String x:Key="Settings_BrowserCompanion">Extensión de navegador (Chromium y Firefox)</sys:String>
+    <sys:String x:Key="Settings_BrowserCompanionDesc">Conecta las extensiones de Chrome, Edge, Brave, Opera y Firefox localmente (127.0.0.1) solo en sitios de video compatibles.</sys:String>
     <sys:String x:Key="Settings_OpenExtensionFolder">Abrir carpeta de la extensión</sys:String>
     <sys:String x:Key="Settings_AppUpdates">Actualizaciones de la app (GitHub)</sys:String>
     <sys:String x:Key="Settings_AppUpdatesDesc">Comprueba nuevas versiones oficiales en GitHub al iniciar y pregunta antes de actualizar (con SHA-256).</sys:String>

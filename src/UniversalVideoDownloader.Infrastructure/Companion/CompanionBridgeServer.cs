@@ -103,6 +103,7 @@ public sealed class CompanionBridgeServer : IDisposable
 
         return origin.StartsWith("chrome-extension://", StringComparison.OrdinalIgnoreCase) ||
                origin.StartsWith("edge-extension://", StringComparison.OrdinalIgnoreCase) ||
+               origin.StartsWith("moz-extension://", StringComparison.OrdinalIgnoreCase) ||
                origin.StartsWith("extension://", StringComparison.OrdinalIgnoreCase);
     }
 

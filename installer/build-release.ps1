@@ -8,7 +8,7 @@ $ProgressPreference = "SilentlyContinue"
 $Root = Split-Path -Parent $PSScriptRoot
 $Dist = Join-Path $Root "dist"
 $ToolsCache = Join-Path $Dist "_tools_cache"
-$Version = "1.1.0"
+$Version = "1.1.1"
 
 New-Item -ItemType Directory -Force -Path $Dist, $ToolsCache | Out-Null
 
@@ -132,14 +132,12 @@ function Build-Target([string]$Rid) {
 
     Ensure-BundledTools -Rid $Rid -TargetBinDir (Join-Path $staging "bin")
 
-    # Copy documentation, license & Chromium companion extension into distribution
+    # Copy documentation, license & Chromium + Firefox companion extensions into distribution
     Copy-Item (Join-Path $Root "LICENSE") $staging -Force -ErrorAction SilentlyContinue
     Copy-Item (Join-Path $Root "docs\THIRD_PARTY_LICENSES.md") $staging -Force -ErrorAction SilentlyContinue
-    $extSrc = Join-Path $Root "extension\down2u-companion"
-    if (Test-Path $extSrc) {
-        $extDst = Join-Path $staging "extension\down2u-companion"
-        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $extDst) | Out-Null
-        Copy-Item $extSrc $extDst -Recurse -Force
+    $extRootSrc = Join-Path $Root "extension"
+    if (Test-Path $extRootSrc) {
+        Copy-Item $extRootSrc (Join-Path $staging "extension") -Recurse -Force
     }
 
     # Build Portable ZIP (with portable.marker so settings/DB/logs remain self-contained in ./data)
