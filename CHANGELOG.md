@@ -4,7 +4,7 @@ All notable changes to **down2u** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.0.1] - 2026-12-04
 
 ### Security
 - Added `PublicNetworkAddress` to block RFC 1918 private, loopback, link-local, CGNAT, multicast/reserved IPv4/IPv6 ranges, and internal domains (`.local`, `.internal`, `.localhost`, `.home.arpa`).

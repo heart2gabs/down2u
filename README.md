@@ -96,7 +96,7 @@ dotnet run --project src/UniversalVideoDownloader.App/UniversalVideoDownloader.A
 
 ### Packaging Installer & Portable Releases (x64 & ARM64)
 
-The portable build script [installer/build-release.ps1](installer/build-release.ps1) automates self-contained .NET 10 publishing, SHA-256 verified bundling of `yt-dlp` / `FFmpeg` / `FFprobe`, portable ZIP generation (`win-x64` & `win-arm64`), and Inno Setup installer compilation (`dist/down2u-Setup-1.0.0-win-x64.exe`):
+The portable build script [installer/build-release.ps1](installer/build-release.ps1) automates self-contained .NET 10 publishing, SHA-256 verified bundling of `yt-dlp` / `FFmpeg` / `FFprobe`, portable ZIP generation (`win-x64` & `win-arm64`), and Inno Setup installer compilation (`dist/down2u-Setup-<version>-win-x64.exe`):
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\installer\build-release.ps1
