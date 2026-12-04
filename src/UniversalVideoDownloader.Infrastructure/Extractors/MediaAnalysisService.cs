@@ -61,7 +61,9 @@ public sealed class MediaAnalysisService : IMediaAnalysisService
             {
                 primaryFailure ??= ex;
                 // Only continue to fallback extractor if failure indicates no video formats or unsupported post type
-                if (ex.ErrorKind is DownloadErrorKind.PrivateOrProtected or DownloadErrorKind.InsufficientDiskSpace)
+                if (ex.ErrorKind is DownloadErrorKind.PrivateOrProtected
+                    or DownloadErrorKind.InsufficientDiskSpace
+                    or DownloadErrorKind.NetworkFailure)
                 {
                     throw;
                 }

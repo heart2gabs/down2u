@@ -1,3 +1,6 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Security.Authentication;
 using System.Text.RegularExpressions;
 using UniversalVideoDownloader.Core.Enums;
 
@@ -18,9 +21,20 @@ public static partial class ErrorClassifier
 
     public static ClassifiedError Classify(string? rawError, Exception? exception = null)
     {
-        var combined = string.Join("\n", new[] { rawError, exception?.Message }.Where(s => !string.IsNullOrWhiteSpace(s)));
+        var combined = BuildCombinedDetails(rawError, exception);
         var sanitized = SanitizeTechnicalDetails(combined);
         var lower = combined.ToLowerInvariant();
+
+        var httpEx = FindException<HttpRequestException>(exception);
+        if (httpEx?.StatusCode is HttpStatusCode.Forbidden)
+            return new(DownloadErrorKind.AccessRestricted, "Error_AccessRestricted", sanitized);
+        if (httpEx?.StatusCode is HttpStatusCode.TooManyRequests)
+            return new(DownloadErrorKind.RateLimited, "Error_RateLimited", sanitized);
+        if (httpEx?.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Gone)
+            return new(DownloadErrorKind.MediaUnavailable, "Error_MediaUnavailable", sanitized);
+
+        if (HasTimeoutOrNetworkException(exception))
+            return new(DownloadErrorKind.NetworkFailure, "Error_NetworkFailure", FormatNetworkTechnicalDetails(sanitized, exception));
 
         if (exception is OperationCanceledException)
             return new(DownloadErrorKind.Interrupted, "Error_Interrupted", sanitized);
@@ -88,13 +102,7 @@ public static partial class ErrorClassifier
         if (lower.Contains("unable to extract") || lower.Contains("please report this issue") || lower.Contains("extractor error"))
             return new(DownloadErrorKind.OutdatedDependencies, "Error_OutdatedDependencies", sanitized);
 
-        if (lower.Contains("timed out") ||
-            lower.Contains("getaddrinfo") ||
-            lower.Contains("connection reset") ||
-            lower.Contains("network is unreachable") ||
-            lower.Contains("unable to download webpage") ||
-            lower.Contains("ssl:") ||
-            exception is HttpRequestException)
+        if (IsNetworkErrorMessage(lower))
             return new(DownloadErrorKind.NetworkFailure, "Error_NetworkFailure", sanitized);
 
         if (lower.Contains("already been downloaded") || lower.Contains("duplicate"))
@@ -102,6 +110,111 @@ public static partial class ErrorClassifier
 
         return new(DownloadErrorKind.Unknown, "Error_Unknown", sanitized);
     }
+
+    private static string BuildCombinedDetails(string? rawError, Exception? exception)
+    {
+        var parts = new List<string>(2);
+        var trimmedRaw = rawError?.Trim();
+        var trimmedEx = exception?.Message?.Trim();
+
+        if (!string.IsNullOrWhiteSpace(trimmedRaw))
+            parts.Add(trimmedRaw);
+
+        if (!string.IsNullOrWhiteSpace(trimmedEx) &&
+            !parts.Any(p => string.Equals(p, trimmedEx, StringComparison.OrdinalIgnoreCase)))
+        {
+            parts.Add(trimmedEx);
+        }
+
+        return string.Join("\n", parts);
+    }
+
+    private static string FormatNetworkTechnicalDetails(string sanitized, Exception? exception)
+    {
+        var socketEx = FindException<SocketException>(exception);
+        if (socketEx is not null && !sanitized.Contains(socketEx.SocketErrorCode.ToString(), StringComparison.OrdinalIgnoreCase))
+        {
+            return string.IsNullOrWhiteSpace(sanitized)
+                ? $"Network/DNS ({socketEx.SocketErrorCode})"
+                : $"Network/DNS ({socketEx.SocketErrorCode}): {sanitized}";
+        }
+
+        return sanitized;
+    }
+
+    private static bool HasTimeoutOrNetworkException(Exception? exception)
+    {
+        if (exception is null)
+            return false;
+
+        foreach (var ex in FlattenExceptions(exception))
+        {
+            if (ex is SocketException or HttpRequestException or WebException or TimeoutException or AuthenticationException)
+                return true;
+        }
+
+        return false;
+    }
+
+    private static T? FindException<T>(Exception? exception) where T : Exception
+    {
+        if (exception is null)
+            return null;
+
+        foreach (var ex in FlattenExceptions(exception))
+        {
+            if (ex is T match)
+                return match;
+        }
+
+        return null;
+    }
+
+    private static IEnumerable<Exception> FlattenExceptions(Exception root)
+    {
+        var stack = new Stack<Exception>();
+        stack.Push(root);
+        while (stack.Count > 0)
+        {
+            var current = stack.Pop();
+            yield return current;
+
+            if (current is AggregateException agg)
+            {
+                foreach (var inner in agg.InnerExceptions)
+                    stack.Push(inner);
+            }
+            else if (current.InnerException is not null)
+            {
+                stack.Push(current.InnerException);
+            }
+        }
+    }
+
+    private static bool IsNetworkErrorMessage(string lower) =>
+        lower.Contains("timed out") ||
+        lower.Contains("timeout") ||
+        lower.Contains("getaddrinfo") ||
+        lower.Contains("failed to resolve") ||
+        lower.Contains("name or service not known") ||
+        lower.Contains("temporary failure in name resolution") ||
+        lower.Contains("no such host") ||
+        lower.Contains("este host não é conhecido") ||
+        lower.Contains("este host nao e conhecido") ||
+        lower.Contains("nenhum host desse tipo") ||
+        lower.Contains("host desconocido") ||
+        lower.Contains("no se conoce tal host") ||
+        lower.Contains("connection reset") ||
+        lower.Contains("connection refused") ||
+        lower.Contains("connection aborted") ||
+        lower.Contains("network is unreachable") ||
+        lower.Contains("host is unreachable") ||
+        lower.Contains("failed to establish a new connection") ||
+        lower.Contains("max retries exceeded") ||
+        lower.Contains("unable to download webpage") ||
+        lower.Contains("err_internet_disconnected") ||
+        lower.Contains("no internet") ||
+        lower.Contains("ssl:");
 
     public static string SanitizeTechnicalDetails(string? details)
     {

@@ -214,7 +214,7 @@
     <sys:String x:Key="Error_DrmProtected">This content is protected by DRM and cannot be downloaded.</sys:String>
     <sys:String x:Key="Error_PrivateOrProtected">Private content or requires platform account sign-in.</sys:String>
     <sys:String x:Key="Error_AccessRestricted">Access restricted by the platform (region, age, or access policy).</sys:String>
-    <sys:String x:Key="Error_NetworkFailure">Network connection failed or timed out.</sys:String>
+    <sys:String x:Key="Error_NetworkFailure">Internet connection failed. Check your network and try again.</sys:String>
     <sys:String x:Key="Error_ConversionFailure">FFmpeg failed while merging or converting media.</sys:String>
     <sys:String x:Key="Error_InsufficientDiskSpace">Not enough free disk space in the destination drive.</sys:String>
     <sys:String x:Key="Error_DuplicateFile">File already exists in the destination folder and was skipped per your settings.</sys:String>

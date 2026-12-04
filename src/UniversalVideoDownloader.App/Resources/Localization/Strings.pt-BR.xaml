@@ -225,7 +225,7 @@
     <sys:String x:Key="Error_DrmProtected">Este conteúdo é protegido por DRM e não pode ser baixado.</sys:String>
     <sys:String x:Key="Error_PrivateOrProtected">Conteúdo privado ou restrito a contas autenticadas pela plataforma.</sys:String>
     <sys:String x:Key="Error_AccessRestricted">Acesso restringido pela plataforma (região, idade ou política de acesso).</sys:String>
-    <sys:String x:Key="Error_NetworkFailure">Falha de conexão com a internet ou tempo limite esgotado.</sys:String>
+    <sys:String x:Key="Error_NetworkFailure">A conexão com a internet falhou. Verifique sua rede e tente novamente.</sys:String>
     <sys:String x:Key="Error_ConversionFailure">Falha ao mesclar ou converter a mídia no FFmpeg.</sys:String>
     <sys:String x:Key="Error_InsufficientDiskSpace">Espaço insuficiente no disco de destino para concluir este download.</sys:String>
     <sys:String x:Key="Error_DuplicateFile">O arquivo já existe na pasta de destino e foi ignorado conforme sua configuração.</sys:String>

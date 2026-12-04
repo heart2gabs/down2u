@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Sockets;
 using UniversalVideoDownloader.Core.Enums;
 using UniversalVideoDownloader.Core.Models;
 using UniversalVideoDownloader.Core.Services;
@@ -180,6 +182,33 @@ public sealed class CoreLogicTests
         Assert.Equal(expected, classified.Kind);
         Assert.DoesNotContain("alice", classified.SanitizedTechnicalDetails);
         Assert.DoesNotContain("abc123", classified.SanitizedTechnicalDetails);
+    }
+
+    [Fact]
+    public void ErrorClassifier_ClassifiesOfflineSocketAndDnsFailuresWithoutDuplicateLines()
+    {
+        var socketEx = new SocketException((int)SocketError.HostNotFound);
+        var fromSocket = ErrorClassifier.Classify(socketEx.Message, socketEx);
+        Assert.Equal(DownloadErrorKind.NetworkFailure, fromSocket.Kind);
+        Assert.Equal("Error_NetworkFailure", fromSocket.ResourceKey);
+        Assert.DoesNotContain("\n", fromSocket.SanitizedTechnicalDetails);
+        Assert.Contains("HostNotFound", fromSocket.SanitizedTechnicalDetails);
+
+        var wrappedHttp = new HttpRequestException("Connection failed", socketEx);
+        var fromWrapped = ErrorClassifier.Classify(wrappedHttp.Message, wrappedHttp);
+        Assert.Equal(DownloadErrorKind.NetworkFailure, fromWrapped.Kind);
+        Assert.Equal("Error_NetworkFailure", fromWrapped.ResourceKey);
+
+        var timeoutCancel = new TaskCanceledException("The request was canceled due to timeout.", new TimeoutException());
+        var fromTimeout = ErrorClassifier.Classify(timeoutCancel.Message, timeoutCancel);
+        Assert.Equal(DownloadErrorKind.NetworkFailure, fromTimeout.Kind);
+
+        var fromPtBrText = ErrorClassifier.Classify("Este host não é conhecido.");
+        Assert.Equal(DownloadErrorKind.NetworkFailure, fromPtBrText.Kind);
+        Assert.Equal("Error_NetworkFailure", fromPtBrText.ResourceKey);
+
+        var from404 = ErrorClassifier.Classify("404", new HttpRequestException("Not found", null, HttpStatusCode.NotFound));
+        Assert.Equal(DownloadErrorKind.MediaUnavailable, from404.Kind);
     }
 
     [Theory]

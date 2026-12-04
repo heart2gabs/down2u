@@ -4,6 +4,15 @@ All notable changes to **down2u** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.2] - 2026-12-04
+
+### Fixed
+- **Offline & DNS Error Detection (`ErrorClassifier`)**:
+  - Properly classifies `SocketException` (`HostNotFound`, `NetworkUnreachable`, etc.), wrapped transport/timeout exceptions, and localized Windows DNS errors (such as `"Este host não é conhecido."` / `"No such host is known."`) as `NetworkFailure` instead of falling back to generic `Unknown`.
+  - Eliminated duplicate lines in technical error details when `rawError` and `exception.Message` were identical.
+  - Short-circuited fallback extractors in `MediaAnalysisService` on `NetworkFailure` for instant offline feedback.
+  - Improved user-facing network error message across `pt-BR`, `en-US`, and `es-ES` (*"A conexão com a internet falhou. Verifique sua rede e tente novamente."*).
+
 ## [1.1.1] - 2026-12-04
 
 ### Added
