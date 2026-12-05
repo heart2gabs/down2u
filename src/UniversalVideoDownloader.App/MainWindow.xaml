@@ -25,7 +25,7 @@
                       CornerRadius="0"
                       GlassFrameThickness="-1"
                       ResizeBorderThickness="6"
-                      UseAeroCaptionButtons="True" />
+                      UseAeroCaptionButtons="False" />
     </WindowChrome.WindowChrome>
 
     <Window.TaskbarItemInfo>
@@ -147,8 +147,8 @@
         <!-- Seamless Full-Height Content Workspace -->
         <Border Grid.Column="1" Background="{DynamicResource ContentCanvasBrush}">
             <Grid>
-                <!-- Floating discreet background dependency pill (top-right, cleanly left of native Win11 caption controls) -->
-                <Border VerticalAlignment="Top" HorizontalAlignment="Right" Margin="0,8,152,0" Panel.ZIndex="5"
+                <!-- Floating discreet background dependency pill (top-right, cleanly left of custom caption controls) -->
+                <Border VerticalAlignment="Top" HorizontalAlignment="Right" Margin="0,8,140,0" Panel.ZIndex="5"
                         Padding="10,4" CornerRadius="6"
                         Background="{DynamicResource AccentSubtleBrush}"
                         Visibility="{Binding DependencyBannerMessage, Converter={StaticResource StringToVis}}">
@@ -184,6 +184,30 @@
                 </StackPanel>
             </Border>
         </Grid>
+
+        <!-- Modern Rounded Window Caption Controls (Minimize / Maximize-Restore / Close) -->
+        <StackPanel Grid.ColumnSpan="2" Orientation="Horizontal"
+                    HorizontalAlignment="Right" VerticalAlignment="Top"
+                    Margin="0,7,8,0" Panel.ZIndex="25">
+            <Button x:Name="MinimizeButton" Style="{StaticResource CaptionButton}"
+                    Click="MinimizeButton_OnClick"
+                    ToolTip="{DynamicResource Window_Minimize}"
+                    AutomationProperties.Name="{DynamicResource Window_Minimize}">
+                <TextBlock Text="&#xE921;" Style="{StaticResource GlyphIcon}" FontSize="10" />
+            </Button>
+            <Button x:Name="MaximizeRestoreButton" Style="{StaticResource CaptionButton}"
+                    Click="MaximizeRestoreButton_OnClick"
+                    ToolTip="{DynamicResource Window_Maximize}"
+                    AutomationProperties.Name="{DynamicResource Window_Maximize}">
+                <TextBlock x:Name="MaximizeRestoreGlyph" Text="&#xE922;" Style="{StaticResource GlyphIcon}" FontSize="10" />
+            </Button>
+            <Button x:Name="CloseButton" Style="{StaticResource CaptionCloseButton}"
+                    Click="CloseButton_OnClick"
+                    ToolTip="{DynamicResource Window_Close}"
+                    AutomationProperties.Name="{DynamicResource Window_Close}">
+                <TextBlock Text="&#xE8BB;" Style="{StaticResource GlyphIcon}" FontSize="10" />
+            </Button>
+        </StackPanel>
 
         <!-- Clean GitHub Release Update Prompt Modal -->
         <Grid Grid.ColumnSpan="2" Background="{DynamicResource OverlayBackdropBrush}" Panel.ZIndex="20"

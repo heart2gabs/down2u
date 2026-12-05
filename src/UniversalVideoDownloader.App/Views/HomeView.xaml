@@ -569,10 +569,16 @@
                 <StackPanel Margin="0,34,0,0" Visibility="{Binding HasAnalysisResult, Converter={StaticResource InverseBoolToVis}}">
                     <Grid Margin="0,0,0,14">
                         <TextBlock Text="{DynamicResource Home_RecentDownloads}" FontSize="15.5" FontWeight="SemiBold" VerticalAlignment="Center" />
-                        <Button Style="{StaticResource GhostButton}" HorizontalAlignment="Right" Padding="8,4" MinHeight="28"
-                                Command="{Binding ViewAllDownloadsCommand}">
-                            <TextBlock Text="{DynamicResource Home_ViewAll}" FontSize="12.5" Foreground="{DynamicResource TextSecondaryBrush}" />
-                        </Button>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                            <Button Style="{StaticResource DangerGhostButton}" Padding="8,4" MinHeight="28" Margin="0,0,4,0"
+                                    Visibility="{Binding HasRecentDownloads, Converter={StaticResource BoolToVis}}"
+                                    Command="{Binding ClearRecentCommand}"
+                                    Content="{DynamicResource Home_ClearRecent}" />
+                            <Button Style="{StaticResource GhostButton}" Padding="8,4" MinHeight="28"
+                                    Command="{Binding ViewAllDownloadsCommand}">
+                                <TextBlock Text="{DynamicResource Home_ViewAll}" FontSize="12.5" Foreground="{DynamicResource TextSecondaryBrush}" />
+                            </Button>
+                        </StackPanel>
                     </Grid>
 
                     <!-- Empty recent hint -->
@@ -603,6 +609,10 @@
                                             <MenuItem Header="{DynamicResource Action_DownloadAgain}"
                                                       Command="{Binding PlacementTarget.Tag.RedownloadRecentCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
                                                       CommandParameter="{Binding}" />
+                                            <Separator />
+                                            <MenuItem Header="{DynamicResource Action_Remove}"
+                                                      Command="{Binding PlacementTarget.Tag.RemoveRecentCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                                      CommandParameter="{Binding}" />
                                         </ContextMenu>
                                     </Border.ContextMenu>
 
@@ -610,6 +620,7 @@
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="74" />
                                             <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
                                             <ColumnDefinition Width="Auto" />
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
@@ -642,8 +653,16 @@
                                                    Foreground="{Binding Status, Converter={StaticResource StatusToBrush}}"
                                                    VerticalAlignment="Center" Margin="0,0,10,0" />
 
+                                        <!-- Individual Remove Button -->
+                                        <Button Grid.Column="3" Style="{StaticResource DangerGhostButton}" Padding="7,4" MinHeight="28" Margin="0,0,2,0"
+                                                Command="{Binding DataContext.RemoveRecentCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                CommandParameter="{Binding}"
+                                                ToolTip="{DynamicResource Action_Remove}" AutomationProperties.Name="{DynamicResource Action_Remove}">
+                                            <TextBlock Text="&#xE74D;" Style="{StaticResource GlyphIcon}" FontSize="13" />
+                                        </Button>
+
                                         <!-- Overflow Menu Button (...) -->
-                                        <Button Grid.Column="3" Style="{StaticResource GhostButton}" Padding="7,4" MinHeight="28"
+                                        <Button Grid.Column="4" Style="{StaticResource GhostButton}" Padding="7,4" MinHeight="28"
                                                 Click="RecentOverflowButton_OnClick"
                                                 ToolTip="{DynamicResource Action_OpenFolder}">
                                             <TextBlock Text="&#xE712;" Style="{StaticResource GlyphIcon}" FontSize="14" />

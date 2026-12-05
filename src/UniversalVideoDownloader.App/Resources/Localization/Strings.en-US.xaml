@@ -19,6 +19,7 @@
     <sys:String x:Key="Home_BatchToggle">Multiple links</sys:String>
     <sys:String x:Key="Home_MoreSites">+ 1,700 compatible sites</sys:String>
     <sys:String x:Key="Home_RecentDownloads">Recent downloads</sys:String>
+    <sys:String x:Key="Home_ClearRecent">Clear all</sys:String>
     <sys:String x:Key="Home_ViewAll">View all</sys:String>
     <sys:String x:Key="Home_RecentEmpty">Your recent downloads will appear here.</sys:String>
     <sys:String x:Key="Home_BatchPlaceholder">Paste multiple links, one per line...</sys:String>
@@ -84,6 +85,10 @@
     <sys:String x:Key="Action_Delete">Delete entry</sys:String>
     <sys:String x:Key="Action_Close">Close</sys:String>
     <sys:String x:Key="Action_TechnicalDetails">Technical details</sys:String>
+    <sys:String x:Key="Window_Minimize">Minimize</sys:String>
+    <sys:String x:Key="Window_Maximize">Maximize</sys:String>
+    <sys:String x:Key="Window_Restore">Restore</sys:String>
+    <sys:String x:Key="Window_Close">Close</sys:String>
 
     <sys:String x:Key="Status_Queued">Queued</sys:String>
     <sys:String x:Key="Status_Analyzing">Analyzing</sys:String>

@@ -36,18 +36,45 @@ public partial class App : Application
         _instanceMutex = new Mutex(initiallyOwned: true, SingleInstanceMutexName, out var isFirstInstance);
         if (!isFirstInstance)
         {
-            // Signal the running instance to pop to foreground and exit cleanly
+            // Signal a genuinely running instance to pop to foreground; if an old instance is
+            // mid-shutdown (e.g., right after an auto-update), wait briefly to take over cleanly.
+            var signaledRunningInstance = false;
             try
             {
                 using var existingEvent = EventWaitHandle.OpenExisting(BringToFrontEventName);
                 existingEvent.Set();
+                signaledRunningInstance = true;
             }
             catch
             {
-                // Ignore race
+                // Previous instance may already be closing and releasing the mutex
             }
-            Shutdown(0);
-            return;
+
+            if (signaledRunningInstance)
+            {
+                _instanceMutex.Dispose();
+                _instanceMutex = null;
+                Shutdown(0);
+                return;
+            }
+
+            var acquiredAfterWait = false;
+            try
+            {
+                acquiredAfterWait = _instanceMutex.WaitOne(TimeSpan.FromSeconds(3));
+            }
+            catch (AbandonedMutexException)
+            {
+                acquiredAfterWait = true;
+            }
+
+            if (!acquiredAfterWait)
+            {
+                _instanceMutex.Dispose();
+                _instanceMutex = null;
+                Shutdown(0);
+                return;
+            }
         }
 
         _bringToFrontEvent = new EventWaitHandle(false, EventResetMode.AutoReset, BringToFrontEventName);
@@ -85,15 +112,18 @@ public partial class App : Application
 
         StartBringToFrontListener(mainWindow);
 
-        var startMinimized = e.Args.Any(a => a.Equals("--minimized", StringComparison.OrdinalIgnoreCase));
+        var startMinimized = e.Args.Any(a => a.Equals("--minimized", StringComparison.OrdinalIgnoreCase)) &&
+                             !e.Args.Any(a => a.Equals("--show", StringComparison.OrdinalIgnoreCase));
         if (startMinimized && settings.MinimizeToTray)
         {
+            mainWindow.StartHiddenInTray = true;
             mainWindow.WindowState = WindowState.Minimized;
             mainWindow.Show();
             mainWindow.Hide();
         }
         else
         {
+            mainWindow.StartHiddenInTray = false;
             mainWindow.Show();
         }
 
@@ -236,9 +266,14 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        // Release single-instance IPC & mutex FIRST so an immediately relaunched updated instance never collides
+        try { _ipcCts?.Cancel(); } catch { }
+        try { _bringToFrontEvent?.Dispose(); _bringToFrontEvent = null; } catch { }
+        try { _instanceMutex?.ReleaseMutex(); } catch { }
+        try { _instanceMutex?.Dispose(); _instanceMutex = null; } catch { }
+
         try
         {
-            _ipcCts?.Cancel();
             if (_serviceProvider is not null)
             {
                 var dm = _serviceProvider.GetService<IDownloadManager>();
@@ -261,8 +296,6 @@ public partial class App : Application
         }
         finally
         {
-            _bringToFrontEvent?.Dispose();
-            _instanceMutex?.Dispose();
             base.OnExit(e);
         }
     }

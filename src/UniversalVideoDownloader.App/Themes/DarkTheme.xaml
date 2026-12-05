@@ -45,7 +45,11 @@
     <SolidColorBrush x:Key="ErrorBgBrush" Color="#22FCA5A5" />
     <SolidColorBrush x:Key="ProgressTrackBrush" Color="#20CBD8F5" />
     <SolidColorBrush x:Key="OverlayBackdropBrush" Color="#B80B0C10" />
-    <SolidColorBrush x:Key="CloseHoverBrush" Color="#C42B1C" />
+    <SolidColorBrush x:Key="CaptionButtonHoverBrush" Color="#20CBD8F5" />
+    <SolidColorBrush x:Key="CaptionButtonHoverBorderBrush" Color="#26CBD8F5" />
+    <SolidColorBrush x:Key="CaptionButtonPressedBrush" Color="#32CBD8F5" />
+    <SolidColorBrush x:Key="CloseHoverBrush" Color="#E03E4D" />
+    <SolidColorBrush x:Key="ClosePressedBrush" Color="#C22F3E" />
     <SolidColorBrush x:Key="ScrollThumbBrush" Color="#34CBD8F5" />
     <SolidColorBrush x:Key="ScrollThumbHoverBrush" Color="#58CBD8F5" />
 </ResourceDictionary>

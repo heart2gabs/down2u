@@ -234,6 +234,11 @@
                                             ToolTip="{DynamicResource Action_Cancel}" AutomationProperties.Name="{DynamicResource Action_Cancel}">
                                         <TextBlock Text="&#xE711;" Style="{StaticResource GlyphIcon}" FontSize="12" />
                                     </Button>
+                                    <Button Style="{StaticResource DangerGhostButton}" Command="{Binding RemoveCommand}"
+                                            Visibility="{Binding CanRemove, Converter={StaticResource BoolToVis}}"
+                                            ToolTip="{DynamicResource Action_Remove}" AutomationProperties.Name="{DynamicResource Action_Remove}">
+                                        <TextBlock Text="&#xE74D;" Style="{StaticResource GlyphIcon}" FontSize="13" />
+                                    </Button>
                                 </StackPanel>
                             </Grid>
 

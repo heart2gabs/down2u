@@ -4,6 +4,22 @@ All notable changes to **down2u** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.4] - 2026-12-04
+
+### Added
+- **Individual Clear & Clear All Controls**:
+  - Added an individual remove button (`DangerGhostButton`) to each finished, failed, or cancelled row in **Downloads** and to every row in **Home → Recent downloads** (plus right-click context menu).
+  - Added a **Clear all** (`Limpar tudo`) action to the **Recent downloads** header to clear non-active entries without touching files on disk.
+
+### Changed
+- **Refined Window Caption Controls**:
+  - Replaced legacy Aero caption overlays (`UseAeroCaptionButtons="False"`) with custom modern rounded pill buttons (`CornerRadius="7"`) for Minimize, Maximize/Restore (dynamic glyph & tooltip), and Close, featuring smooth 130 ms hover fade animations adapted for both Dark and Light themes.
+
+### Fixed
+- **Post-Update Invisible / Ghost Window Fix**:
+  - Enforced Win32 `ShowWindow(SW_SHOW / SW_RESTORE)` and `SetForegroundWindow` in `MainWindow` so the window always appears visibly on screen and on the taskbar even when launched by a silent installer (`/SILENT`) or hidden parent process (`SW_HIDE`).
+  - Released the single-instance mutex at the start of `App.OnExit`, added graceful takeover wait during update restarts, switched Inno Setup auto-update invocation to `UseShellExecute = true` with `/NORESTARTAPPLICATIONS` + `runasoriginaluser`, and passed `-WindowStyle Normal` in the portable update script.
+
 ## [1.1.3] - 2026-12-04
 
 ### Fixed

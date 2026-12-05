@@ -14,6 +14,7 @@ namespace UniversalVideoDownloader.App.ViewModels;
 
 public sealed class RecentDownloadItemViewModel
 {
+    public string Id { get; init; } = string.Empty;
     public string Title { get; init; } = string.Empty;
     public string MetadataLine { get; init; } = string.Empty;
     public string? ThumbnailPath { get; init; }
@@ -191,6 +192,7 @@ public sealed partial class HomeViewModel : ObservableObject
 
                     return new RecentDownloadItemViewModel
                     {
+                        Id = job.Id,
                         Title = string.IsNullOrWhiteSpace(job.Title) ? job.FileName : job.Title,
                         MetadataLine = string.Join(" · ", metaParts),
                         ThumbnailPath = job.LocalThumbnailPath,
@@ -235,6 +237,22 @@ public sealed partial class HomeViewModel : ObservableObject
     [RelayCommand] private void CopyRecentLink(RecentDownloadItemViewModel? item) => _shell.CopyTextSafely(item?.Url);
     [RelayCommand] private Task RedownloadRecentAsync(RecentDownloadItemViewModel? item) =>
         item is null ? Task.CompletedTask : AnalyzeUrlExternalAsync(item.Url);
+    [RelayCommand] private Task RemoveRecentAsync(RecentDownloadItemViewModel? item) =>
+        string.IsNullOrWhiteSpace(item?.Id) ? Task.CompletedTask : _downloadManager.RemoveAsync(item.Id);
+
+    [RelayCommand]
+    private async Task ClearRecentAsync()
+    {
+        var removableIds = _downloadManager.GetSnapshot()
+            .Where(j => j.Status is DownloadStatus.Completed or DownloadStatus.Failed or DownloadStatus.Cancelled or DownloadStatus.Paused)
+            .Select(j => j.Id)
+            .ToList();
+
+        foreach (var id in removableIds)
+        {
+            await _downloadManager.RemoveAsync(id);
+        }
+    }
 
     private void SyncDefaultsFromSettings(AppSettings s)
     {

@@ -182,11 +182,9 @@ public sealed class AppUpdateService : IAppUpdateService
                 var psi = new ProcessStartInfo
                 {
                     FileName = payloadPath,
-                    UseShellExecute = false
+                    Arguments = "/SILENT /CLOSEAPPLICATIONS /NORESTART /NORESTARTAPPLICATIONS",
+                    UseShellExecute = true
                 };
-                psi.ArgumentList.Add("/SILENT");
-                psi.ArgumentList.Add("/CLOSEAPPLICATIONS");
-                psi.ArgumentList.Add("/RESTARTAPPLICATIONS");
                 Process.Start(psi);
                 _logger.Info("AppUpdate", $"Launched verified installer for v{update.LatestVersion}.");
                 progress?.Report((100, "Applying update..."));
@@ -223,7 +221,7 @@ public sealed class AppUpdateService : IAppUpdateService
                 psScript.AppendLine("    Copy-Item -LiteralPath $_.FullName -Destination $destItem -Recurse -Force");
                 psScript.AppendLine("}");
                 psScript.AppendLine("$exe = Join-Path $Dst 'down2u.exe'");
-                psScript.AppendLine("if (Test-Path -LiteralPath $exe) { Start-Process -FilePath $exe }");
+                psScript.AppendLine("if (Test-Path -LiteralPath $exe) { Start-Process -FilePath $exe -WindowStyle Normal }");
                 psScript.AppendLine("Start-Sleep -Seconds 2");
                 psScript.AppendLine("Remove-Item -LiteralPath $Work -Recurse -Force -ErrorAction SilentlyContinue");
                 File.WriteAllText(scriptPath, psScript.ToString(), Encoding.UTF8);

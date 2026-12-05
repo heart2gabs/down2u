@@ -41,6 +41,7 @@ public sealed partial class DownloadItemViewModel : ObservableObject
     public bool CanPause => Status is DownloadStatus.Downloading or DownloadStatus.Queued or DownloadStatus.Analyzing;
     public bool CanResume => Status is DownloadStatus.Paused;
     public bool CanCancel => Status is DownloadStatus.Queued or DownloadStatus.Analyzing or DownloadStatus.Downloading or DownloadStatus.Merging or DownloadStatus.Converting or DownloadStatus.Paused;
+    public bool CanRemove => !CanCancel;
     public bool CanRetry => Status is DownloadStatus.Failed or DownloadStatus.Cancelled;
     public bool CanOpenFile => Status == DownloadStatus.Completed && !string.IsNullOrWhiteSpace(OutputFilePath) && File.Exists(OutputFilePath);
     public bool IsIndeterminate => Status is DownloadStatus.Analyzing or DownloadStatus.Merging or DownloadStatus.Converting;
@@ -82,6 +83,7 @@ public sealed partial class DownloadItemViewModel : ObservableObject
         OnPropertyChanged(nameof(CanPause));
         OnPropertyChanged(nameof(CanResume));
         OnPropertyChanged(nameof(CanCancel));
+        OnPropertyChanged(nameof(CanRemove));
         OnPropertyChanged(nameof(CanRetry));
         OnPropertyChanged(nameof(CanOpenFile));
         OnPropertyChanged(nameof(IsIndeterminate));

@@ -1,8 +1,11 @@
 using System.ComponentModel;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Threading;
 using Microsoft.Win32;
 using UniversalVideoDownloader.App.Services;
 using UniversalVideoDownloader.App.ViewModels;
@@ -21,7 +24,23 @@ public partial class MainWindow : Window
     private readonly TrayIconService _trayIcon;
     private readonly NotificationService _notifications;
 
+    private const int SW_SHOW = 5;
+    private const int SW_RESTORE = 9;
+
+    [DllImport("user32.dll")]
+    private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsIconic(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(IntPtr hWnd);
+
     public bool AllowTrueClose { get; set; }
+    public bool StartHiddenInTray { get; set; }
 
     public MainWindow(
         MainViewModel viewModel,
@@ -66,6 +85,12 @@ public partial class MainWindow : Window
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
         UpdateResponsiveSidebar();
+        UpdateWindowCaptionState();
+        LocalizationService.Instance.LanguageChanged += (_, _) => Dispatcher.BeginInvoke(UpdateWindowCaptionState);
+        if (Application.Current is not null)
+        {
+            Application.Current.SessionEnding += (_, _) => AllowTrueClose = true;
+        }
         _trayIcon.Initialize();
         _notifications.Initialize();
 
@@ -97,15 +122,50 @@ public partial class MainWindow : Window
             await _viewModel.HandleToastActionAsync(eArgs.Action, eArgs.Payload);
         });
 
+        if (!StartHiddenInTray)
+        {
+            // Defend against parent installers (/SILENT or hidden shells) passing STARTUPINFO.wShowWindow = SW_HIDE
+            _ = Dispatcher.BeginInvoke(EnsureVisibleAndActive, DispatcherPriority.Loaded);
+        }
+
         await _viewModel.InitializeAsync();
     }
 
     public void BringToForeground()
     {
-        if (!IsVisible)
+        StartHiddenInTray = false;
+        EnsureVisibleAndActive();
+    }
+
+    private void EnsureVisibleAndActive()
+    {
+        ShowInTaskbar = true;
+
+        if (!IsVisible || Visibility != Visibility.Visible)
+        {
+            Visibility = Visibility.Visible;
             Show();
+        }
+
         if (WindowState == WindowState.Minimized)
+        {
             WindowState = WindowState.Normal;
+        }
+
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd != IntPtr.Zero)
+        {
+            if (IsIconic(hwnd))
+            {
+                ShowWindow(hwnd, SW_RESTORE);
+            }
+            else if (!IsWindowVisible(hwnd))
+            {
+                ShowWindow(hwnd, SW_SHOW);
+            }
+
+            SetForegroundWindow(hwnd);
+        }
 
         Activate();
         Topmost = true;
@@ -151,6 +211,35 @@ public partial class MainWindow : Window
         {
             RootLayout.Margin = new Thickness(0);
         }
+
+        UpdateWindowCaptionState();
+    }
+
+    private void UpdateWindowCaptionState()
+    {
+        if (MaximizeRestoreGlyph is null || MaximizeRestoreButton is null)
+            return;
+
+        var isMax = WindowState == WindowState.Maximized;
+        MaximizeRestoreGlyph.Text = isMax ? "\uE923" : "\uE922";
+        var tip = LocalizationService.Instance[isMax ? "Window_Restore" : "Window_Maximize"];
+        MaximizeRestoreButton.ToolTip = tip;
+        System.Windows.Automation.AutomationProperties.SetName(MaximizeRestoreButton, tip);
+    }
+
+    private void MinimizeButton_OnClick(object sender, RoutedEventArgs e)
+    {
+        WindowState = WindowState.Minimized;
+    }
+
+    private void MaximizeRestoreButton_OnClick(object sender, RoutedEventArgs e)
+    {
+        WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+    }
+
+    private void CloseButton_OnClick(object sender, RoutedEventArgs e)
+    {
+        Close();
     }
 
     private void MainWindow_OnClosing(object? sender, CancelEventArgs e)
