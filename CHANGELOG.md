@@ -4,6 +4,13 @@ All notable changes to **down2u** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.5] - 2026-12-04
+
+### Fixed
+- **Clean Frameless Titlebar on Windows 11 Mica**:
+  - Stripped `WS_SYSMENU` on `MainWindow.OnSourceInitialized` (while keeping `WS_CAPTION` and `WS_THICKFRAME`) so Windows 11 DWM no longer draws duplicate ghost native `- □ ×` icons behind the custom rounded caption buttons.
+  - Disabled default WPF keyboard focus rectangles (`Focusable="False"` / `FocusVisualStyle="{x:Null}"`) on `ScrollViewer`, `UserControl`, `ListBox`, `ItemsControl`, and `MainWindow` to eliminate the dotted horizontal line at the top of the workspace.
+
 ## [1.1.4] - 2026-12-04
 
 ### Added

@@ -12,6 +12,7 @@
         FontFamily="{StaticResource AppFontFamily}"
         UseLayoutRounding="True"
         SnapsToDevicePixels="True"
+        FocusVisualStyle="{x:Null}"
         PreviewKeyDown="MainWindow_OnPreviewKeyDown"
         DragEnter="MainWindow_OnDragEnter"
         DragLeave="MainWindow_OnDragLeave"
