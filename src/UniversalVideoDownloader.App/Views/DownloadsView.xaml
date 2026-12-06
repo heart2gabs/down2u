@@ -5,92 +5,95 @@
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:svc="clr-namespace:UniversalVideoDownloader.App.Services"
              mc:Ignorable="d">
-    <Grid Margin="44,24,44,28">
+    <Grid Margin="36,24,36,28">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <!-- Header & Global Queue Controls -->
-        <Grid Grid.Row="0" Margin="0,0,0,20">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-            </Grid.ColumnDefinitions>
+        <!-- Header & Global Queue Controls (wraps cleanly on narrow Snap Layouts) -->
+        <DockPanel Grid.Row="0" Margin="0,0,0,16" LastChildFill="False">
+            <TextBlock DockPanel.Dock="Left" Text="{DynamicResource Downloads_Title}" Style="{StaticResource PageTitleText}"
+                       VerticalAlignment="Top" Margin="0,0,16,8" />
 
-            <TextBlock Grid.Column="0" Text="{DynamicResource Downloads_Title}" Style="{StaticResource PageTitleText}" VerticalAlignment="Center" />
-
-            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+            <WrapPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                 <!-- v2.0 Post-Queue Action Selector -->
-                <TextBlock Text="{DynamicResource Downloads_PostQueueLabel}" Style="{StaticResource CaptionText}"
-                           VerticalAlignment="Center" Margin="0,0,7,0" />
-                <ComboBox Width="142" MinHeight="32" Margin="0,0,12,0"
-                          ItemsSource="{Binding PostQueueActions}"
-                          SelectedItem="{Binding SelectedPostQueueAction}">
-                    <ComboBox.ItemTemplate>
-                        <DataTemplate>
-                            <TextBlock Text="{Binding Converter={StaticResource EnumLabel}}" />
-                        </DataTemplate>
-                    </ComboBox.ItemTemplate>
-                </ComboBox>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,10,8">
+                    <TextBlock Text="{DynamicResource Downloads_PostQueueLabel}" Style="{StaticResource CaptionText}"
+                               VerticalAlignment="Center" Margin="0,0,7,0" />
+                    <ComboBox Width="140" MinHeight="32"
+                              ToolTip="{DynamicResource Downloads_PostQueueTooltip}"
+                              ItemsSource="{Binding PostQueueActions}"
+                              SelectedItem="{Binding SelectedPostQueueAction}">
+                        <ComboBox.ItemTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding Converter={StaticResource EnumLabel}}" />
+                            </DataTemplate>
+                        </ComboBox.ItemTemplate>
+                    </ComboBox>
+                </StackPanel>
 
-                <Button Style="{StaticResource SecondaryButton}" Padding="13,7" MinHeight="34"
+                <Button Style="{StaticResource SecondaryButton}" Padding="10,7" MinHeight="34" Margin="0,0,8,8"
+                        Command="{Binding OpenDownloadsFolderCommand}"
+                        ToolTip="{DynamicResource Downloads_OpenDownloadsFolder}"
+                        AutomationProperties.Name="{DynamicResource Downloads_OpenDownloadsFolder}">
+                    <TextBlock Text="&#xE838;" Style="{StaticResource GlyphIcon}" FontSize="13" />
+                </Button>
+                <Button Style="{StaticResource SecondaryButton}" Padding="12,7" MinHeight="34" Margin="0,0,8,8"
+                        IsEnabled="{Binding HasPausableItems}"
                         Command="{Binding PauseAllCommand}" Content="{DynamicResource Downloads_PauseAll}" />
-                <Button Style="{StaticResource SecondaryButton}" Padding="13,7" MinHeight="34" Margin="10,0,0,0"
+                <Button Style="{StaticResource SecondaryButton}" Padding="12,7" MinHeight="34" Margin="0,0,8,8"
+                        IsEnabled="{Binding HasResumableItems}"
                         Command="{Binding ResumeAllCommand}" Content="{DynamicResource Downloads_ResumeAll}" />
-                <Button Style="{StaticResource GhostButton}" Padding="12,7" MinHeight="34" Margin="10,0,0,0"
+                <Button Style="{StaticResource GhostButton}" Padding="11,7" MinHeight="34" Margin="0,0,0,8"
+                        IsEnabled="{Binding HasClearableItems}"
                         Command="{Binding ClearCompletedCommand}" Content="{DynamicResource Downloads_ClearCompleted}" />
-            </StackPanel>
-        </Grid>
+            </WrapPanel>
+        </DockPanel>
 
-        <!-- Filter Tabs & Search -->
-        <Grid Grid.Row="1" Margin="0,0,0,18">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="230" />
-            </Grid.ColumnDefinitions>
-
-            <Border Grid.Column="0" Background="{DynamicResource ControlPressedBrush}" CornerRadius="6" Padding="3" HorizontalAlignment="Left">
-                <StackPanel Orientation="Horizontal">
+        <!-- Filter Tabs & Search (responsive wrap so no filter tab is ever clipped) -->
+        <WrapPanel Grid.Row="1" Margin="0,0,0,14" VerticalAlignment="Center">
+            <Border Background="{DynamicResource ControlPressedBrush}" CornerRadius="6" Padding="3" Margin="0,0,12,8">
+                <WrapPanel Orientation="Horizontal">
                     <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="DlFilter" IsChecked="True"
-                                 Command="{Binding SetFilterCommand}" CommandParameter="all">
+                                 Padding="10,5" Command="{Binding SetFilterCommand}" CommandParameter="all">
                         <TextBlock>
                             <Run Text="{DynamicResource Downloads_FilterAll}" /> (<Run Text="{Binding TotalCount, Mode=OneWay}" />)
                         </TextBlock>
                     </RadioButton>
                     <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="DlFilter"
-                                 Command="{Binding SetFilterCommand}" CommandParameter="active">
+                                 Padding="10,5" Command="{Binding SetFilterCommand}" CommandParameter="active">
                         <TextBlock>
                             <Run Text="{DynamicResource Downloads_FilterActive}" /> (<Run Text="{Binding ActiveCount, Mode=OneWay}" />)
                         </TextBlock>
                     </RadioButton>
                     <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="DlFilter"
-                                 Command="{Binding SetFilterCommand}" CommandParameter="completed">
+                                 Padding="10,5" Command="{Binding SetFilterCommand}" CommandParameter="completed">
                         <TextBlock>
                             <Run Text="{DynamicResource Downloads_FilterCompleted}" /> (<Run Text="{Binding CompletedCount, Mode=OneWay}" />)
                         </TextBlock>
                     </RadioButton>
                     <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="DlFilter"
-                                 Command="{Binding SetFilterCommand}" CommandParameter="paused">
+                                 Padding="10,5" Command="{Binding SetFilterCommand}" CommandParameter="paused">
                         <TextBlock>
                             <Run Text="{DynamicResource Downloads_FilterPaused}" /> (<Run Text="{Binding PausedCount, Mode=OneWay}" />)
                         </TextBlock>
                     </RadioButton>
                     <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="DlFilter"
-                                 Command="{Binding SetFilterCommand}" CommandParameter="failed">
+                                 Padding="10,5" Command="{Binding SetFilterCommand}" CommandParameter="failed">
                         <TextBlock>
                             <Run Text="{DynamicResource Downloads_FilterFailed}" /> (<Run Text="{Binding FailedCount, Mode=OneWay}" />)
                         </TextBlock>
                     </RadioButton>
-                </StackPanel>
+                </WrapPanel>
             </Border>
 
-            <TextBox x:Name="SearchBox" Grid.Column="1" MinHeight="32"
+            <TextBox x:Name="SearchBox" Width="210" MinHeight="32" Margin="0,0,0,8"
                      Text="{Binding SearchQuery, UpdateSourceTrigger=PropertyChanged}"
                      Tag="{DynamicResource Downloads_SearchPlaceholder}"
                      AutomationProperties.Name="{DynamicResource Downloads_SearchPlaceholder}" />
-        </Grid>
+        </WrapPanel>
 
         <!-- Empty State -->
         <StackPanel Grid.Row="2" VerticalAlignment="Center" HorizontalAlignment="Center"
@@ -130,9 +133,19 @@
 
             <ListBox.ItemTemplate>
                 <DataTemplate>
-                    <Border Style="{StaticResource SurfacePanel}" Padding="16,13"
+                    <Border Padding="16,13"
                             svc:FileDragOutHelper.FilePath="{Binding OutputFilePath}"
-                            ToolTip="{DynamicResource DragOut_Tooltip}">
+                            ToolTipService.InitialShowDelay="700"
+                            MouseLeftButtonDown="DownloadItem_OnMouseLeftButtonDown">
+                        <Border.Style>
+                            <Style TargetType="Border" BasedOn="{StaticResource SurfacePanel}">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding CanDragOut}" Value="True">
+                                        <Setter Property="ToolTip" Value="{DynamicResource DragOut_Tooltip}" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
                         <Border.ContextMenu>
                             <ContextMenu>
                                 <MenuItem Header="{DynamicResource Action_Pause}" Command="{Binding PauseCommand}" IsEnabled="{Binding CanPause}" />
@@ -201,22 +214,18 @@
                                                    Visibility="{Binding CodecLabel, Converter={StaticResource StringToVis}}" />
                                     </WrapPanel>
 
-                                    <!-- Progress Bar + Live Telemetry -->
-                                    <Grid>
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <ProgressBar Grid.Column="0" Value="{Binding ProgressPercent}" Maximum="100"
-                                                     IsIndeterminate="{Binding IsIndeterminate}" VerticalAlignment="Center" />
-                                        <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="12,0,0,0">
+                                    <!-- Progress Bar (always full width) + Live Telemetry below -->
+                                    <StackPanel>
+                                        <ProgressBar Value="{Binding ProgressPercent}" Maximum="100"
+                                                     IsIndeterminate="{Binding IsIndeterminate}" Margin="0,0,0,5" />
+                                        <WrapPanel Orientation="Horizontal">
                                             <TextBlock Text="{Binding PercentageText}" Style="{StaticResource CaptionText}" FontWeight="SemiBold"
-                                                       Foreground="{DynamicResource TextPrimaryBrush}" MinWidth="32" TextAlignment="Right" />
-                                            <TextBlock Text="{Binding SizeText}" Style="{StaticResource CaptionText}" Margin="10,0,0,0" />
-                                            <TextBlock Text="{Binding SpeedText}" Style="{StaticResource CaptionText}" Margin="10,0,0,0" />
-                                            <TextBlock Text="{Binding EtaText}" Style="{StaticResource CaptionText}" Margin="10,0,0,0" />
-                                        </StackPanel>
-                                    </Grid>
+                                                       Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,10,0" />
+                                            <TextBlock Text="{Binding SizeText}" Style="{StaticResource CaptionText}" Margin="0,0,10,0" />
+                                            <TextBlock Text="{Binding SpeedText}" Style="{StaticResource CaptionText}" Margin="0,0,10,0" />
+                                            <TextBlock Text="{Binding EtaText}" Style="{StaticResource CaptionText}" />
+                                        </WrapPanel>
+                                    </StackPanel>
                                 </StackPanel>
 
                                 <!-- Quick Row Actions -->
@@ -239,7 +248,7 @@
                                     <Button Style="{StaticResource GhostButton}" Command="{Binding OpenFileCommand}"
                                             Visibility="{Binding CanOpenFile, Converter={StaticResource BoolToVis}}"
                                             ToolTip="{DynamicResource Action_OpenFile}" AutomationProperties.Name="{DynamicResource Action_OpenFile}">
-                                        <TextBlock Text="&#xE768;" Style="{StaticResource GlyphIcon}" FontSize="13" />
+                                        <TextBlock Text="&#xE8A7;" Style="{StaticResource GlyphIcon}" FontSize="13" />
                                     </Button>
                                     <Button Style="{StaticResource GhostButton}" Command="{Binding OpenFolderCommand}"
                                             ToolTip="{DynamicResource Action_OpenFolder}" AutomationProperties.Name="{DynamicResource Action_OpenFolder}">

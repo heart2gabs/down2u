@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Shell;
 using System.Windows.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -20,6 +21,7 @@ public sealed partial class MainViewModel : ObservableObject
     private readonly NotificationService _notifications;
     private readonly ShellService _shell;
     private DispatcherTimer? _powerTimer;
+    private DispatcherTimer? _noticeTimer;
     private PostQueueAction _pendingPowerAction = PostQueueAction.None;
 
     public HomeViewModel Home { get; }
@@ -34,6 +36,12 @@ public sealed partial class MainViewModel : ObservableObject
     [ObservableProperty] private int _selectedTabIndex;
     [ObservableProperty] private bool _isCompactSidebar;
     [ObservableProperty] private string _dependencyBannerMessage = string.Empty;
+    [ObservableProperty] private string _transientNoticeMessage = string.Empty;
+    [ObservableProperty] private bool _isTransientNoticeError;
+
+    // Combined Taskbar Progress (Downloads + Local Converter)
+    [ObservableProperty] private TaskbarItemProgressState _windowTaskbarProgressState = TaskbarItemProgressState.None;
+    [ObservableProperty] private double _windowTaskbarProgressValue;
 
     // App Self-Update Prompt State
     [ObservableProperty] private bool _isAppUpdatePromptVisible;
@@ -60,6 +68,10 @@ public sealed partial class MainViewModel : ObservableObject
     public bool IsHistorySelected => SelectedTabIndex == 2;
     public bool IsConverterSelected => SelectedTabIndex == 3;
     public bool IsSettingsSelected => SelectedTabIndex == 4;
+    public bool HasAnyModalOpen => IsAppUpdatePromptVisible || IsPowerCountdownVisible || Home.IsPlatformsDialogOpen;
+    public bool IsBackgroundInteractionEnabled => !HasAnyModalOpen;
+    public int ActiveOperationsCount => Downloads.ActiveCount + (Converter.IsConverting ? Math.Max(1, Converter.ActiveProcessingCount) : 0);
+    public bool HasActiveOperations => ActiveOperationsCount > 0;
 
     public MainViewModel(
         HomeViewModel home,
@@ -96,6 +108,20 @@ public sealed partial class MainViewModel : ObservableObject
         };
 
         Downloads.PostQueueActionTriggered += (_, eArgs) => HandlePostQueueAction(eArgs.Action, eArgs.LastOutputPath);
+        Downloads.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is nameof(DownloadsViewModel.TaskbarProgressState) or nameof(DownloadsViewModel.TaskbarProgressValue))
+                UpdateCombinedTaskbarProgress();
+        };
+        Converter.ConversionProgressChanged += (_, _) => UpdateCombinedTaskbarProgress();
+        Home.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(HomeViewModel.IsPlatformsDialogOpen))
+            {
+                OnPropertyChanged(nameof(HasAnyModalOpen));
+                OnPropertyChanged(nameof(IsBackgroundInteractionEnabled));
+            }
+        };
 
         Settings.AppUpdateAvailable += (_, info) => ShowAppUpdatePrompt(info);
 
@@ -182,17 +208,28 @@ public sealed partial class MainViewModel : ObservableObject
         {
             try
             {
+                var loc = LocalizationService.Instance;
                 var status = await _dependencyManager.GetStatusAsync();
                 if (!status.IsYtDlpReady)
                 {
-                    SetBanner("Downloading official yt-dlp extractor...");
-                    await _dependencyManager.EnsureYtDlpAsync();
+                    SetBanner(loc["Deps_PreparingYtDlp"]);
+                    var ytProg = new Progress<(double Percent, string Message)>(p =>
+                    {
+                        var pct = Math.Clamp((int)Math.Round(p.Percent), 0, 100);
+                        SetBanner(loc.Format("Deps_DownloadingYtDlp", pct));
+                    });
+                    await _dependencyManager.EnsureYtDlpAsync(ytProg);
                 }
 
                 if (!status.IsFfmpegReady)
                 {
-                    SetBanner("Downloading official FFmpeg & FFprobe...");
-                    await _dependencyManager.EnsureFfmpegAsync();
+                    SetBanner(loc["Deps_PreparingFfmpeg"]);
+                    var ffProg = new Progress<(double Percent, string Message)>(p =>
+                    {
+                        var pct = Math.Clamp((int)Math.Round(p.Percent), 0, 100);
+                        SetBanner(loc.Format("Deps_DownloadingFfmpeg", pct));
+                    });
+                    await _dependencyManager.EnsureFfmpegAsync(ffProg);
                 }
 
                 if (_settingsService.Current.AutoCheckDependencyUpdates)
@@ -200,7 +237,7 @@ public sealed partial class MainViewModel : ObservableObject
                     var updated = await _dependencyManager.CheckForUpdatesAsync();
                     if (updated.IsUpdateAvailable)
                     {
-                        SetBanner($"Updating yt-dlp to {updated.LatestYtDlpVersion}...");
+                        SetBanner(loc.Format("Deps_UpdatingYtDlp", updated.LatestYtDlpVersion ?? ""));
                         await _dependencyManager.EnsureYtDlpAsync(forceUpdate: true);
                     }
                 }
@@ -401,6 +438,76 @@ public sealed partial class MainViewModel : ObservableObject
             _shell.SleepComputer();
         else if (action == PostQueueAction.ShutdownPc)
             _shell.ShutdownComputer();
+    }
+
+    partial void OnIsAppUpdatePromptVisibleChanged(bool value)
+    {
+        OnPropertyChanged(nameof(HasAnyModalOpen));
+        OnPropertyChanged(nameof(IsBackgroundInteractionEnabled));
+    }
+
+    partial void OnIsPowerCountdownVisibleChanged(bool value)
+    {
+        OnPropertyChanged(nameof(HasAnyModalOpen));
+        OnPropertyChanged(nameof(IsBackgroundInteractionEnabled));
+    }
+
+    public void ShowTransientNotice(string message, bool isError = false)
+    {
+        Application.Current?.Dispatcher.BeginInvoke(() =>
+        {
+            TransientNoticeMessage = message;
+            IsTransientNoticeError = isError;
+
+            _noticeTimer?.Stop();
+            _noticeTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
+            _noticeTimer.Tick += (_, _) =>
+            {
+                _noticeTimer.Stop();
+                TransientNoticeMessage = string.Empty;
+            };
+            _noticeTimer.Start();
+        });
+    }
+
+    public bool CancelPowerCountdownIfActive()
+    {
+        if (!IsPowerCountdownVisible && _powerTimer is null)
+            return false;
+
+        CancelPowerCountdown();
+        return true;
+    }
+
+    private void UpdateCombinedTaskbarProgress()
+    {
+        Application.Current?.Dispatcher.BeginInvoke(() =>
+        {
+            if (Downloads.TaskbarProgressState != TaskbarItemProgressState.None)
+            {
+                WindowTaskbarProgressState = Downloads.TaskbarProgressState;
+                WindowTaskbarProgressValue = Downloads.TaskbarProgressValue;
+                return;
+            }
+
+            if (Converter.IsConverting)
+            {
+                if (Converter.IsOverallIndeterminate)
+                {
+                    WindowTaskbarProgressState = TaskbarItemProgressState.Indeterminate;
+                    WindowTaskbarProgressValue = 0;
+                }
+                else
+                {
+                    WindowTaskbarProgressState = TaskbarItemProgressState.Normal;
+                    WindowTaskbarProgressValue = Math.Clamp(Converter.OverallProgressPercent / 100.0, 0.01, 1.0);
+                }
+                return;
+            }
+
+            WindowTaskbarProgressState = TaskbarItemProgressState.None;
+            WindowTaskbarProgressValue = 0;
+        });
     }
 
     private void SetBanner(string message)

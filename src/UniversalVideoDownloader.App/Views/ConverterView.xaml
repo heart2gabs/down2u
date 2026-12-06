@@ -5,7 +5,7 @@
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:svc="clr-namespace:UniversalVideoDownloader.App.Services"
              mc:Ignorable="d">
-    <Grid Margin="44,24,44,28">
+    <Grid Margin="36,24,36,28">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -13,14 +13,23 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <!-- Header -->
+        <!-- Header (proper columns so action buttons never overlap subtitle) -->
         <Grid Grid.Row="0" Margin="0,0,0,18">
-            <StackPanel>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <StackPanel Grid.Column="0" Margin="0,0,16,0">
                 <TextBlock Text="{DynamicResource Converter_Title}" Style="{StaticResource PageTitleText}" />
-                <TextBlock Text="{DynamicResource Converter_Subtitle}" Style="{StaticResource SecondaryText}" Margin="0,5,0,0" />
+                <TextBlock Text="{DynamicResource Converter_Subtitle}" Style="{StaticResource SecondaryText}"
+                           Margin="0,5,0,0" TextWrapping="Wrap" />
+                <TextBlock Text="{Binding BatchStatusText}" FontSize="12" FontWeight="SemiBold"
+                           Foreground="{DynamicResource AccentBrush}" Margin="0,6,0,0"
+                           Visibility="{Binding BatchStatusText, Converter={StaticResource StringToVis}}" />
             </StackPanel>
 
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+            <WrapPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                 <Button Style="{StaticResource GhostButton}" Padding="11,6" MinHeight="34" Margin="0,0,8,0"
                         Command="{Binding ClearListCommand}"
                         Visibility="{Binding HasItems, Converter={StaticResource BoolToVis}}"
@@ -35,14 +44,14 @@
                 <Button Style="{StaticResource PrimaryButton}" Padding="16,7" MinHeight="34"
                         Command="{Binding ConvertAllCommand}"
                         Visibility="{Binding HasItems, Converter={StaticResource BoolToVis}}"
-                        IsEnabled="{Binding IsConverting, Converter={StaticResource InverseBool}}">
+                        IsEnabled="{Binding CanStartConvert}">
                     <TextBlock Text="{Binding ConvertButtonText}" Foreground="{DynamicResource PrimaryCtaFgBrush}" FontWeight="SemiBold" />
                 </Button>
-            </StackPanel>
+            </WrapPanel>
         </Grid>
 
         <!-- Sleek Local Drop Zone Card -->
-        <Border Grid.Row="1" Style="{StaticResource SurfacePanel}" Padding="20,18" Margin="0,0,0,16"
+        <Border Grid.Row="1" Style="{StaticResource SurfacePanel}" Padding="20,16" Margin="0,0,0,14"
                 Cursor="Hand" MouseLeftButtonUp="DropZone_OnMouseLeftButtonUp">
             <Grid>
                 <Grid.ColumnDefinitions>
@@ -60,8 +69,9 @@
 
                 <StackPanel Grid.Column="1" Margin="14,0,16,0" VerticalAlignment="Center">
                     <TextBlock Text="{DynamicResource Converter_DropTitle}" FontSize="14" FontWeight="SemiBold"
-                               Foreground="{DynamicResource TextPrimaryBrush}" />
-                    <TextBlock Text="{DynamicResource Converter_DropSubtitle}" Style="{StaticResource CaptionText}" Margin="0,3,0,0" />
+                               Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap" />
+                    <TextBlock Text="{DynamicResource Converter_DropSubtitle}" Style="{StaticResource CaptionText}"
+                               Margin="0,3,0,0" TextWrapping="Wrap" />
                 </StackPanel>
 
                 <Button Grid.Column="2" Style="{StaticResource SecondaryButton}" MinHeight="34" Padding="14,6"
@@ -72,16 +82,11 @@
         </Border>
 
         <!-- Preset & Contextual Options Panel -->
-        <Border Grid.Row="2" Style="{StaticResource SurfacePanel}" Padding="18,14" Margin="0,0,0,16">
+        <Border Grid.Row="2" Style="{StaticResource SurfacePanel}" Padding="18,14" Margin="0,0,0,14">
             <StackPanel>
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="260" />
-                        <ColumnDefinition Width="*" />
-                    </Grid.ColumnDefinitions>
-
+                <WrapPanel VerticalAlignment="Bottom">
                     <!-- Preset Selector -->
-                    <StackPanel Grid.Column="0" Margin="0,0,14,0">
+                    <StackPanel Margin="0,0,14,6" Width="240">
                         <TextBlock Text="{DynamicResource Converter_PresetLabel}" Style="{StaticResource CaptionText}" Margin="0,0,0,5" />
                         <ComboBox ItemsSource="{Binding Presets}" SelectedItem="{Binding SelectedPreset}"
                                   IsEnabled="{Binding IsConverting, Converter={StaticResource InverseBool}}">
@@ -93,67 +98,69 @@
                         </ComboBox>
                     </StackPanel>
 
-                    <!-- Contextual Sub-options -->
-                    <WrapPanel Grid.Column="1" VerticalAlignment="Bottom">
-                        <!-- Custom MB -->
-                        <StackPanel Margin="0,0,14,0" Width="130"
-                                    Visibility="{Binding IsCustomSizeSelected, Converter={StaticResource BoolToVis}}">
-                            <TextBlock Text="{DynamicResource Converter_TargetSizeMb}" Style="{StaticResource CaptionText}" Margin="0,0,0,5" />
-                            <TextBox Text="{Binding CustomTargetMbText, UpdateSourceTrigger=PropertyChanged}"
-                                     MinHeight="34" Padding="10,5"
-                                     IsEnabled="{Binding IsConverting, Converter={StaticResource InverseBool}}" />
-                        </StackPanel>
+                    <!-- Custom MB -->
+                    <StackPanel Margin="0,0,14,6" Width="130"
+                                Visibility="{Binding IsCustomSizeSelected, Converter={StaticResource BoolToVis}}">
+                        <TextBlock Text="{DynamicResource Converter_TargetSizeMb}" Style="{StaticResource CaptionText}" Margin="0,0,0,5" />
+                        <TextBox Text="{Binding CustomTargetMbText, UpdateSourceTrigger=PropertyChanged}"
+                                 KeyDown="ConverterInput_OnKeyDown"
+                                 MinHeight="34" Padding="10,5"
+                                 IsEnabled="{Binding IsConverting, Converter={StaticResource InverseBool}}" />
+                    </StackPanel>
 
-                        <!-- Audio Format & Bitrate -->
-                        <StackPanel Margin="0,0,12,0" Width="130"
-                                    Visibility="{Binding IsExtractAudioSelected, Converter={StaticResource BoolToVis}}">
-                            <TextBlock Text="{DynamicResource Preview_Format}" Style="{StaticResource CaptionText}" Margin="0,0,0,5" />
-                            <ComboBox ItemsSource="{Binding AudioFormats}" SelectedItem="{Binding SelectedAudioFormat}"
-                                      IsEnabled="{Binding IsConverting, Converter={StaticResource InverseBool}}">
-                                <ComboBox.ItemTemplate>
-                                    <DataTemplate>
-                                        <TextBlock Text="{Binding Converter={StaticResource EnumLabel}}" />
-                                    </DataTemplate>
-                                </ComboBox.ItemTemplate>
-                            </ComboBox>
-                        </StackPanel>
-                        <StackPanel Margin="0,0,12,0" Width="130"
-                                    Visibility="{Binding IsExtractAudioSelected, Converter={StaticResource BoolToVis}}">
-                            <TextBlock Text="{DynamicResource Preview_AudioQuality}" Style="{StaticResource CaptionText}" Margin="0,0,0,5" />
-                            <ComboBox ItemsSource="{Binding AudioBitrates}" SelectedItem="{Binding SelectedAudioBitrate}"
-                                      IsEnabled="{Binding IsConverting, Converter={StaticResource InverseBool}}">
-                                <ComboBox.ItemTemplate>
-                                    <DataTemplate>
-                                        <TextBlock Text="{Binding Converter={StaticResource EnumLabel}}" />
-                                    </DataTemplate>
-                                </ComboBox.ItemTemplate>
-                            </ComboBox>
-                        </StackPanel>
+                    <!-- Audio Format & Bitrate -->
+                    <StackPanel Margin="0,0,12,6" Width="128"
+                                Visibility="{Binding IsExtractAudioSelected, Converter={StaticResource BoolToVis}}">
+                        <TextBlock Text="{DynamicResource Preview_Format}" Style="{StaticResource CaptionText}" Margin="0,0,0,5" />
+                        <ComboBox ItemsSource="{Binding AudioFormats}" SelectedItem="{Binding SelectedAudioFormat}"
+                                  IsEnabled="{Binding IsConverting, Converter={StaticResource InverseBool}}">
+                            <ComboBox.ItemTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding Converter={StaticResource EnumLabel}}" />
+                                </DataTemplate>
+                            </ComboBox.ItemTemplate>
+                        </ComboBox>
+                    </StackPanel>
+                    <StackPanel Margin="0,0,12,6" Width="130"
+                                Visibility="{Binding IsExtractAudioSelected, Converter={StaticResource BoolToVis}}">
+                        <TextBlock Text="{DynamicResource Preview_AudioQuality}" Style="{StaticResource CaptionText}" Margin="0,0,0,5" />
+                        <ComboBox ItemsSource="{Binding AudioBitrates}" SelectedItem="{Binding SelectedAudioBitrate}"
+                                  IsEnabled="{Binding IsConverting, Converter={StaticResource InverseBool}}">
+                            <ComboBox.ItemTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding Converter={StaticResource EnumLabel}}" />
+                                </DataTemplate>
+                            </ComboBox.ItemTemplate>
+                        </ComboBox>
+                    </StackPanel>
 
-                        <!-- GIF / WebP FPS & Max Width -->
-                        <StackPanel Margin="0,0,12,0" Width="90"
-                                    Visibility="{Binding IsAnimatedSelected, Converter={StaticResource BoolToVis}}">
-                            <TextBlock Text="{DynamicResource Converter_AnimatedFps}" Style="{StaticResource CaptionText}" Margin="0,0,0,5" />
-                            <TextBox Text="{Binding AnimatedFps, UpdateSourceTrigger=PropertyChanged}" MinHeight="34" Padding="10,5"
-                                     IsEnabled="{Binding IsConverting, Converter={StaticResource InverseBool}}" />
-                        </StackPanel>
-                        <StackPanel Margin="0,0,12,0" Width="130"
-                                    Visibility="{Binding IsAnimatedSelected, Converter={StaticResource BoolToVis}}">
-                            <TextBlock Text="{DynamicResource Converter_AnimatedWidth}" Style="{StaticResource CaptionText}" Margin="0,0,0,5" />
-                            <TextBox Text="{Binding AnimatedMaxWidth, UpdateSourceTrigger=PropertyChanged}" MinHeight="34" Padding="10,5"
-                                     IsEnabled="{Binding IsConverting, Converter={StaticResource InverseBool}}" />
-                        </StackPanel>
-                    </WrapPanel>
-                </Grid>
+                    <!-- GIF / WebP FPS & Max Width -->
+                    <StackPanel Margin="0,0,12,6" Width="88"
+                                Visibility="{Binding IsAnimatedSelected, Converter={StaticResource BoolToVis}}">
+                        <TextBlock Text="{DynamicResource Converter_AnimatedFps}" Style="{StaticResource CaptionText}" Margin="0,0,0,5" />
+                        <TextBox Text="{Binding AnimatedFps, UpdateSourceTrigger=PropertyChanged}"
+                                 KeyDown="ConverterInput_OnKeyDown"
+                                 MinHeight="34" Padding="10,5"
+                                 IsEnabled="{Binding IsConverting, Converter={StaticResource InverseBool}}" />
+                    </StackPanel>
+                    <StackPanel Margin="0,0,12,6" Width="130"
+                                Visibility="{Binding IsAnimatedSelected, Converter={StaticResource BoolToVis}}">
+                        <TextBlock Text="{DynamicResource Converter_AnimatedWidth}" Style="{StaticResource CaptionText}" Margin="0,0,0,5" />
+                        <TextBox Text="{Binding AnimatedMaxWidth, UpdateSourceTrigger=PropertyChanged}"
+                                 KeyDown="ConverterInput_OnKeyDown"
+                                 MinHeight="34" Padding="10,5"
+                                 IsEnabled="{Binding IsConverting, Converter={StaticResource InverseBool}}" />
+                    </StackPanel>
+                </WrapPanel>
 
-                <!-- Output Folder Row -->
-                <Grid Margin="0,12,0,0">
+                <!-- Output Folder Row (responsive WrapPanel prevents checkbox/path collision) -->
+                <WrapPanel Margin="0,8,0,0" VerticalAlignment="Center">
                     <CheckBox IsChecked="{Binding SaveInSourceFolder}"
                               Content="{DynamicResource Converter_SameFolder}"
                               IsEnabled="{Binding IsConverting, Converter={StaticResource InverseBool}}"
-                              VerticalAlignment="Center" HorizontalAlignment="Left" />
+                              VerticalAlignment="Center" Margin="0,0,16,4" />
 
-                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center"
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,4"
                                 Visibility="{Binding SaveInSourceFolder, Converter={StaticResource InverseBoolToVis}}">
                         <TextBlock Text="{Binding CustomOutputDirectory}" Style="{StaticResource CaptionText}"
                                    MaxWidth="280" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="0,0,8,0"
@@ -162,7 +169,7 @@
                                 Command="{Binding BrowseOutputDirectoryCommand}"
                                 Content="{DynamicResource Preview_Change}" />
                     </StackPanel>
-                </Grid>
+                </WrapPanel>
             </StackPanel>
         </Border>
 
@@ -196,9 +203,19 @@
 
             <ListBox.ItemTemplate>
                 <DataTemplate>
-                    <Border Style="{StaticResource SurfacePanel}" Padding="16,12"
+                    <Border Padding="16,12"
                             svc:FileDragOutHelper.FilePath="{Binding OutputFilePath}"
-                            ToolTip="{DynamicResource DragOut_Tooltip}">
+                            ToolTipService.InitialShowDelay="700"
+                            MouseLeftButtonDown="ConverterItem_OnMouseLeftButtonDown">
+                        <Border.Style>
+                            <Style TargetType="Border" BasedOn="{StaticResource SurfacePanel}">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding CanDragOut}" Value="True">
+                                        <Setter Property="ToolTip" Value="{DynamicResource DragOut_Tooltip}" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
@@ -212,7 +229,8 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Grid.Column="0" Text="{Binding FileName}" FontSize="13.5" FontWeight="SemiBold"
-                                               Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
+                                               Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis"
+                                               ToolTip="{Binding FileName}" />
                                     <TextBlock Grid.Column="1" Text="{Binding StatusText}" FontSize="11.5" FontWeight="SemiBold"
                                                Foreground="{DynamicResource AccentBrush}" Margin="10,0,0,0" />
                                 </Grid>
@@ -220,14 +238,15 @@
                                 <TextBlock Text="{Binding InputMetadataLine}" Style="{StaticResource CaptionText}" Margin="0,3,0,6" />
 
                                 <ProgressBar Value="{Binding ProgressPercent}" Maximum="100"
+                                             IsIndeterminate="{Binding IsIndeterminate}"
                                              Visibility="{Binding IsProcessing, Converter={StaticResource BoolToVis}}" />
 
                                 <TextBlock Text="{Binding OutputSummaryText}" FontSize="12" FontWeight="Medium"
-                                           Foreground="{DynamicResource SuccessBrush}" Margin="0,4,0,0"
+                                           Foreground="{DynamicResource SuccessBrush}" Margin="0,4,0,0" TextWrapping="Wrap"
                                            Visibility="{Binding OutputSummaryText, Converter={StaticResource StringToVis}}" />
 
                                 <TextBlock Text="{Binding ErrorMessage}" FontSize="12"
-                                           Foreground="{DynamicResource ErrorBrush}" Margin="0,4,0,0"
+                                           Foreground="{DynamicResource ErrorBrush}" Margin="0,4,0,0" TextWrapping="Wrap"
                                            Visibility="{Binding ErrorMessage, Converter={StaticResource StringToVis}}" />
                             </StackPanel>
 
@@ -237,7 +256,7 @@
                                         CommandParameter="{Binding}"
                                         Visibility="{Binding CanOpenOutput, Converter={StaticResource BoolToVis}}"
                                         ToolTip="{DynamicResource Action_OpenFile}">
-                                    <TextBlock Text="&#xE768;" Style="{StaticResource GlyphIcon}" FontSize="13" />
+                                    <TextBlock Text="&#xE8A7;" Style="{StaticResource GlyphIcon}" FontSize="13" />
                                 </Button>
                                 <Button Style="{StaticResource GhostButton}"
                                         Command="{Binding DataContext.OpenOutputFolderCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"

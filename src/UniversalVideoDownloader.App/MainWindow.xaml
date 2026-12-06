@@ -5,7 +5,7 @@
         Title="{DynamicResource App_Title}"
         Icon="Assets/app.ico"
         Width="1160" Height="750"
-        MinWidth="860" MinHeight="580"
+        MinWidth="740" MinHeight="580"
         AllowDrop="True"
         Background="{DynamicResource WindowFallbackBackgroundBrush}"
         Foreground="{DynamicResource TextPrimaryBrush}"
@@ -14,9 +14,10 @@
         SnapsToDevicePixels="True"
         FocusVisualStyle="{x:Null}"
         PreviewKeyDown="MainWindow_OnPreviewKeyDown"
-        DragEnter="MainWindow_OnDragEnter"
-        DragLeave="MainWindow_OnDragLeave"
-        Drop="MainWindow_OnDrop"
+        PreviewDragEnter="MainWindow_OnPreviewDragEnter"
+        PreviewDragOver="MainWindow_OnPreviewDragOver"
+        PreviewDragLeave="MainWindow_OnPreviewDragLeave"
+        PreviewDrop="MainWindow_OnPreviewDrop"
         SizeChanged="MainWindow_OnSizeChanged"
         StateChanged="MainWindow_OnStateChanged"
         Closing="MainWindow_OnClosing">
@@ -30,8 +31,8 @@
     </WindowChrome.WindowChrome>
 
     <Window.TaskbarItemInfo>
-        <TaskbarItemInfo ProgressState="{Binding Downloads.TaskbarProgressState}"
-                         ProgressValue="{Binding Downloads.TaskbarProgressValue}" />
+        <TaskbarItemInfo ProgressState="{Binding WindowTaskbarProgressState}"
+                         ProgressValue="{Binding WindowTaskbarProgressValue}" />
     </Window.TaskbarItemInfo>
 
     <!-- Seamless Unified Shell: Sidebar & Canvas run edge-to-edge from top to bottom with zero horizontal title-bar seam -->
@@ -42,8 +43,9 @@
         </Grid.ColumnDefinitions>
 
         <!-- Unified Full-Height Sidebar -->
-        <Border Grid.Column="0" Background="{DynamicResource SidebarBackgroundBrush}"
-                BorderBrush="{DynamicResource ShellDividerBrush}" BorderThickness="0,0,1,0">
+        <Border x:Name="SidebarBorder" Grid.Column="0" Background="{DynamicResource SidebarBackgroundBrush}"
+                BorderBrush="{DynamicResource ShellDividerBrush}" BorderThickness="0,0,1,0"
+                IsEnabled="{Binding IsBackgroundInteractionEnabled}">
             <Grid Margin="0,0,0,16">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
@@ -51,14 +53,14 @@
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
-                <!-- Blended Brand Header inside top of Sidebar (frameless glyph aligned cleanly with title + slogan) -->
-                <Grid Grid.Row="0" Margin="15,18,14,24" VerticalAlignment="Center">
+                <!-- Blended Brand Header inside top of Sidebar (centers cleanly in compact mode) -->
+                <Grid Grid.Row="0" Margin="14,18,14,24" VerticalAlignment="Center">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
                     <Image Grid.Column="0" Source="pack://application:,,,/Assets/logo-mark.png" Width="34" Height="34"
-                           RenderOptions.BitmapScalingMode="HighQuality" VerticalAlignment="Center" />
+                           RenderOptions.BitmapScalingMode="HighQuality" VerticalAlignment="Center" HorizontalAlignment="Center" />
                     <StackPanel Grid.Column="1" Margin="11,0,0,0" VerticalAlignment="Center"
                                 Visibility="{Binding IsCompactSidebar, Converter={StaticResource InverseBoolToVis}}">
                         <TextBlock Text="{DynamicResource App_Title}" FontSize="16" FontWeight="SemiBold"
@@ -94,12 +96,41 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <TextBlock Grid.Column="0" Text="&#xE896;" Style="{StaticResource GlyphIcon}" FontSize="15" Width="22" />
+                            <Grid Grid.Column="0" Width="22" Height="22">
+                                <TextBlock Text="&#xE896;" Style="{StaticResource GlyphIcon}" FontSize="15" />
+                                <!-- Compact active indicator dot -->
+                                <Ellipse Width="7" Height="7" HorizontalAlignment="Right" VerticalAlignment="Top"
+                                         Margin="0,-1,-2,0" Fill="{DynamicResource AccentBrush}"
+                                         Visibility="{Binding IsCompactSidebar, Converter={StaticResource BoolToVis}}">
+                                    <Ellipse.Style>
+                                        <Style TargetType="Ellipse">
+                                            <Setter Property="Opacity" Value="1" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding Downloads.ActiveCount}" Value="0">
+                                                    <Setter Property="Opacity" Value="0" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Ellipse.Style>
+                                </Ellipse>
+                            </Grid>
                             <TextBlock Grid.Column="1" Text="{DynamicResource Nav_Downloads}" Margin="12,0,0,0" VerticalAlignment="Center"
                                        Visibility="{Binding IsCompactSidebar, Converter={StaticResource InverseBoolToVis}}" />
                             <Border Grid.Column="2" Padding="7,1.5" CornerRadius="5" VerticalAlignment="Center"
-                                    Background="{DynamicResource AccentSubtleBrush}"
-                                    Visibility="{Binding Downloads.ActiveCount, Converter={StaticResource IntGtZeroToVis}}">
+                                    Background="{DynamicResource AccentSubtleBrush}">
+                                <Border.Style>
+                                    <Style TargetType="Border">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsCompactSidebar}" Value="True">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding Downloads.ActiveCount}" Value="0">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
                                 <TextBlock Text="{Binding Downloads.ActiveCount}" FontSize="11" FontWeight="SemiBold"
                                            Foreground="{DynamicResource AccentBrush}" />
                             </Border>
@@ -119,7 +150,7 @@
                     </RadioButton>
 
                     <!-- Clean Separator between Core Downloads Navigation & Local Tools / Future Features -->
-                    <Border Height="1" Margin="20,12,20,12" Opacity="0.85"
+                    <Border Height="1" Margin="16,12,16,12" Opacity="0.85"
                             Background="{DynamicResource ControlBorderBrush}"
                             SnapsToDevicePixels="True" />
 
@@ -128,11 +159,50 @@
                                  Command="{Binding NavigateConverterCommand}"
                                  ToolTip="{DynamicResource Nav_Converter}"
                                  AutomationProperties.Name="{DynamicResource Nav_Converter}">
-                        <StackPanel Orientation="Horizontal">
-                            <TextBlock Text="&#xE8AB;" Style="{StaticResource GlyphIcon}" FontSize="15" Width="22" />
-                            <TextBlock Text="{DynamicResource Nav_Converter}" Margin="12,0,0,0" VerticalAlignment="Center"
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Grid Grid.Column="0" Width="22" Height="22">
+                                <TextBlock Text="&#xE8AB;" Style="{StaticResource GlyphIcon}" FontSize="15" />
+                                <Ellipse Width="7" Height="7" HorizontalAlignment="Right" VerticalAlignment="Top"
+                                         Margin="0,-1,-2,0" Fill="{DynamicResource AccentBrush}"
+                                         Visibility="{Binding IsCompactSidebar, Converter={StaticResource BoolToVis}}">
+                                    <Ellipse.Style>
+                                        <Style TargetType="Ellipse">
+                                            <Setter Property="Opacity" Value="1" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding Converter.ActiveProcessingCount}" Value="0">
+                                                    <Setter Property="Opacity" Value="0" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Ellipse.Style>
+                                </Ellipse>
+                            </Grid>
+                            <TextBlock Grid.Column="1" Text="{DynamicResource Nav_Converter}" Margin="12,0,0,0" VerticalAlignment="Center"
                                        Visibility="{Binding IsCompactSidebar, Converter={StaticResource InverseBoolToVis}}" />
-                        </StackPanel>
+                            <Border Grid.Column="2" Padding="7,1.5" CornerRadius="5" VerticalAlignment="Center"
+                                    Background="{DynamicResource AccentSubtleBrush}">
+                                <Border.Style>
+                                    <Style TargetType="Border">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsCompactSidebar}" Value="True">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding Converter.ActiveProcessingCount}" Value="0">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
+                                <TextBlock Text="{Binding Converter.ActiveProcessingCount}" FontSize="11" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource AccentBrush}" />
+                            </Border>
+                        </Grid>
                     </RadioButton>
                 </StackPanel>
 
@@ -154,6 +224,7 @@
                     <Button Style="{StaticResource GhostButton}" HorizontalAlignment="Left"
                             Margin="24,4,14,0" Padding="4,2" MinHeight="22"
                             Command="{Binding NavigateSettingsCommand}"
+                            ToolTip="{DynamicResource Sidebar_VersionTooltip}"
                             Visibility="{Binding IsCompactSidebar, Converter={StaticResource InverseBoolToVis}}">
                         <TextBlock Text="{Binding AppVersionLabel}" FontSize="11"
                                    Foreground="{DynamicResource TextTertiaryBrush}" />
@@ -163,7 +234,20 @@
         </Border>
 
         <!-- Seamless Full-Height Content Workspace -->
-        <Border Grid.Column="1" Background="{DynamicResource ContentCanvasBrush}">
+        <Border x:Name="ContentBorder" Grid.Column="1" Background="{DynamicResource ContentCanvasBrush}">
+            <Border.Style>
+                <Style TargetType="Border">
+                    <Setter Property="IsEnabled" Value="True" />
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding IsAppUpdatePromptVisible}" Value="True">
+                            <Setter Property="IsEnabled" Value="False" />
+                        </DataTrigger>
+                        <DataTrigger Binding="{Binding IsPowerCountdownVisible}" Value="True">
+                            <Setter Property="IsEnabled" Value="False" />
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </Border.Style>
             <Grid>
                 <!-- Floating discreet background dependency pill (top-right, cleanly left of custom caption controls) -->
                 <Border VerticalAlignment="Top" HorizontalAlignment="Right" Margin="0,8,140,0" Panel.ZIndex="5"
@@ -172,6 +256,26 @@
                         Visibility="{Binding DependencyBannerMessage, Converter={StaticResource StringToVis}}">
                     <TextBlock Text="{Binding DependencyBannerMessage}" FontSize="11.5"
                                Foreground="{DynamicResource AccentBrush}" />
+                </Border>
+
+                <!-- Transient feedback toast (e.g. invalid drag & drop file or content) -->
+                <Border VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="20,0,20,18" Panel.ZIndex="15"
+                        Padding="14,9" CornerRadius="9" BorderThickness="1"
+                        Visibility="{Binding TransientNoticeMessage, Converter={StaticResource StringToVis}}">
+                    <Border.Style>
+                        <Style TargetType="Border">
+                            <Setter Property="Background" Value="{DynamicResource SurfaceElevatedBrush}" />
+                            <Setter Property="BorderBrush" Value="{DynamicResource AccentSubtleBorderBrush}" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsTransientNoticeError}" Value="True">
+                                    <Setter Property="Background" Value="{DynamicResource ErrorBgBrush}" />
+                                    <Setter Property="BorderBrush" Value="{DynamicResource ErrorBrush}" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Border.Style>
+                    <TextBlock Text="{Binding TransientNoticeMessage}" FontSize="12.5" FontWeight="Medium"
+                               Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap" MaxWidth="520" />
                 </Border>
 
                 <!-- Views (start directly below the invisible 34px drag-caption clearance so everything feels unified) -->
@@ -230,7 +334,9 @@
         </StackPanel>
 
         <!-- Clean GitHub Release Update Prompt Modal -->
-        <Grid Grid.ColumnSpan="2" Background="{DynamicResource OverlayBackdropBrush}" Panel.ZIndex="20"
+        <Grid x:Name="UpdateModalBackdrop" Grid.ColumnSpan="2" Background="{DynamicResource OverlayBackdropBrush}" Panel.ZIndex="20"
+              KeyboardNavigation.TabNavigation="Cycle"
+              MouseLeftButtonDown="UpdateModalBackdrop_OnMouseLeftButtonDown"
               Visibility="{Binding IsAppUpdatePromptVisible, Converter={StaticResource BoolToVis}}">
             <Border Style="{StaticResource SurfacePanel}" Background="{DynamicResource SurfaceElevatedBrush}"
                     Width="460" Padding="26,24" HorizontalAlignment="Center" VerticalAlignment="Center">
@@ -296,7 +402,8 @@
         </Grid>
 
         <!-- v2.0 Cancellable 30s Post-Queue Power Countdown Modal (Sleep / Shutdown) -->
-        <Grid Grid.ColumnSpan="2" Background="{DynamicResource OverlayBackdropBrush}" Panel.ZIndex="22"
+        <Grid x:Name="PowerModalBackdrop" Grid.ColumnSpan="2" Background="{DynamicResource OverlayBackdropBrush}" Panel.ZIndex="22"
+              KeyboardNavigation.TabNavigation="Cycle"
               Visibility="{Binding IsPowerCountdownVisible, Converter={StaticResource BoolToVis}}">
             <Border Style="{StaticResource SurfacePanel}" Background="{DynamicResource SurfaceElevatedBrush}"
                     Width="430" Padding="26,24" HorizontalAlignment="Center" VerticalAlignment="Center">

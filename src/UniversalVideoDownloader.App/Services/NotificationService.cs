@@ -88,6 +88,48 @@ public sealed class NotificationService : IDisposable
         }
     }
 
+    public void ShowConversionCompleted(int completedCount, string? firstOutputPath)
+    {
+        if (!_settings.Current.EnableNotifications || completedCount <= 0) return;
+        var loc = LocalizationService.Instance;
+        var title = loc["Notif_ConversionComplete"];
+        var body = loc.Format("Notif_ConversionCompleteBody", completedCount);
+
+        try
+        {
+            var builder = new ToastContentBuilder()
+                .AddText(title)
+                .AddText(body);
+
+            if (!string.IsNullOrWhiteSpace(firstOutputPath))
+            {
+                builder
+                    .AddButton(new ToastButton()
+                        .SetContent(loc["Action_OpenFile"])
+                        .AddArgument("action", "open_file")
+                        .AddArgument("payload", firstOutputPath))
+                    .AddButton(new ToastButton()
+                        .SetContent(loc["Action_OpenFolder"])
+                        .AddArgument("action", "open_folder")
+                        .AddArgument("payload", firstOutputPath));
+            }
+
+            builder.Show();
+        }
+        catch
+        {
+            _tray.ShowBalloonFallback(title, body, Forms.ToolTipIcon.Info);
+        }
+    }
+
+    public void ShowMinimizedToTrayHint()
+    {
+        var loc = LocalizationService.Instance;
+        var title = loc["Tray_MinimizedTitle"];
+        var body = loc["Tray_MinimizedBody"];
+        _tray.ShowBalloonFallback(title, body, Forms.ToolTipIcon.Info);
+    }
+
     public void ShowDownloadFailed(string title, string reason)
     {
         if (!_settings.Current.EnableNotifications) return;

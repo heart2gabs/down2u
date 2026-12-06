@@ -129,7 +129,8 @@ public sealed class DownloadManager : IDownloadManager
             request.OrganizeByPlatform,
             request.PlatformName);
 
-        var localThumb = await _thumbnailCache.GetOrDownloadAsync(request.ThumbnailUrl, cancellationToken).ConfigureAwait(false);
+        var thumbTask = _thumbnailCache.GetOrDownloadAsync(request.ThumbnailUrl, cancellationToken);
+        var localThumb = thumbTask.IsCompletedSuccessfully ? thumbTask.Result : null;
 
         var qualityLabel = request.Mode switch
         {
@@ -168,6 +169,26 @@ public sealed class DownloadManager : IDownloadManager
         _jobs[job.Id] = job;
         await _queueRepo.UpsertAsync(job, cancellationToken).ConfigureAwait(false);
         JobAdded?.Invoke(this, job);
+
+        if (!thumbTask.IsCompleted && !string.IsNullOrWhiteSpace(request.ThumbnailUrl))
+        {
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    var fetched = await thumbTask.ConfigureAwait(false);
+                    if (!string.IsNullOrWhiteSpace(fetched) && _jobs.ContainsKey(job.Id))
+                    {
+                        job.LocalThumbnailPath = fetched;
+                        await PersistAndNotifyAsync(job).ConfigureAwait(false);
+                    }
+                }
+                catch
+                {
+                    // Non-fatal thumbnail prefetch
+                }
+            });
+        }
 
         SchedulePendingJobs();
         return job;

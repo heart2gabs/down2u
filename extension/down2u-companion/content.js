@@ -119,7 +119,7 @@
   let fabMiniToast = null;
   let popoverEl = null;
 
-  let dragState = { active: false, moved: false, startX: 0, startY: 0, startRight: 20, startBottom: 20 };
+  let dragState = { active: false, moved: false, captured: false, pointerId: null, startX: 0, startY: 0, startRight: 20, startBottom: 20 };
 
   function normalizedHost(hostname) {
     return (hostname || "").toLowerCase().replace(/^www\./, "");
@@ -388,6 +388,7 @@
     fabEl.title = "Clique para abrir ou arraste para reposicionar";
 
     const fabBtn = document.createElement("button");
+    fabBtn.type = "button";
     fabBtn.className = "d2u-fab-btn";
     const fabImg = document.createElement("img");
     fabImg.src = ext.runtime.getURL("icons/logo-mark.png");
@@ -400,16 +401,8 @@
     fabDownloadedPill.className = "d2u-fab-done";
     fabDownloadedPill.textContent = "✓ Baixado";
 
-    fabBtn.addEventListener("click", (e) => {
-      if (dragState.moved) {
-        e.preventDefault();
-        e.stopPropagation();
-        return;
-      }
-      togglePopover();
-    });
-
     const hideBtn = document.createElement("button");
+    hideBtn.type = "button";
     hideBtn.className = "d2u-fab-close";
     hideBtn.title = "Ocultar nesta página";
     hideBtn.textContent = "×";
@@ -420,45 +413,76 @@
       evaluateVisibility();
     });
 
+    // Click anywhere on the floating pill (except close button) opens/closes the popover
+    fabEl.addEventListener("click", (e) => {
+      if (e.target && e.target.closest && e.target.closest(".d2u-fab-close")) return;
+      if (dragState.moved) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      togglePopover();
+    });
+
     // Feature #14: Smooth pointer drag for the floating pill with persisted position
+    // IMPORTANT: Never call setPointerCapture on pointerdown, or browsers retarget pointerup/click
+    // away from child buttons and swallow clicks on the floating pill. Capture only after moving >= 6px.
     fabEl.addEventListener("pointerdown", (e) => {
-      if (e.button !== 0 || e.target === hideBtn) return;
+      if (e.button !== 0) return;
+      if (e.target && e.target.closest && e.target.closest(".d2u-fab-close")) return;
       dragState = {
         active: true,
         moved: false,
+        captured: false,
+        pointerId: e.pointerId,
         startX: e.clientX,
         startY: e.clientY,
         startRight: fabPosition.right,
         startBottom: fabPosition.bottom
       };
-      try { fabEl.setPointerCapture(e.pointerId); } catch {}
     });
 
-    fabEl.addEventListener("pointermove", (e) => {
-      if (!dragState.active) return;
+    window.addEventListener("pointermove", (e) => {
+      if (!dragState.active || (dragState.pointerId !== null && e.pointerId !== dragState.pointerId)) return;
       const dx = e.clientX - dragState.startX;
       const dy = e.clientY - dragState.startY;
       if (!dragState.moved && Math.hypot(dx, dy) < 6) return;
 
-      dragState.moved = true;
-      fabEl.classList.add("dragging");
+      if (!dragState.moved) {
+        dragState.moved = true;
+        fabEl.classList.add("dragging");
+        try {
+          fabEl.setPointerCapture(e.pointerId);
+          dragState.captured = true;
+        } catch {}
+      }
       fabPosition = clampFabPosition(dragState.startRight - dx, dragState.startBottom - dy);
       applyHostPosition();
     });
 
     const endDrag = (e) => {
-      if (!dragState.active) return;
+      if (!dragState.active || (dragState.pointerId !== null && e.pointerId !== dragState.pointerId)) return;
       const wasMoved = dragState.moved;
+      const wasCaptured = dragState.captured;
+      const pid = dragState.pointerId;
       dragState.active = false;
+      dragState.captured = false;
+      dragState.pointerId = null;
       fabEl.classList.remove("dragging");
-      try { fabEl.releasePointerCapture(e.pointerId); } catch {}
+      if (wasCaptured && pid !== null) {
+        try {
+          if (!fabEl.hasPointerCapture || fabEl.hasPointerCapture(pid)) {
+            fabEl.releasePointerCapture(pid);
+          }
+        } catch {}
+      }
       if (wasMoved) {
         ext.storage.local.set({ fabPosition }).catch(() => {});
-        setTimeout(() => { dragState.moved = false; }, 60);
+        setTimeout(() => { dragState.moved = false; }, 80);
       }
     };
-    fabEl.addEventListener("pointerup", endDrag);
-    fabEl.addEventListener("pointercancel", endDrag);
+    window.addEventListener("pointerup", endDrag);
+    window.addEventListener("pointercancel", endDrag);
 
     fabEl.append(fabBtn, fabDownloadedPill, hideBtn);
     wrapEl.append(popoverEl, fabMiniToast, fabEl);
@@ -552,7 +576,12 @@
     analysisState = { url: targetUrl, loading: true, offline: false, error: null, data: null };
     renderPopover();
 
-    const resp = await ext.runtime.sendMessage({ type: "DOWN2U_ANALYZE", url: targetUrl });
+    let resp = null;
+    try {
+      resp = await ext.runtime.sendMessage({ type: "DOWN2U_ANALYZE", url: targetUrl });
+    } catch {
+      resp = { offline: true };
+    }
     if (location.href !== targetUrl) return;
 
     if (!resp || resp.offline) {
@@ -582,7 +611,12 @@
   }
 
   async function triggerDownload(payload, showFloatingFeedback = false) {
-    const resp = await ext.runtime.sendMessage({ type: "DOWN2U_DOWNLOAD", payload });
+    let resp = null;
+    try {
+      resp = await ext.runtime.sendMessage({ type: "DOWN2U_DOWNLOAD", payload });
+    } catch {
+      resp = { offline: true };
+    }
     const toast = popoverEl ? popoverEl.querySelector(".d2u-toast") : null;
 
     if (resp && resp.ok) {
@@ -1057,6 +1091,11 @@
   }
 
   window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && panelOpen) {
+      panelOpen = false;
+      if (popoverEl) popoverEl.classList.remove("open");
+      return;
+    }
     if (!shortcuts.enabled) return;
     if (!shouldActivateOnCurrentPage()) return;
     if (isEditableTarget(e)) return;
@@ -1095,6 +1134,15 @@
       evaluateVisibility();
     }
   }
+
+  document.addEventListener("pointerdown", (e) => {
+    if (!panelOpen || !hostEl) return;
+    const path = typeof e.composedPath === "function" ? e.composedPath() : [e.target];
+    if (!path.includes(hostEl)) {
+      panelOpen = false;
+      if (popoverEl) popoverEl.classList.remove("open");
+    }
+  });
 
   document.addEventListener("fullscreenchange", evaluateVisibility);
   window.addEventListener("popstate", handleUrlChange);

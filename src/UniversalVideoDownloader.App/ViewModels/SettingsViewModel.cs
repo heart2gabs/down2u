@@ -60,6 +60,9 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private int _maxConcurrentDownloads = 3;
     [ObservableProperty] private int _speedLimitKbps;
     [ObservableProperty] private int _autoRetryAttempts = 2;
+    [ObservableProperty] private string _maxConcurrentDownloadsText = "3";
+    [ObservableProperty] private string _speedLimitKbpsText = "0";
+    [ObservableProperty] private string _autoRetryAttemptsText = "2";
     [ObservableProperty] private bool _organizeByPlatform;
     [ObservableProperty] private string _filenameTemplate = "{title}";
     [ObservableProperty] private string _filenamePreview = string.Empty;
@@ -143,17 +146,23 @@ public sealed partial class SettingsViewModel : ObservableObject
 
         LoadFromModel(settingsService.Current);
         RefreshCompanionStatus();
+        LocalizationService.Instance.LanguageChanged += (_, _) =>
+        {
+            RefreshCompanionStatus();
+            _ = InitializeDiagnosticsAsync();
+        };
     }
 
     public async Task InitializeDiagnosticsAsync()
     {
+        var loc = LocalizationService.Instance;
         var status = await _dependencyManager.GetStatusAsync();
         await Application.Current.Dispatcher.InvokeAsync(() =>
         {
-            YtDlpVersionText = status.IsYtDlpReady ? status.YtDlpVersion! : "Not installed";
+            YtDlpVersionText = status.IsYtDlpReady ? status.YtDlpVersion! : loc["Settings_NotInstalled"];
             FfmpegVersionText = status.IsFfmpegReady
                 ? $"FFmpeg {status.FfmpegVersion} / FFprobe {status.FfprobeVersion}"
-                : "Not installed";
+                : loc["Settings_NotInstalled"];
             ToolsLocationDisplay = _dependencyManager.ResolveToolsDirectory();
         });
 
@@ -163,7 +172,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         if (hw.HasNvidiaNvenc) encoders.Add("NVENC");
         if (hw.HasAmdAmf) encoders.Add("AMF");
         if (hw.HasIntelQsv) encoders.Add("QSV");
-        var encSummary = encoders.Count > 0 ? string.Join(", ", encoders) : "CPU software only";
+        var encSummary = encoders.Count > 0 ? string.Join(", ", encoders) : loc["Settings_CpuOnly"];
 
         await Application.Current.Dispatcher.InvokeAsync(() =>
         {
@@ -195,9 +204,12 @@ public sealed partial class SettingsViewModel : ObservableObject
             DefaultVideoQuality = s.DefaultVideoQuality;
             DefaultVideoContainer = s.DefaultVideoContainer;
             DefaultAudioFormat = s.DefaultAudioFormat;
-            MaxConcurrentDownloads = s.MaxConcurrentDownloads;
-            SpeedLimitKbps = s.SpeedLimitKbps;
-            AutoRetryAttempts = s.AutoRetryAttempts;
+            MaxConcurrentDownloads = Math.Clamp(s.MaxConcurrentDownloads, 1, 10);
+            SpeedLimitKbps = Math.Max(0, s.SpeedLimitKbps);
+            AutoRetryAttempts = Math.Clamp(s.AutoRetryAttempts, 0, 5);
+            MaxConcurrentDownloadsText = MaxConcurrentDownloads.ToString();
+            SpeedLimitKbpsText = SpeedLimitKbps.ToString();
+            AutoRetryAttemptsText = AutoRetryAttempts.ToString();
             OrganizeByPlatform = s.OrganizeByPlatform;
             FilenameTemplate = s.FilenameTemplate;
             DuplicatePolicy = s.DuplicatePolicy;
@@ -284,7 +296,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         CompanionStatusText = _companionBridge.IsRunning
             ? $"127.0.0.1:{_companionBridge.Port}"
-            : "Offline";
+            : LocalizationService.Instance["Settings_CompanionOffline"];
     }
     partial void OnOutputDirectoryChanged(string value) => PersistSettings();
     partial void OnDefaultDownloadModeChanged(DownloadMode value) => PersistSettings();
@@ -294,6 +306,69 @@ public sealed partial class SettingsViewModel : ObservableObject
     partial void OnMaxConcurrentDownloadsChanged(int value) => PersistSettings();
     partial void OnSpeedLimitKbpsChanged(int value) => PersistSettings();
     partial void OnAutoRetryAttemptsChanged(int value) => PersistSettings();
+
+    partial void OnMaxConcurrentDownloadsTextChanged(string value)
+    {
+        if (_suppressSave || string.IsNullOrWhiteSpace(value)) return;
+        if (int.TryParse(value.Trim(), out var parsed))
+        {
+            var clamped = Math.Clamp(parsed, 1, 10);
+            MaxConcurrentDownloads = clamped;
+            if (clamped != parsed)
+            {
+                _suppressSave = true;
+                MaxConcurrentDownloadsText = clamped.ToString();
+                _suppressSave = false;
+            }
+        }
+    }
+
+    partial void OnSpeedLimitKbpsTextChanged(string value)
+    {
+        if (_suppressSave || string.IsNullOrWhiteSpace(value)) return;
+        if (int.TryParse(value.Trim(), out var parsed))
+        {
+            var clamped = Math.Max(0, parsed);
+            SpeedLimitKbps = clamped;
+            if (clamped != parsed)
+            {
+                _suppressSave = true;
+                SpeedLimitKbpsText = clamped.ToString();
+                _suppressSave = false;
+            }
+        }
+    }
+
+    partial void OnAutoRetryAttemptsTextChanged(string value)
+    {
+        if (_suppressSave || string.IsNullOrWhiteSpace(value)) return;
+        if (int.TryParse(value.Trim(), out var parsed))
+        {
+            var clamped = Math.Clamp(parsed, 0, 5);
+            AutoRetryAttempts = clamped;
+            if (clamped != parsed)
+            {
+                _suppressSave = true;
+                AutoRetryAttemptsText = clamped.ToString();
+                _suppressSave = false;
+            }
+        }
+    }
+
+    public void NormalizeNumericInputs()
+    {
+        _suppressSave = true;
+        try
+        {
+            MaxConcurrentDownloadsText = MaxConcurrentDownloads.ToString();
+            SpeedLimitKbpsText = SpeedLimitKbps.ToString();
+            AutoRetryAttemptsText = AutoRetryAttempts.ToString();
+        }
+        finally
+        {
+            _suppressSave = false;
+        }
+    }
     partial void OnOrganizeByPlatformChanged(bool value) => PersistSettings();
     partial void OnDuplicatePolicyChanged(DuplicateFilePolicy value) => PersistSettings();
     partial void OnAutoDownloadSubtitlesChanged(bool value) => PersistSettings();
@@ -380,6 +455,15 @@ public sealed partial class SettingsViewModel : ObservableObject
     }
 
     [RelayCommand]
+    private void OpenOutputDirectory()
+    {
+        var dir = string.IsNullOrWhiteSpace(OutputDirectory)
+            ? AppSettings.GetDefaultDownloadsFolder()
+            : OutputDirectory;
+        _shell.OpenDirectory(dir);
+    }
+
+    [RelayCommand]
     private void BrowseCustomDependenciesDirectory()
     {
         var picked = _shell.PickFolder(CustomDependenciesDirectory, LocalizationService.Instance["Settings_DepsLocation"]);
@@ -393,18 +477,19 @@ public sealed partial class SettingsViewModel : ObservableObject
     [RelayCommand]
     private async Task CheckDependencyUpdatesAsync()
     {
+        var loc = LocalizationService.Instance;
         IsUpdatingDependency = true;
         DependencyUpdatePercent = 20;
-        DependencyUpdateMessage = "Checking GitHub releases...";
+        DependencyUpdateMessage = loc["Settings_CheckingDeps"];
         try
         {
             var status = await _dependencyManager.CheckForUpdatesAsync();
-            YtDlpVersionText = status.IsYtDlpReady ? status.YtDlpVersion! : "Not installed";
-            FfmpegVersionText = status.IsFfmpegReady ? $"FFmpeg {status.FfmpegVersion}" : "Not installed";
+            YtDlpVersionText = status.IsYtDlpReady ? status.YtDlpVersion! : loc["Settings_NotInstalled"];
+            FfmpegVersionText = status.IsFfmpegReady ? $"FFmpeg {status.FfmpegVersion}" : loc["Settings_NotInstalled"];
             DependencyUpdatePercent = 100;
             DependencyUpdateMessage = status.IsUpdateAvailable
-                ? $"yt-dlp {status.LatestYtDlpVersion} available (installed: {status.YtDlpVersion ?? "none"})"
-                : $"Up to date ({status.YtDlpVersion ?? "unknown"})";
+                ? loc.Format("Settings_DepAvailable", status.LatestYtDlpVersion ?? "", status.YtDlpVersion ?? loc["Settings_None"])
+                : loc.Format("Settings_DepUpToDate", status.YtDlpVersion ?? loc["Settings_Unknown"]);
         }
         finally
         {
@@ -415,6 +500,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     [RelayCommand]
     private async Task UpdateYtDlpAsync()
     {
+        var loc = LocalizationService.Instance;
         IsUpdatingDependency = true;
         var progress = new Progress<(double Percent, string Message)>(p =>
         {
@@ -426,7 +512,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         {
             var ok = await _dependencyManager.EnsureYtDlpAsync(progress, forceUpdate: true);
             await InitializeDiagnosticsAsync();
-            DependencyUpdateMessage = ok ? "yt-dlp updated and SHA-256 verified." : "Failed updating yt-dlp. See diagnostic logs.";
+            DependencyUpdateMessage = loc[ok ? "Settings_YtDlpUpdatedOk" : "Settings_YtDlpUpdatedFail"];
         }
         finally
         {
@@ -437,6 +523,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     [RelayCommand]
     private async Task UpdateFfmpegAsync()
     {
+        var loc = LocalizationService.Instance;
         IsUpdatingDependency = true;
         var progress = new Progress<(double Percent, string Message)>(p =>
         {
@@ -448,7 +535,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         {
             var ok = await _dependencyManager.EnsureFfmpegAsync(progress, forceUpdate: true);
             await InitializeDiagnosticsAsync();
-            DependencyUpdateMessage = ok ? "FFmpeg & FFprobe verified and ready." : "Failed downloading FFmpeg. See diagnostic logs.";
+            DependencyUpdateMessage = loc[ok ? "Settings_FfmpegUpdatedOk" : "Settings_FfmpegUpdatedFail"];
         }
         finally
         {

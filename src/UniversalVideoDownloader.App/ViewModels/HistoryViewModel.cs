@@ -25,6 +25,7 @@ public sealed class HistoryItemViewModel
     public string SizeText => ByteFormatter.FormatBytes(Model.FileSizeBytes);
     public string DateText => Model.DownloadedAtUtc.ToLocalTime().ToString("dd/MM/yyyy HH:mm");
     public bool FileExists => !string.IsNullOrWhiteSpace(Model.FilePath) && File.Exists(Model.FilePath);
+    public bool CanDragOut => FileExists;
 
     public HistoryItemViewModel(HistoryEntry model) => Model = model;
 }
@@ -38,6 +39,8 @@ public sealed partial class HistoryViewModel : ObservableObject
 {
     private readonly IHistoryRepository _historyRepo;
     private readonly ShellService _shell;
+    private DateTime _lastRedownloadUtc = DateTime.MinValue;
+    private string? _lastRedownloadUrl;
 
     public event EventHandler<string>? RedownloadRequested;
 
@@ -51,6 +54,9 @@ public sealed partial class HistoryViewModel : ObservableObject
     [ObservableProperty] private FilterOption? _selectedFormat;
     [ObservableProperty] private FilterOption? _selectedSort;
     [ObservableProperty] private bool _isEmpty = true;
+    public bool HasEntries => !IsEmpty;
+
+    partial void OnIsEmptyChanged(bool value) => OnPropertyChanged(nameof(HasEntries));
 
     public HistoryViewModel(IHistoryRepository historyRepo, ShellService shell)
     {
@@ -118,8 +124,16 @@ public sealed partial class HistoryViewModel : ObservableObject
     [RelayCommand]
     private void Redownload(HistoryItemViewModel? item)
     {
-        if (item is not null)
-            RedownloadRequested?.Invoke(this, item.Url);
+        if (item is null) return;
+        var now = DateTime.UtcNow;
+        if (string.Equals(_lastRedownloadUrl, item.Url, StringComparison.OrdinalIgnoreCase) &&
+            (now - _lastRedownloadUtc).TotalMilliseconds < 450)
+        {
+            return;
+        }
+        _lastRedownloadUrl = item.Url;
+        _lastRedownloadUtc = now;
+        RedownloadRequested?.Invoke(this, item.Url);
     }
 
     [RelayCommand]
@@ -134,6 +148,17 @@ public sealed partial class HistoryViewModel : ObservableObject
     [RelayCommand]
     private async Task ClearHistoryAsync()
     {
+        if (Entries.Count == 0) return;
+
+        var loc = LocalizationService.Instance;
+        var confirm = MessageBox.Show(
+            loc["History_ClearConfirm"],
+            loc["History_ClearAll"],
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Warning);
+
+        if (confirm != MessageBoxResult.Yes) return;
+
         await _historyRepo.ClearAsync();
         Entries.Clear();
         IsEmpty = true;

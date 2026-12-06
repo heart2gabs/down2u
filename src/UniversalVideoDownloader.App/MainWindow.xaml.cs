@@ -3,8 +3,10 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
+using System.Windows.Media;
 using System.Windows.Threading;
 using Microsoft.Win32;
 using UniversalVideoDownloader.App.Services;
@@ -13,6 +15,7 @@ using UniversalVideoDownloader.Core.Enums;
 using UniversalVideoDownloader.Core.Interfaces;
 using UniversalVideoDownloader.Core.Services;
 using UniversalVideoDownloader.Infrastructure.Media;
+using Forms = System.Windows.Forms;
 
 namespace UniversalVideoDownloader.App;
 
@@ -34,17 +37,31 @@ public partial class MainWindow : Window
     private const uint SWP_NOZORDER = 0x0004;
     private const uint SWP_FRAMECHANGED = 0x0020;
 
-    // Windows 11 Snap Layouts WndProc constants
+    // Windows 11 Snap Layouts & System Menu WndProc constants
     private const int WM_ACTIVATE = 0x0006;
     private const int WM_NCHITTEST = 0x0084;
     private const int WM_NCLBUTTONDOWN = 0x00A1;
     private const int WM_NCLBUTTONUP = 0x00A2;
+    private const int WM_NCRBUTTONUP = 0x00A5;
     private const int WM_NCMOUSELEAVE = 0x02A2;
+    private const int WM_SYSCOMMAND = 0x0112;
+    private const int HTCAPTION = 2;
     private const int HTMAXBUTTON = 9;
+    private const int SC_MOVE = 0xF010;
+    private const int SC_MINIMIZE = 0xF020;
+    private const int SC_MAXIMIZE = 0xF030;
+    private const int SC_RESTORE = 0xF120;
+    private const int SC_CLOSE = 0xF060;
+    private const int SM_CXSIZEFRAME = 32;
+    private const int SM_CYSIZEFRAME = 33;
+    private const int SM_CXPADDEDBORDER = 92;
 
     private HwndSource? _hwndSource;
     private bool _isMaxButtonNcHover;
     private bool _isMaxButtonNcPressed;
+    private bool _shownTrayHintThisSession;
+    private bool _isExitingForUpdate;
+    private bool _isSessionEnding;
 
     [DllImport("user32.dll")]
     private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
@@ -66,6 +83,15 @@ public partial class MainWindow : Window
 
     [DllImport("user32.dll")]
     private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint uFlags);
+
+    [DllImport("user32.dll")]
+    private static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern int GetSystemMetrics(int nIndex);
+
+    [DllImport("user32.dll")]
+    private static extern int GetSystemMetricsForDpi(int nIndex, uint dpi);
 
     public bool AllowTrueClose { get; set; }
     public bool StartHiddenInTray { get; set; }
@@ -129,11 +155,16 @@ public partial class MainWindow : Window
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
         UpdateResponsiveSidebar();
+        UpdateMaximizedPadding();
         UpdateWindowCaptionState();
         LocalizationService.Instance.LanguageChanged += (_, _) => Dispatcher.BeginInvoke(UpdateWindowCaptionState);
         if (Application.Current is not null)
         {
-            Application.Current.SessionEnding += (_, _) => AllowTrueClose = true;
+            Application.Current.SessionEnding += (_, _) =>
+            {
+                _isSessionEnding = true;
+                AllowTrueClose = true;
+            };
         }
         _trayIcon.Initialize();
         _notifications.Initialize();
@@ -155,6 +186,7 @@ public partial class MainWindow : Window
 
         _viewModel.RequestAppExitForUpdate += (_, _) => Dispatcher.Invoke(() =>
         {
+            _isExitingForUpdate = true;
             AllowTrueClose = true;
             Close();
         });
@@ -171,7 +203,14 @@ public partial class MainWindow : Window
         if (!StartHiddenInTray)
         {
             // Defend against parent installers (/SILENT or hidden shells) passing STARTUPINFO.wShowWindow = SW_HIDE
-            _ = Dispatcher.BeginInvoke(EnsureVisibleAndActive, DispatcherPriority.Loaded);
+            _ = Dispatcher.BeginInvoke(() =>
+            {
+                EnsureVisibleAndActive();
+                if (_viewModel.SelectedTabIndex == 0 && !_viewModel.HasAnyModalOpen)
+                {
+                    HomeViewControl.FocusUrlInput();
+                }
+            }, DispatcherPriority.Loaded);
         }
 
         await _viewModel.InitializeAsync();
@@ -234,6 +273,13 @@ public partial class MainWindow : Window
         }
     }
 
+    protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
+    {
+        base.OnDpiChanged(oldDpi, newDpi);
+        UpdateMaximizedPadding();
+        UpdateResponsiveSidebar();
+    }
+
     private void MainWindow_OnSizeChanged(object sender, SizeChangedEventArgs e)
     {
         UpdateResponsiveSidebar();
@@ -241,24 +287,50 @@ public partial class MainWindow : Window
 
     private void UpdateResponsiveSidebar()
     {
-        var compact = ActualWidth < 920;
+        var compact = ActualWidth < 1040;
         _viewModel.IsCompactSidebar = compact;
         SidebarColumn.Width = new GridLength(compact ? 64 : 256);
     }
 
     private void MainWindow_OnStateChanged(object? sender, EventArgs e)
     {
+        UpdateMaximizedPadding();
+        UpdateWindowCaptionState();
+    }
+
+    private void UpdateMaximizedPadding()
+    {
+        if (RootLayout is null)
+            return;
+
         if (WindowState == WindowState.Maximized)
         {
-            // Prevent window content clipping beyond monitor work area when maximized with WindowChrome
-            RootLayout.Margin = new Thickness(7);
+            // Calculate exact DWM invisible resize overhang for the current monitor DPI
+            var dpi = VisualTreeHelper.GetDpi(this);
+            var dpiX = (uint)Math.Max(96, Math.Round(dpi.PixelsPerInchX));
+            var dpiY = (uint)Math.Max(96, Math.Round(dpi.PixelsPerInchY));
+            int padX, padY;
+            try
+            {
+                var padded = GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpiX);
+                padX = GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpiX) + padded;
+                padY = GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpiY) + padded;
+            }
+            catch
+            {
+                var padded = GetSystemMetrics(SM_CXPADDEDBORDER);
+                padX = GetSystemMetrics(SM_CXSIZEFRAME) + padded;
+                padY = GetSystemMetrics(SM_CYSIZEFRAME) + padded;
+            }
+
+            var dipX = Math.Clamp(padX / Math.Max(1.0, dpi.DpiScaleX), 4, 14);
+            var dipY = Math.Clamp(padY / Math.Max(1.0, dpi.DpiScaleY), 4, 14);
+            RootLayout.Margin = new Thickness(dipX, dipY, dipX, dipY);
         }
         else
         {
             RootLayout.Margin = new Thickness(0);
         }
-
-        UpdateWindowCaptionState();
     }
 
     private void UpdateWindowCaptionState()
@@ -335,6 +407,15 @@ public partial class MainWindow : Window
                 }
                 break;
 
+            case WM_NCRBUTTONUP:
+                if (wParam.ToInt32() == HTCAPTION)
+                {
+                    ShowWindowSystemMenu(atMouse: true);
+                    handled = true;
+                    return IntPtr.Zero;
+                }
+                break;
+
             case WM_ACTIVATE:
                 if ((wParam.ToInt64() & 0xFFFF) == 0 && (_isMaxButtonNcHover || _isMaxButtonNcPressed))
                 {
@@ -399,6 +480,63 @@ public partial class MainWindow : Window
         }
     }
 
+    private void ShowWindowSystemMenu(bool atMouse)
+    {
+        var loc = LocalizationService.Instance;
+        var hwnd = new WindowInteropHelper(this).Handle;
+        var isMax = WindowState == WindowState.Maximized;
+
+        var menu = new ContextMenu();
+
+        var restoreItem = new MenuItem { Header = loc["Window_Restore"], IsEnabled = isMax };
+        restoreItem.Click += (_, _) => WindowState = WindowState.Normal;
+
+        var moveItem = new MenuItem { Header = "Mover", IsEnabled = !isMax };
+        if (loc.CurrentLanguage == "en-US") moveItem.Header = "Move";
+        moveItem.Click += (_, _) =>
+        {
+            if (hwnd != IntPtr.Zero)
+                PostMessage(hwnd, WM_SYSCOMMAND, new IntPtr(SC_MOVE), IntPtr.Zero);
+        };
+
+        var minItem = new MenuItem { Header = loc["Window_Minimize"] };
+        minItem.Click += (_, _) => WindowState = WindowState.Minimized;
+
+        var maxItem = new MenuItem { Header = loc["Window_Maximize"], IsEnabled = !isMax };
+        maxItem.Click += (_, _) => WindowState = WindowState.Maximized;
+
+        var closeItem = new MenuItem { Header = loc["Window_Close"] };
+        closeItem.Click += (_, _) => Close();
+
+        menu.Items.Add(restoreItem);
+        menu.Items.Add(moveItem);
+        menu.Items.Add(minItem);
+        menu.Items.Add(maxItem);
+        menu.Items.Add(new Separator());
+        menu.Items.Add(closeItem);
+
+        menu.PlacementTarget = this;
+        if (atMouse)
+        {
+            menu.Placement = PlacementMode.MousePoint;
+        }
+        else
+        {
+            menu.Placement = PlacementMode.Relative;
+            menu.HorizontalOffset = 12;
+            menu.VerticalOffset = 38;
+        }
+        menu.IsOpen = true;
+    }
+
+    private void UpdateModalBackdrop_OnMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (ReferenceEquals(e.OriginalSource, sender) && !_viewModel.IsApplyingAppUpdate)
+        {
+            _viewModel.DismissAppUpdateCommand.Execute(null);
+        }
+    }
+
     private void OnClosed(object? sender, EventArgs e)
     {
         _hwndSource?.RemoveHook(WndProc);
@@ -409,11 +547,40 @@ public partial class MainWindow : Window
     {
         SaveWindowPlacement();
 
+        // Safety first: never allow a hidden countdown to silently sleep/shut down the PC after clicking X
+        if (_viewModel.IsPowerCountdownVisible)
+        {
+            _viewModel.CancelPowerCountdownIfActive();
+        }
+
         if (!AllowTrueClose && _settingsService.Current.MinimizeToTray)
         {
             e.Cancel = true;
             Hide();
+            if (!_shownTrayHintThisSession)
+            {
+                _shownTrayHintThisSession = true;
+                _notifications.ShowMinimizedToTrayHint();
+            }
             return;
+        }
+
+        if (!_isSessionEnding && !_isExitingForUpdate && _viewModel.HasActiveOperations)
+        {
+            var loc = LocalizationService.Instance;
+            var result = MessageBox.Show(
+                this,
+                loc.Format("Exit_ConfirmMessage", _viewModel.ActiveOperationsCount),
+                loc["Exit_ConfirmTitle"],
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning);
+
+            if (result != MessageBoxResult.Yes)
+            {
+                e.Cancel = true;
+                AllowTrueClose = false;
+                return;
+            }
         }
 
         SystemEvents.UserPreferenceChanged -= OnSystemPreferenceChanged;
@@ -421,6 +588,75 @@ public partial class MainWindow : Window
 
     private void MainWindow_OnPreviewKeyDown(object sender, KeyEventArgs e)
     {
+        // Native-like Alt + Space window menu (since WS_SYSMENU is stripped to prevent DWM ghost icons)
+        if (e.Key == Key.System && e.SystemKey == Key.Space)
+        {
+            ShowWindowSystemMenu(atMouse: false);
+            e.Handled = true;
+            return;
+        }
+
+        // Global Escape handling: close modals, cancel power countdown, clear search, or collapse sub-panels
+        if (e.Key == Key.Escape)
+        {
+            if (_viewModel.IsPowerCountdownVisible)
+            {
+                _viewModel.CancelPowerCountdownIfActive();
+                e.Handled = true;
+                return;
+            }
+
+            if (_viewModel.IsAppUpdatePromptVisible)
+            {
+                if (!_viewModel.IsApplyingAppUpdate)
+                    _viewModel.DismissAppUpdateCommand.Execute(null);
+                e.Handled = true;
+                return;
+            }
+
+            if (_viewModel.Home.IsPlatformsDialogOpen)
+            {
+                _viewModel.Home.IsPlatformsDialogOpen = false;
+                e.Handled = true;
+                return;
+            }
+
+            if (Keyboard.FocusedElement is TextBox focusedTb && !string.IsNullOrEmpty(focusedTb.Text) &&
+                (focusedTb.Name == "SearchBox"))
+            {
+                focusedTb.Clear();
+                e.Handled = true;
+                return;
+            }
+
+            if (_viewModel.SelectedTabIndex == 0)
+            {
+                if (_viewModel.Home.IsClipPanelOpen)
+                {
+                    _viewModel.Home.IsClipPanelOpen = false;
+                    e.Handled = true;
+                    return;
+                }
+                if (_viewModel.Home.IsBatchPanelOpen)
+                {
+                    _viewModel.Home.IsBatchPanelOpen = false;
+                    e.Handled = true;
+                    return;
+                }
+                if (_viewModel.Home.IsAnalyzing)
+                {
+                    _viewModel.Home.CancelAnalysisCommand.Execute(null);
+                    e.Handled = true;
+                    return;
+                }
+            }
+            return;
+        }
+
+        // Block background Ctrl shortcuts whenever a modal dialog is active
+        if (_viewModel.HasAnyModalOpen)
+            return;
+
         if ((Keyboard.Modifiers & ModifierKeys.Control) != ModifierKeys.Control)
             return;
 
@@ -466,9 +702,10 @@ public partial class MainWindow : Window
                 break;
 
             case Key.V:
-                if (Keyboard.FocusedElement is not TextBox)
+                if (_viewModel.SelectedTabIndex == 0 &&
+                    Keyboard.FocusedElement is not TextBox &&
+                    _viewModel.Home.PasteAndOptionallyAnalyzeCommand.CanExecute(null))
                 {
-                    _viewModel.SelectedTabIndex = 0;
                     _ = _viewModel.Home.PasteAndOptionallyAnalyzeCommand.ExecuteAsync(null);
                     e.Handled = true;
                 }
@@ -476,96 +713,162 @@ public partial class MainWindow : Window
         }
     }
 
-    private void MainWindow_OnDragEnter(object sender, DragEventArgs e)
+    private enum DropPayloadKind { None, MediaFiles, LinkFiles, Text }
+
+    private static DropPayloadKind ClassifyDropData(IDataObject data)
     {
-        if (FileDragOutHelper.IsInternalDragActive)
+        if (data.GetDataPresent(DataFormats.FileDrop) &&
+            data.GetData(DataFormats.FileDrop) is string[] files &&
+            files.Length > 0)
+        {
+            if (LocalMediaConverterService.ExpandSupportedMediaPaths(files, maxFiles: 1).Count > 0)
+                return DropPayloadKind.MediaFiles;
+
+            if (files.Any(f => File.Exists(f) &&
+                (f.EndsWith(".url", StringComparison.OrdinalIgnoreCase) ||
+                 f.EndsWith(".txt", StringComparison.OrdinalIgnoreCase))))
+            {
+                return DropPayloadKind.LinkFiles;
+            }
+
+            return DropPayloadKind.None;
+        }
+
+        if (data.GetDataPresent(DataFormats.UnicodeText) || data.GetDataPresent(DataFormats.Text))
+            return DropPayloadKind.Text;
+
+        return DropPayloadKind.None;
+    }
+
+    private void HandlePreviewDrag(DragEventArgs e)
+    {
+        if (FileDragOutHelper.IsInternalDragActive || _viewModel.HasAnyModalOpen)
         {
             e.Effects = DragDropEffects.None;
+            DropOverlay.Visibility = Visibility.Collapsed;
             e.Handled = true;
             return;
         }
 
-        if (e.Data.GetDataPresent(DataFormats.FileDrop) &&
-            e.Data.GetData(DataFormats.FileDrop) is string[] files &&
-            files.Any(LocalMediaConverterService.IsSupportedMediaFile))
+        var kind = ClassifyDropData(e.Data);
+        if (kind == DropPayloadKind.MediaFiles)
         {
             e.Effects = DragDropEffects.Copy;
             DropOverlayText.Text = LocalizationService.Instance["Home_DropMediaHint"];
             DropOverlay.Visibility = Visibility.Visible;
+            e.Handled = true;
         }
-        else if (e.Data.GetDataPresent(DataFormats.UnicodeText) ||
-                 e.Data.GetDataPresent(DataFormats.Text) ||
-                 e.Data.GetDataPresent(DataFormats.FileDrop))
+        else if (kind is DropPayloadKind.LinkFiles or DropPayloadKind.Text)
         {
             e.Effects = DragDropEffects.Copy;
             DropOverlayText.Text = LocalizationService.Instance["Home_DropHint"];
             DropOverlay.Visibility = Visibility.Visible;
+            e.Handled = true;
         }
         else
         {
             e.Effects = DragDropEffects.None;
+            DropOverlay.Visibility = Visibility.Collapsed;
+            e.Handled = true;
         }
-        e.Handled = true;
     }
 
-    private void MainWindow_OnDragLeave(object sender, DragEventArgs e)
+    private void MainWindow_OnPreviewDragEnter(object sender, DragEventArgs e) => HandlePreviewDrag(e);
+
+    private void MainWindow_OnPreviewDragOver(object sender, DragEventArgs e) => HandlePreviewDrag(e);
+
+    private void MainWindow_OnPreviewDragLeave(object sender, DragEventArgs e)
     {
-        DropOverlay.Visibility = Visibility.Collapsed;
+        var pt = e.GetPosition(this);
+        if (pt.X <= 2 || pt.Y <= 2 || pt.X >= ActualWidth - 2 || pt.Y >= ActualHeight - 2)
+        {
+            DropOverlay.Visibility = Visibility.Collapsed;
+        }
     }
 
-    private async void MainWindow_OnDrop(object sender, DragEventArgs e)
+    private async void MainWindow_OnPreviewDrop(object sender, DragEventArgs e)
     {
         DropOverlay.Visibility = Visibility.Collapsed;
-        if (FileDragOutHelper.IsInternalDragActive)
+        if (FileDragOutHelper.IsInternalDragActive || _viewModel.HasAnyModalOpen)
+        {
+            e.Handled = true;
             return;
+        }
+
+        var loc = LocalizationService.Instance;
 
         if (e.Data.GetDataPresent(DataFormats.FileDrop) &&
             e.Data.GetData(DataFormats.FileDrop) is string[] droppedFiles)
         {
-            var localMedia = droppedFiles
-                .Where(f => File.Exists(f) && LocalMediaConverterService.IsSupportedMediaFile(f))
-                .ToList();
-
+            e.Handled = true;
+            var localMedia = LocalMediaConverterService.ExpandSupportedMediaPaths(droppedFiles);
             if (localMedia.Count > 0)
             {
                 _viewModel.SelectedTabIndex = 3; // Converter tab
                 await _viewModel.Converter.AddFilesAsync(localMedia);
                 return;
             }
-        }
 
-        string? droppedText = null;
-        if (e.Data.GetDataPresent(DataFormats.UnicodeText))
-        {
-            droppedText = e.Data.GetData(DataFormats.UnicodeText) as string;
-        }
-        else if (e.Data.GetDataPresent(DataFormats.Text))
-        {
-            droppedText = e.Data.GetData(DataFormats.Text) as string;
-        }
-        else if (e.Data.GetDataPresent(DataFormats.FileDrop) &&
-                 e.Data.GetData(DataFormats.FileDrop) is string[] files)
-        {
             var collected = new List<string>();
-            foreach (var file in files.Take(10))
+            var hadLinkFile = false;
+            foreach (var file in droppedFiles.Take(10))
             {
                 if (File.Exists(file) &&
                     (file.EndsWith(".url", StringComparison.OrdinalIgnoreCase) ||
                      file.EndsWith(".txt", StringComparison.OrdinalIgnoreCase)))
                 {
+                    hadLinkFile = true;
                     try { collected.Add(await File.ReadAllTextAsync(file)); } catch { }
                 }
             }
-            droppedText = string.Join(Environment.NewLine, collected);
+
+            if (!hadLinkFile)
+            {
+                _viewModel.ShowTransientNotice(loc["Home_DropUnsupported"], isError: true);
+                return;
+            }
+
+            var fileUrls = UrlValidator.ExtractValidUrls(string.Join(Environment.NewLine, collected));
+            if (fileUrls.Count == 0)
+            {
+                _viewModel.ShowTransientNotice(loc["Home_DropNoValidLinks"], isError: true);
+                return;
+            }
+
+            await RouteDroppedUrlsAsync(fileUrls);
+            return;
         }
 
+        string? droppedText = null;
+        if (e.Data.GetDataPresent(DataFormats.UnicodeText))
+            droppedText = e.Data.GetData(DataFormats.UnicodeText) as string;
+        else if (e.Data.GetDataPresent(DataFormats.Text))
+            droppedText = e.Data.GetData(DataFormats.Text) as string;
+
         if (string.IsNullOrWhiteSpace(droppedText))
+        {
+            e.Handled = true;
             return;
+        }
 
         var urls = UrlValidator.ExtractValidUrls(droppedText);
-        if (urls.Count == 0)
+        if (urls.Count > 0)
+        {
+            e.Handled = true;
+            await RouteDroppedUrlsAsync(urls);
             return;
+        }
 
+        // Allow dropping plain non-URL text into normal TextBoxes; warn if dropped elsewhere
+        if (!IsDescendantOfTextBox(e.OriginalSource as DependencyObject))
+        {
+            e.Handled = true;
+            _viewModel.ShowTransientNotice(loc["Home_DropNoValidLinks"], isError: true);
+        }
+    }
+
+    private async Task RouteDroppedUrlsAsync(IReadOnlyList<Uri> urls)
+    {
         _viewModel.SelectedTabIndex = 0;
         if (urls.Count == 1)
         {
@@ -578,22 +881,48 @@ public partial class MainWindow : Window
         }
     }
 
+    private static bool IsDescendantOfTextBox(DependencyObject? origin)
+    {
+        var current = origin;
+        while (current is not null)
+        {
+            if (current is TextBoxBase)
+                return true;
+            current = VisualTreeHelper.GetParent(current);
+        }
+        return false;
+    }
+
     private void RestoreWindowPlacement()
     {
         var s = _settingsService.Current;
-        Width = Math.Clamp(s.WindowWidth, MinWidth, SystemParameters.VirtualScreenWidth);
-        Height = Math.Clamp(s.WindowHeight, MinHeight, SystemParameters.VirtualScreenHeight);
+        var primaryScaleX = Math.Max(1.0, VisualTreeHelper.GetDpi(this).DpiScaleX);
+        var primaryScaleY = Math.Max(1.0, VisualTreeHelper.GetDpi(this).DpiScaleY);
+
+        var maxLogicalW = Math.Max(MinWidth, SystemParameters.VirtualScreenWidth);
+        var maxLogicalH = Math.Max(MinHeight, SystemParameters.VirtualScreenHeight);
+
+        Width = Math.Clamp(s.WindowWidth, MinWidth, maxLogicalW);
+        Height = Math.Clamp(s.WindowHeight, MinHeight, maxLogicalH);
 
         if (s.WindowLeft.HasValue && s.WindowTop.HasValue)
         {
-            var minX = SystemParameters.VirtualScreenLeft;
-            var minY = SystemParameters.VirtualScreenTop;
-            var maxX = minX + SystemParameters.VirtualScreenWidth - 180;
-            var maxY = minY + SystemParameters.VirtualScreenHeight - 120;
+            // Verify saved center intersects at least one currently connected monitor (handles mixed DPI & disconnected displays)
+            var physCenterX = (int)Math.Round((s.WindowLeft.Value + Width * 0.5) * primaryScaleX);
+            var physCenterY = (int)Math.Round((s.WindowTop.Value + Math.Min(Height, 80) * 0.5) * primaryScaleY);
+            var targetScreen = Forms.Screen.AllScreens.FirstOrDefault(scr =>
+                scr.WorkingArea.Contains(physCenterX, physCenterY));
 
-            Left = Math.Clamp(s.WindowLeft.Value, minX, Math.Max(minX, maxX));
-            Top = Math.Clamp(s.WindowTop.Value, minY, Math.Max(minY, maxY));
-            WindowStartupLocation = WindowStartupLocation.Manual;
+            if (targetScreen is not null)
+            {
+                Left = s.WindowLeft.Value;
+                Top = s.WindowTop.Value;
+                WindowStartupLocation = WindowStartupLocation.Manual;
+            }
+            else
+            {
+                WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            }
         }
         else
         {

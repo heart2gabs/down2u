@@ -48,6 +48,48 @@ public sealed class LocalMediaConverterService : ILocalMediaConverterService
         return !string.IsNullOrEmpty(ext) && SupportedMediaExtensions.Contains(ext);
     }
 
+    public static List<string> ExpandSupportedMediaPaths(IEnumerable<string> paths, int maxFiles = 50)
+    {
+        var results = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var raw in paths)
+        {
+            if (results.Count >= maxFiles || string.IsNullOrWhiteSpace(raw))
+                continue;
+
+            try
+            {
+                if (File.Exists(raw) && IsSupportedMediaFile(raw))
+                {
+                    var full = Path.GetFullPath(raw);
+                    if (seen.Add(full))
+                        results.Add(full);
+                }
+                else if (Directory.Exists(raw))
+                {
+                    foreach (var file in Directory.EnumerateFiles(raw))
+                    {
+                        if (results.Count >= maxFiles)
+                            break;
+                        if (IsSupportedMediaFile(file))
+                        {
+                            var full = Path.GetFullPath(file);
+                            if (seen.Add(full))
+                                results.Add(full);
+                        }
+                    }
+                }
+            }
+            catch
+            {
+                // Ignore inaccessible paths
+            }
+        }
+
+        return results;
+    }
+
     public async Task<LocalMediaProbeResult?> ProbeAsync(string filePath, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
@@ -172,7 +214,7 @@ public sealed class LocalMediaConverterService : ILocalMediaConverterService
             return new LocalConversionResult(false, null, inputSize, 0, "Error_MissingFfmpeg", "Verified FFmpeg and FFprobe binaries were not found.");
         }
 
-        progress?.Report((2, "Analisando mídia..."));
+        progress?.Report((-1, "Status_Analyzing"));
         var probe = await ProbeAsync(inputPath, cancellationToken).ConfigureAwait(false);
         var durationSec = probe?.DurationSeconds ?? 0;
 
@@ -216,35 +258,68 @@ public sealed class LocalMediaConverterService : ILocalMediaConverterService
         var args = BuildFfmpegArguments(request, probe, inputPath, outputPath, hwCaps);
         var stderr = new StringBuilder();
 
-        progress?.Report((5, "Convertendo..."));
-        var exitCode = await RunFfmpegWithProgressAsync(ffmpegPath, args, durationSec, progress, stderr, cancellationToken)
-            .ConfigureAwait(false);
+        // Use indeterminate (-1) until real out_time_us ticks arrive (especially for unknown duration or GIF palettegen)
+        var initialPercent = durationSec > 0 && request.Preset != LocalConversionPreset.ConvertToGif ? 5.0 : -1.0;
+        progress?.Report((initialPercent, "Status_Converting"));
 
-        // Automatic CPU fallback if a hardware encoder rejected the stream
-        if (exitCode != 0 && hwCaps is not null &&
-            (stderr.ToString().Contains("nvenc", StringComparison.OrdinalIgnoreCase) ||
-             stderr.ToString().Contains("amf", StringComparison.OrdinalIgnoreCase) ||
-             stderr.ToString().Contains("qsv", StringComparison.OrdinalIgnoreCase)))
+        int exitCode;
+        try
         {
-            _logger.Warn("LocalConverter", "Hardware encoder failed during local conversion; falling back to CPU libx264.");
-            stderr.Clear();
-            var cpuArgs = BuildFfmpegArguments(request, probe, inputPath, outputPath, hwCaps: null);
-            exitCode = await RunFfmpegWithProgressAsync(ffmpegPath, cpuArgs, durationSec, progress, stderr, cancellationToken)
+            exitCode = await RunFfmpegWithProgressAsync(ffmpegPath, args, durationSec, progress, stderr, cancellationToken)
                 .ConfigureAwait(false);
+
+            // Automatic CPU fallback if a hardware encoder rejected the stream
+            if (exitCode != 0 && hwCaps is not null &&
+                (stderr.ToString().Contains("nvenc", StringComparison.OrdinalIgnoreCase) ||
+                 stderr.ToString().Contains("amf", StringComparison.OrdinalIgnoreCase) ||
+                 stderr.ToString().Contains("qsv", StringComparison.OrdinalIgnoreCase)))
+            {
+                _logger.Warn("LocalConverter", "Hardware encoder failed during local conversion; falling back to CPU libx264.");
+                stderr.Clear();
+                var cpuArgs = BuildFfmpegArguments(request, probe, inputPath, outputPath, hwCaps: null);
+                exitCode = await RunFfmpegWithProgressAsync(ffmpegPath, cpuArgs, durationSec, progress, stderr, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            CleanupPartialOutput(outputPath);
+            throw;
         }
 
         if (exitCode != 0 || !File.Exists(outputPath))
         {
-            try { if (File.Exists(outputPath)) File.Delete(outputPath); } catch { }
+            CleanupPartialOutput(outputPath);
             var classified = ErrorClassifier.Classify(stderr.ToString());
             return new LocalConversionResult(false, null, inputSize, 0, "Error_ConversionFailure", classified.SanitizedTechnicalDetails);
         }
 
         var outputSize = new FileInfo(outputPath).Length;
-        progress?.Report((100, "Concluído"));
+        progress?.Report((100, "Converter_Done"));
         _logger.Info("LocalConverter", $"Converted {Path.GetFileName(inputPath)} ({ByteFormatter.FormatBytes(inputSize)} -> {ByteFormatter.FormatBytes(outputSize)}) using {request.Preset}");
 
         return new LocalConversionResult(true, outputPath, inputSize, outputSize);
+    }
+
+    public static void CleanupPartialOutput(string? outputPath)
+    {
+        if (string.IsNullOrWhiteSpace(outputPath))
+            return;
+
+        for (var attempt = 0; attempt < 5; attempt++)
+        {
+            try
+            {
+                if (File.Exists(outputPath))
+                    File.Delete(outputPath);
+                return;
+            }
+            catch
+            {
+                if (attempt < 4)
+                    Thread.Sleep(60);
+            }
+        }
     }
 
     private async Task<int> RunFfmpegWithProgressAsync(

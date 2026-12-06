@@ -1,4 +1,7 @@
+using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
+using UniversalVideoDownloader.App.ViewModels;
 
 namespace UniversalVideoDownloader.App.Views;
 
@@ -13,5 +16,16 @@ public partial class DownloadsView : UserControl
     {
         SearchBox.Focus();
         SearchBox.SelectAll();
+    }
+
+    private void DownloadItem_OnMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ClickCount == 2 &&
+            sender is FrameworkElement { DataContext: DownloadItemViewModel item } &&
+            item.CanOpenFile)
+        {
+            item.OpenFileCommand.Execute(null);
+            e.Handled = true;
+        }
     }
 }

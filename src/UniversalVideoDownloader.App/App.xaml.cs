@@ -227,26 +227,54 @@ public partial class App : Application
             await SnapAsync("qa_1_home_dark.png");
 
             vm.SelectedTabIndex = 1;
-            await Task.Delay(300);
+            await Task.Delay(250);
             await SnapAsync("qa_2_downloads_dark.png");
 
+            vm.SelectedTabIndex = 2;
+            await Task.Delay(250);
+            await SnapAsync("qa_2b_history_dark.png");
+
             vm.SelectedTabIndex = 3;
-            await Task.Delay(300);
+            await Task.Delay(250);
             await SnapAsync("qa_3_converter_dark.png");
 
             vm.SelectedTabIndex = 4;
-            await Task.Delay(500);
+            await Task.Delay(450);
             await SnapAsync("qa_4_settings_dark.png");
 
-            vm.ShowAppUpdatePrompt(new Core.Models.AppUpdateInfo(
-                "2.0.0", "2.1.0", true,
-                "- Recorte de trecho & capítulos\n- Conversor local offline FFmpeg\n- Drag-out nativo e Snap Layouts",
-                "https://github.com/heart2gabs/down2u/releases",
-                "down2u-Setup-2.1.0-win-x64.exe",
-                null, null, false));
-            await Task.Delay(350);
-            await SnapAsync("qa_7_update_modal_dark.png");
-            vm.DismissAppUpdateCommand.Execute(null);
+            // Narrow Snap 50/50 resolution (768x640 = 1080p @ 125% half-screen, compact sidebar active)
+            window.WindowState = WindowState.Normal;
+            window.Width = 768;
+            window.Height = 640;
+            await Task.Delay(300);
+
+            vm.SelectedTabIndex = 0;
+            vm.Home.IsAnalyzing = true;
+            await Task.Delay(250);
+            await SnapAsync("qa_narrow_home_analyzing.png");
+            vm.Home.IsAnalyzing = false;
+
+            vm.SelectedTabIndex = 1;
+            await Task.Delay(250);
+            await SnapAsync("qa_narrow_downloads.png");
+
+            vm.SelectedTabIndex = 2;
+            await Task.Delay(250);
+            await SnapAsync("qa_narrow_history.png");
+
+            vm.SelectedTabIndex = 3;
+            await Task.Delay(250);
+            await SnapAsync("qa_narrow_converter.png");
+
+            vm.SelectedTabIndex = 4;
+            vm.Settings.SelectCategoryCommand.Execute("downloads");
+            await Task.Delay(250);
+            await SnapAsync("qa_narrow_settings_downloads.png");
+
+            // Restore standard width for Light Mode QA
+            window.Width = 1160;
+            window.Height = 750;
+            await Task.Delay(250);
 
             themeManager.ApplyTheme(Core.Enums.AppThemeMode.Light, "#A7CCF7", window);
             vm.SelectedTabIndex = 0;
@@ -297,6 +325,9 @@ public partial class App : Application
         {
             if (_serviceProvider is not null)
             {
+                var converter = _serviceProvider.GetService<ConverterViewModel>();
+                converter?.ShutdownAndCleanupAsync().GetAwaiter().GetResult();
+
                 var dm = _serviceProvider.GetService<IDownloadManager>();
                 dm?.ShutdownAsync().GetAwaiter().GetResult();
 

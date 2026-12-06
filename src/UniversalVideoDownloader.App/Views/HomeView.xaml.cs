@@ -21,9 +21,61 @@ public partial class HomeView : UserControl
 
     private void UrlTextBox_OnKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Enter && DataContext is HomeViewModel vm && vm.AnalyzeCommand.CanExecute(null))
+        if (e.Key != Key.Enter || DataContext is not HomeViewModel vm)
+            return;
+
+        if (vm.IsCurrentUrlAnalyzed && vm.CanStartDownload && vm.StartDownloadCommand.CanExecute(null))
+        {
+            vm.StartDownloadCommand.Execute(null);
+            e.Handled = true;
+            return;
+        }
+
+        if (vm.CanAnalyze && vm.AnalyzeCommand.CanExecute(null))
         {
             vm.AnalyzeCommand.Execute(null);
+            e.Handled = true;
+        }
+    }
+
+    private void ClipInput_OnKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter && DataContext is HomeViewModel vm && vm.CanStartDownload && vm.StartDownloadCommand.CanExecute(null))
+        {
+            vm.StartDownloadCommand.Execute(null);
+            e.Handled = true;
+        }
+    }
+
+    private void BatchUrlsTextBox_OnPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter &&
+            (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control &&
+            DataContext is HomeViewModel vm &&
+            vm.CanEnqueueBatch &&
+            vm.EnqueueBatchCommand.CanExecute(null))
+        {
+            vm.EnqueueBatchCommand.Execute(null);
+            e.Handled = true;
+        }
+    }
+
+    private void PlatformsBackdrop_OnMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (ReferenceEquals(e.OriginalSource, sender) && DataContext is HomeViewModel vm)
+        {
+            vm.ClosePlatformsDialogCommand.Execute(null);
+        }
+    }
+
+    private void RecentItem_OnMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ClickCount == 2 &&
+            sender is FrameworkElement { DataContext: RecentDownloadItemViewModel item } &&
+            item.CanOpenFile &&
+            DataContext is HomeViewModel vm)
+        {
+            vm.OpenRecentFileCommand.Execute(item);
             e.Handled = true;
         }
     }

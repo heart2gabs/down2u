@@ -23,6 +23,8 @@ public sealed class RecentDownloadItemViewModel
     public string? FilePath { get; init; }
     public string Url { get; init; } = string.Empty;
     public bool FileExists => !string.IsNullOrWhiteSpace(FilePath) && File.Exists(FilePath);
+    public bool CanOpenFile => Status == DownloadStatus.Completed && FileExists;
+    public bool CanDragOut => CanOpenFile;
 }
 
 public sealed class ChapterChipViewModel
@@ -87,6 +89,8 @@ public sealed partial class HomeViewModel : ObservableObject
     private readonly IDiagnosticsLogger _logger;
     private CancellationTokenSource? _analysisCts;
     private DateTime _lastRecentRefreshUtc = DateTime.MinValue;
+    private DateTime _lastPlatformsToggleUtc = DateTime.MinValue;
+    private string _lastAnalyzedUrl = string.Empty;
 
     public event EventHandler? NavigateToDownloadsRequested;
 
@@ -96,6 +100,7 @@ public sealed partial class HomeViewModel : ObservableObject
     [ObservableProperty] private string _urlInput = string.Empty;
     [ObservableProperty] private string _detectedPlatformLabel = string.Empty;
     [ObservableProperty] private bool _isAnalyzing;
+    [ObservableProperty] private bool _isEnqueuing;
     [ObservableProperty] private bool _isBatchPanelOpen;
     [ObservableProperty] private string _batchUrlsText = string.Empty;
     [ObservableProperty] private string _batchDetectedSummary = string.Empty;
@@ -182,6 +187,25 @@ public sealed partial class HomeViewModel : ObservableObject
     public bool CanUseClip => HasAnalysisResult && !IsCollectionResult && !IsImageMode;
     public bool HasCollectionDuplicates => CollectionDuplicateCount > 0;
     public int SelectedCollectionCount => CollectionItems.Count(i => i.IsSelected);
+    public bool CanAnalyze => !IsAnalyzing && !IsEnqueuing && !string.IsNullOrWhiteSpace(UrlInput);
+    public bool CanStartDownload => HasAnalysisResult && !IsEnqueuing && (!IsCollectionResult || SelectedCollectionCount > 0);
+    public bool CanEnqueueBatch => !IsEnqueuing && BatchValidCount > 0;
+    public bool IsCurrentUrlAnalyzed => HasAnalysisResult && !IsAnalyzing &&
+        !string.IsNullOrWhiteSpace(_lastAnalyzedUrl) &&
+        string.Equals(UrlInput.Trim(), _lastAnalyzedUrl, StringComparison.OrdinalIgnoreCase);
+
+    public string DownloadButtonText
+    {
+        get
+        {
+            var loc = LocalizationService.Instance;
+            if (IsEnqueuing)
+                return loc["Home_Enqueuing"];
+            if (IsCollectionResult)
+                return loc.Format("Preview_DownloadSelected", SelectedCollectionCount);
+            return loc["Preview_DownloadNow"];
+        }
+    }
 
     public HomeViewModel(
         IMediaAnalysisService analysisService,
@@ -203,6 +227,7 @@ public sealed partial class HomeViewModel : ObservableObject
         LocalizationService.Instance.LanguageChanged += (_, _) =>
         {
             RecalculateAssessment();
+            OnPropertyChanged(nameof(DownloadButtonText));
             _ = RefreshRecentDownloadsAsync();
         };
 
@@ -292,14 +317,36 @@ public sealed partial class HomeViewModel : ObservableObject
     private async Task ClearRecentAsync()
     {
         var removableIds = _downloadManager.GetSnapshot()
-            .Where(j => j.Status is DownloadStatus.Completed or DownloadStatus.Failed or DownloadStatus.Cancelled or DownloadStatus.Paused)
+            .Where(j => j.Status is DownloadStatus.Completed or DownloadStatus.Failed or DownloadStatus.Cancelled)
             .Select(j => j.Id)
             .ToList();
+
+        if (removableIds.Count == 0)
+            return;
+
+        var loc = LocalizationService.Instance;
+        var confirm = MessageBox.Show(
+            loc["Home_ClearRecentConfirm"],
+            loc["Home_ClearRecent"],
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question);
+
+        if (confirm != MessageBoxResult.Yes)
+            return;
 
         foreach (var id in removableIds)
         {
             await _downloadManager.RemoveAsync(id);
         }
+    }
+
+    [RelayCommand]
+    private void OpenOutputDirectory()
+    {
+        var dir = string.IsNullOrWhiteSpace(OutputDirectory)
+            ? _settingsService.Current.OutputDirectory
+            : OutputDirectory;
+        _shell.OpenDirectory(dir);
     }
 
     private void SyncDefaultsFromSettings(AppSettings s)
@@ -325,6 +372,22 @@ public sealed partial class HomeViewModel : ObservableObject
         DetectedPlatformLabel = validation.IsValid && validation.NormalizedUri is not null
             ? PlatformRegistry.Detect(validation.NormalizedUri).DisplayName
             : string.Empty;
+        OnPropertyChanged(nameof(CanAnalyze));
+        OnPropertyChanged(nameof(IsCurrentUrlAnalyzed));
+    }
+
+    partial void OnIsAnalyzingChanged(bool value)
+    {
+        OnPropertyChanged(nameof(CanAnalyze));
+        OnPropertyChanged(nameof(IsCurrentUrlAnalyzed));
+    }
+
+    partial void OnIsEnqueuingChanged(bool value)
+    {
+        OnPropertyChanged(nameof(CanAnalyze));
+        OnPropertyChanged(nameof(CanStartDownload));
+        OnPropertyChanged(nameof(CanEnqueueBatch));
+        OnPropertyChanged(nameof(DownloadButtonText));
     }
 
     partial void OnBatchUrlsTextChanged(string value)
@@ -334,6 +397,7 @@ public sealed partial class HomeViewModel : ObservableObject
         BatchDetectedSummary = urls.Count > 0
             ? LocalizationService.Instance.Format("Home_BatchDetected", urls.Count)
             : string.Empty;
+        OnPropertyChanged(nameof(CanEnqueueBatch));
     }
 
     partial void OnSelectedModeChanged(DownloadMode value)
@@ -347,8 +411,20 @@ public sealed partial class HomeViewModel : ObservableObject
         RecalculateAssessment();
     }
 
-    partial void OnHasAnalysisResultChanged(bool value) => OnPropertyChanged(nameof(CanUseClip));
-    partial void OnIsCollectionResultChanged(bool value) => OnPropertyChanged(nameof(CanUseClip));
+    partial void OnHasAnalysisResultChanged(bool value)
+    {
+        OnPropertyChanged(nameof(CanUseClip));
+        OnPropertyChanged(nameof(CanStartDownload));
+        OnPropertyChanged(nameof(DownloadButtonText));
+        OnPropertyChanged(nameof(IsCurrentUrlAnalyzed));
+    }
+
+    partial void OnIsCollectionResultChanged(bool value)
+    {
+        OnPropertyChanged(nameof(CanUseClip));
+        OnPropertyChanged(nameof(CanStartDownload));
+        OnPropertyChanged(nameof(DownloadButtonText));
+    }
     partial void OnCollectionDuplicateCountChanged(int value) => OnPropertyChanged(nameof(HasCollectionDuplicates));
     partial void OnClipStartTextChanged(string value) => ValidateClipInputs();
     partial void OnClipEndTextChanged(string value) => ValidateClipInputs();
@@ -393,7 +469,24 @@ public sealed partial class HomeViewModel : ObservableObject
     private void ToggleBatchPanel() => IsBatchPanelOpen = !IsBatchPanelOpen;
 
     [RelayCommand]
-    private void TogglePlatformsDialog() => IsPlatformsDialogOpen = !IsPlatformsDialogOpen;
+    private void TogglePlatformsDialog()
+    {
+        var now = DateTime.UtcNow;
+        if ((now - _lastPlatformsToggleUtc).TotalMilliseconds < 250)
+            return;
+        _lastPlatformsToggleUtc = now;
+        IsPlatformsDialogOpen = !IsPlatformsDialogOpen;
+    }
+
+    [RelayCommand]
+    private void ClosePlatformsDialog() => IsPlatformsDialogOpen = false;
+
+    [RelayCommand]
+    private void CancelAnalysis()
+    {
+        try { _analysisCts?.Cancel(); } catch { }
+        IsAnalyzing = false;
+    }
 
     [RelayCommand]
     private void ToggleTechnicalDetails() => ShowTechnicalDetails = !ShowTechnicalDetails;
@@ -483,10 +576,18 @@ public sealed partial class HomeViewModel : ObservableObject
             };
         }).ToList();
 
-        await _downloadManager.EnqueueBatchAsync(requests);
-        BatchUrlsText = string.Empty;
-        IsBatchPanelOpen = false;
-        NavigateToDownloadsRequested?.Invoke(this, EventArgs.Empty);
+        IsEnqueuing = true;
+        try
+        {
+            await _downloadManager.EnqueueBatchAsync(requests);
+            BatchUrlsText = string.Empty;
+            IsBatchPanelOpen = false;
+            NavigateToDownloadsRequested?.Invoke(this, EventArgs.Empty);
+        }
+        finally
+        {
+            IsEnqueuing = false;
+        }
     }
 
     [RelayCommand]
@@ -565,6 +666,7 @@ public sealed partial class HomeViewModel : ObservableObject
         try
         {
             var result = await _analysisService.AnalyzeAsync(raw, _analysisCts.Token);
+            _lastAnalyzedUrl = raw;
             ApplyAnalysisResult(result);
             await CheckDuplicatesAsync(result, _analysisCts.Token);
         }
@@ -657,11 +759,17 @@ public sealed partial class HomeViewModel : ObservableObject
             vm.PropertyChanged += (_, e) =>
             {
                 if (e.PropertyName == nameof(SelectableMediaItemViewModel.IsSelected))
+                {
                     OnPropertyChanged(nameof(SelectedCollectionCount));
+                    OnPropertyChanged(nameof(CanStartDownload));
+                    OnPropertyChanged(nameof(DownloadButtonText));
+                }
             };
             CollectionItems.Add(vm);
         }
         OnPropertyChanged(nameof(SelectedCollectionCount));
+        OnPropertyChanged(nameof(CanStartDownload));
+        OnPropertyChanged(nameof(DownloadButtonText));
 
         // Populate ONLY qualities genuinely available for this media (never upscale artificially!)
         AvailableQualities.Clear();
@@ -944,6 +1052,7 @@ public sealed partial class HomeViewModel : ObservableObject
     [RelayCommand]
     private void ClearAnalysis()
     {
+        _lastAnalyzedUrl = string.Empty;
         AnalysisResult = null;
         HasAnalysisResult = false;
         IsCollectionResult = false;
@@ -969,11 +1078,12 @@ public sealed partial class HomeViewModel : ObservableObject
     [RelayCommand]
     private async Task StartDownloadAsync()
     {
-        if (AnalysisResult is null) return;
+        if (AnalysisResult is null || IsEnqueuing) return;
 
         var (clipStart, clipEnd, clipValid) = CanUseClip ? ParseClipRange() : (null, null, true);
         if (!clipValid)
         {
+            IsClipPanelOpen = true;
             ValidateClipInputs();
             return;
         }
@@ -984,13 +1094,21 @@ public sealed partial class HomeViewModel : ObservableObject
 
         if (selectedItems.Count == 0) return;
 
-        var settings = _settingsService.Current;
-        var requests = selectedItems.Select(item => BuildRequestForItem(item, SelectedMode, settings, clipStart, clipEnd)).ToList();
-        await _downloadManager.EnqueueBatchAsync(requests);
+        IsEnqueuing = true;
+        try
+        {
+            var settings = _settingsService.Current;
+            var requests = selectedItems.Select(item => BuildRequestForItem(item, SelectedMode, settings, clipStart, clipEnd)).ToList();
+            await _downloadManager.EnqueueBatchAsync(requests);
 
-        ClearAnalysis();
-        UrlInput = string.Empty;
-        NavigateToDownloadsRequested?.Invoke(this, EventArgs.Empty);
+            ClearAnalysis();
+            UrlInput = string.Empty;
+            NavigateToDownloadsRequested?.Invoke(this, EventArgs.Empty);
+        }
+        finally
+        {
+            IsEnqueuing = false;
+        }
     }
 
     private DownloadRequest BuildRequestForItem(

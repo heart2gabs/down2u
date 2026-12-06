@@ -245,9 +245,9 @@ public sealed class EnumFriendlyNameConverter : IValueConverter
             },
             PlatformSupportLevel sl => sl switch
             {
-                PlatformSupportLevel.Verified => "Verified",
-                PlatformSupportLevel.VerifiedWithLimits => "Verified (public limits)",
-                PlatformSupportLevel.PublicExtractor => "Public Extractor",
+                PlatformSupportLevel.Verified => loc["Support_Verified"],
+                PlatformSupportLevel.VerifiedWithLimits => loc["Support_VerifiedLimits"],
+                PlatformSupportLevel.PublicExtractor => loc["Support_PublicExtractor"],
                 _ => "yt-dlp"
             },
             _ => value?.ToString() ?? string.Empty

@@ -4,7 +4,7 @@
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              mc:Ignorable="d">
-    <Grid Margin="44,24,44,28">
+    <Grid Margin="36,24,36,28">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -46,7 +46,7 @@
                             </Grid.ColumnDefinitions>
                             <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
                                 <TextBlock Text="{DynamicResource Settings_Language}" Style="{StaticResource SectionHeadingText}" />
-                                <TextBlock Text="{DynamicResource Settings_LanguageDesc}" Style="{StaticResource SecondaryText}" Margin="0,2,0,0" />
+                                <TextBlock Text="{DynamicResource Settings_LanguageDesc}" Style="{StaticResource SecondaryText}" Margin="0,2,0,0" TextWrapping="Wrap" />
                             </StackPanel>
                             <ComboBox Grid.Column="1" ItemsSource="{Binding LanguageOptions}"
                                       SelectedValue="{Binding Language}" SelectedValuePath="Value" DisplayMemberPath="Label" />
@@ -62,7 +62,7 @@
                             </Grid.ColumnDefinitions>
                             <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
                                 <TextBlock Text="{DynamicResource Settings_Theme}" Style="{StaticResource SectionHeadingText}" />
-                                <TextBlock Text="{DynamicResource Settings_ThemeDesc}" Style="{StaticResource SecondaryText}" Margin="0,2,0,0" />
+                                <TextBlock Text="{DynamicResource Settings_ThemeDesc}" Style="{StaticResource SecondaryText}" Margin="0,2,0,0" TextWrapping="Wrap" />
                             </StackPanel>
                             <ComboBox Grid.Column="1" ItemsSource="{Binding ThemeModes}" SelectedItem="{Binding Theme}">
                                 <ComboBox.ItemTemplate>
@@ -83,7 +83,7 @@
                             </Grid.ColumnDefinitions>
                             <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
                                 <TextBlock Text="{DynamicResource Settings_Accent}" Style="{StaticResource SectionHeadingText}" />
-                                <TextBlock Text="{DynamicResource Settings_AccentDesc}" Style="{StaticResource SecondaryText}" Margin="0,2,0,0" />
+                                <TextBlock Text="{DynamicResource Settings_AccentDesc}" Style="{StaticResource SecondaryText}" Margin="0,2,0,0" TextWrapping="Wrap" />
                             </StackPanel>
                             <ItemsControl Grid.Column="1" ItemsSource="{Binding AccentSwatches}" VerticalAlignment="Center">
                                 <ItemsControl.ItemsPanel>
@@ -118,7 +118,7 @@
                             </Grid.ColumnDefinitions>
                             <StackPanel Grid.Column="0" Margin="0,0,16,0">
                                 <TextBlock Text="{DynamicResource Settings_StartWithWindows}" Style="{StaticResource SectionHeadingText}" />
-                                <TextBlock Text="{DynamicResource Settings_StartWithWindowsDesc}" Style="{StaticResource SecondaryText}" Margin="0,2,0,0" />
+                                <TextBlock Text="{DynamicResource Settings_StartWithWindowsDesc}" Style="{StaticResource SecondaryText}" Margin="0,2,0,0" TextWrapping="Wrap" />
                             </StackPanel>
                             <CheckBox Grid.Column="1" Style="{StaticResource ToggleSwitchStyle}" IsChecked="{Binding StartWithWindows}" />
                         </Grid>
@@ -133,7 +133,7 @@
                             </Grid.ColumnDefinitions>
                             <StackPanel Grid.Column="0" Margin="0,0,16,0">
                                 <TextBlock Text="{DynamicResource Settings_MinimizeToTray}" Style="{StaticResource SectionHeadingText}" />
-                                <TextBlock Text="{DynamicResource Settings_MinimizeToTrayDesc}" Style="{StaticResource SecondaryText}" Margin="0,2,0,0" />
+                                <TextBlock Text="{DynamicResource Settings_MinimizeToTrayDesc}" Style="{StaticResource SecondaryText}" Margin="0,2,0,0" TextWrapping="Wrap" />
                             </StackPanel>
                             <CheckBox Grid.Column="1" Style="{StaticResource ToggleSwitchStyle}" IsChecked="{Binding MinimizeToTray}" />
                         </Grid>
@@ -148,7 +148,7 @@
                             </Grid.ColumnDefinitions>
                             <StackPanel Grid.Column="0" Margin="0,0,16,0">
                                 <TextBlock Text="{DynamicResource Settings_Notifications}" Style="{StaticResource SectionHeadingText}" />
-                                <TextBlock Text="{DynamicResource Settings_NotificationsDesc}" Style="{StaticResource SecondaryText}" Margin="0,2,0,0" />
+                                <TextBlock Text="{DynamicResource Settings_NotificationsDesc}" Style="{StaticResource SecondaryText}" Margin="0,2,0,0" TextWrapping="Wrap" />
                             </StackPanel>
                             <CheckBox Grid.Column="1" Style="{StaticResource ToggleSwitchStyle}" IsChecked="{Binding EnableNotifications}" />
                         </Grid>
@@ -263,22 +263,28 @@
                 <!-- ==================== DOWNLOADS TAB ==================== -->
                 <StackPanel Visibility="{Binding IsDownloadsTab, Converter={StaticResource BoolToVis}}">
 
-                    <!-- Default Output Folder -->
+                    <!-- Default Output Folder (2-row layout prevents clipping + quick Open Folder button) -->
                     <Border Style="{StaticResource SurfacePanel}" Padding="20,16" Margin="0,0,0,12">
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="260" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <StackPanel Grid.Column="0" Margin="0,0,12,0" VerticalAlignment="Center">
-                                <TextBlock Text="{DynamicResource Settings_OutputDir}" Style="{StaticResource SectionHeadingText}" />
-                                <TextBlock Text="{DynamicResource Settings_OutputDirDesc}" Style="{StaticResource SecondaryText}" Margin="0,2,0,0" />
-                            </StackPanel>
-                            <TextBox Grid.Column="1" Text="{Binding OutputDirectory, UpdateSourceTrigger=PropertyChanged}" VerticalAlignment="Center" />
-                            <Button Grid.Column="2" Margin="8,0,0,0" Style="{StaticResource SecondaryButton}"
-                                    Command="{Binding BrowseOutputDirectoryCommand}" Content="{DynamicResource Settings_Browse}" />
-                        </Grid>
+                        <StackPanel>
+                            <TextBlock Text="{DynamicResource Settings_OutputDir}" Style="{StaticResource SectionHeadingText}" />
+                            <TextBlock Text="{DynamicResource Settings_OutputDirDesc}" Style="{StaticResource SecondaryText}" Margin="0,2,0,10" TextWrapping="Wrap" />
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBox Grid.Column="0" Text="{Binding OutputDirectory, UpdateSourceTrigger=PropertyChanged}" VerticalAlignment="Center" />
+                                <Button Grid.Column="1" Margin="8,0,0,0" Style="{StaticResource SecondaryButton}"
+                                        Command="{Binding BrowseOutputDirectoryCommand}" Content="{DynamicResource Settings_Browse}" />
+                                <Button Grid.Column="2" Margin="6,0,0,0" Style="{StaticResource SecondaryButton}" Padding="11,8"
+                                        Command="{Binding OpenOutputDirectoryCommand}"
+                                        ToolTip="{DynamicResource Downloads_OpenDownloadsFolder}"
+                                        AutomationProperties.Name="{DynamicResource Downloads_OpenDownloadsFolder}">
+                                    <TextBlock Text="&#xE838;" Style="{StaticResource GlyphIcon}" FontSize="13" />
+                                </Button>
+                            </Grid>
+                        </StackPanel>
                     </Border>
 
                     <!-- Default Mode, Quality, Format -->
@@ -335,21 +341,21 @@
                             </Grid.ColumnDefinitions>
 
                             <StackPanel Grid.Column="0" Margin="0,0,10,0">
-                                <TextBlock Text="{DynamicResource Settings_Concurrent}" Style="{StaticResource SectionHeadingText}" FontSize="12.5" />
+                                <TextBlock Text="{DynamicResource Settings_Concurrent}" Style="{StaticResource SectionHeadingText}" FontSize="12.5" TextWrapping="Wrap" />
                                 <TextBlock Text="{DynamicResource Settings_ConcurrentDesc}" Style="{StaticResource CaptionText}" Margin="0,2,0,6" TextWrapping="Wrap" />
-                                <TextBox Text="{Binding MaxConcurrentDownloads, UpdateSourceTrigger=PropertyChanged}" />
+                                <TextBox Text="{Binding MaxConcurrentDownloadsText, UpdateSourceTrigger=PropertyChanged}" LostFocus="NumericInput_OnLostFocus" />
                             </StackPanel>
 
                             <StackPanel Grid.Column="1" Margin="0,0,10,0">
-                                <TextBlock Text="{DynamicResource Settings_SpeedLimit}" Style="{StaticResource SectionHeadingText}" FontSize="12.5" />
+                                <TextBlock Text="{DynamicResource Settings_SpeedLimit}" Style="{StaticResource SectionHeadingText}" FontSize="12.5" TextWrapping="Wrap" />
                                 <TextBlock Text="{DynamicResource Settings_SpeedLimitDesc}" Style="{StaticResource CaptionText}" Margin="0,2,0,6" TextWrapping="Wrap" />
-                                <TextBox Text="{Binding SpeedLimitKbps, UpdateSourceTrigger=PropertyChanged}" />
+                                <TextBox Text="{Binding SpeedLimitKbpsText, UpdateSourceTrigger=PropertyChanged}" LostFocus="NumericInput_OnLostFocus" />
                             </StackPanel>
 
                             <StackPanel Grid.Column="2">
-                                <TextBlock Text="{DynamicResource Settings_Retries}" Style="{StaticResource SectionHeadingText}" FontSize="12.5" />
+                                <TextBlock Text="{DynamicResource Settings_Retries}" Style="{StaticResource SectionHeadingText}" FontSize="12.5" TextWrapping="Wrap" />
                                 <TextBlock Text="{DynamicResource Settings_RetriesDesc}" Style="{StaticResource CaptionText}" Margin="0,2,0,6" TextWrapping="Wrap" />
-                                <TextBox Text="{Binding AutoRetryAttempts, UpdateSourceTrigger=PropertyChanged}" />
+                                <TextBox Text="{Binding AutoRetryAttemptsText, UpdateSourceTrigger=PropertyChanged}" LostFocus="NumericInput_OnLostFocus" />
                             </StackPanel>
                         </Grid>
                     </Border>
@@ -363,7 +369,7 @@
                             </Grid.ColumnDefinitions>
                             <StackPanel Grid.Column="0" Margin="0,0,16,0">
                                 <TextBlock Text="{DynamicResource Settings_OrganizeByPlatform}" Style="{StaticResource SectionHeadingText}" />
-                                <TextBlock Text="{DynamicResource Settings_OrganizeByPlatformDesc}" Style="{StaticResource SecondaryText}" Margin="0,2,0,0" />
+                                <TextBlock Text="{DynamicResource Settings_OrganizeByPlatformDesc}" Style="{StaticResource SecondaryText}" Margin="0,2,0,0" TextWrapping="Wrap" />
                             </StackPanel>
                             <CheckBox Grid.Column="1" Style="{StaticResource ToggleSwitchStyle}" IsChecked="{Binding OrganizeByPlatform}" />
                         </Grid>
@@ -374,15 +380,15 @@
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="220" />
+                                <ColumnDefinition Width="205" />
                             </Grid.ColumnDefinitions>
 
                             <StackPanel Grid.Column="0" Margin="0,0,16,0">
                                 <TextBlock Text="{DynamicResource Settings_FilenameTemplate}" Style="{StaticResource SectionHeadingText}" />
-                                <TextBlock Text="{DynamicResource Settings_FilenameTemplateDesc}" Style="{StaticResource CaptionText}" Margin="0,2,0,6" />
+                                <TextBlock Text="{DynamicResource Settings_FilenameTemplateDesc}" Style="{StaticResource CaptionText}" Margin="0,2,0,6" TextWrapping="Wrap" />
                                 <TextBox Text="{Binding FilenameTemplate, UpdateSourceTrigger=PropertyChanged}" />
-                                <TextBlock Style="{StaticResource CaptionText}" Margin="2,4,0,0">
-                                    <Run Text="Preview: " /><Run Text="{Binding FilenamePreview, Mode=OneWay}" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                <TextBlock Style="{StaticResource CaptionText}" Margin="2,4,0,0" TextTrimming="CharacterEllipsis">
+                                    <Run Text="{DynamicResource Settings_PreviewPrefix}" /><Run Text="{Binding FilenamePreview, Mode=OneWay}" Foreground="{DynamicResource TextSecondaryBrush}" />
                                 </TextBlock>
                             </StackPanel>
 
@@ -405,14 +411,14 @@
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="160" />
+                                    <ColumnDefinition Width="150" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Grid.Column="0" Margin="0,0,12,0">
                                     <TextBlock Text="{DynamicResource Settings_AutoSubs}" Style="{StaticResource SectionHeadingText}" />
-                                    <TextBlock Text="{DynamicResource Settings_AutoSubsDesc}" Style="{StaticResource SecondaryText}" Margin="0,2,0,0" />
+                                    <TextBlock Text="{DynamicResource Settings_AutoSubsDesc}" Style="{StaticResource SecondaryText}" Margin="0,2,0,0" TextWrapping="Wrap" />
                                 </StackPanel>
-                                <TextBox Grid.Column="1" Margin="0,0,12,0" Text="{Binding SubtitleLanguages, UpdateSourceTrigger=PropertyChanged}" />
+                                <TextBox Grid.Column="1" Margin="0,0,12,0" VerticalAlignment="Center" Text="{Binding SubtitleLanguages, UpdateSourceTrigger=PropertyChanged}" />
                                 <CheckBox Grid.Column="2" Style="{StaticResource ToggleSwitchStyle}" IsChecked="{Binding AutoDownloadSubtitles}" />
                             </Grid>
 
@@ -425,7 +431,7 @@
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Grid.Column="0" Margin="0,0,16,0">
                                     <TextBlock Text="{DynamicResource Settings_PreserveMetadata}" Style="{StaticResource SectionHeadingText}" />
-                                    <TextBlock Text="{DynamicResource Settings_PreserveMetadataDesc}" Style="{StaticResource SecondaryText}" Margin="0,2,0,0" />
+                                    <TextBlock Text="{DynamicResource Settings_PreserveMetadataDesc}" Style="{StaticResource SecondaryText}" Margin="0,2,0,0" TextWrapping="Wrap" />
                                 </StackPanel>
                                 <CheckBox Grid.Column="1" Style="{StaticResource ToggleSwitchStyle}" IsChecked="{Binding PreserveMetadata}" />
                             </Grid>
@@ -439,55 +445,54 @@
                     <!-- Dependencies Location & Versions -->
                     <Border Style="{StaticResource SurfacePanel}" Padding="20,18" Margin="0,0,0,12">
                         <StackPanel>
-                            <Grid Margin="0,0,0,12">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="240" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <StackPanel Grid.Column="0" Margin="0,0,12,0">
-                                    <TextBlock Text="{DynamicResource Settings_DepsLocation}" Style="{StaticResource SectionHeadingText}" />
-                                    <TextBlock Text="{Binding ToolsLocationDisplay}" Style="{StaticResource CaptionText}" Margin="0,2,0,0" TextTrimming="CharacterEllipsis" />
-                                </StackPanel>
-                                <TextBox Grid.Column="1" Text="{Binding CustomDependenciesDirectory, UpdateSourceTrigger=PropertyChanged}" Tag="Auto" />
-                                <Button Grid.Column="2" Margin="8,0,0,0" Style="{StaticResource SecondaryButton}"
-                                        Command="{Binding BrowseCustomDependenciesDirectoryCommand}" Content="{DynamicResource Settings_Browse}" />
-                            </Grid>
+                            <StackPanel Margin="0,0,0,12">
+                                <TextBlock Text="{DynamicResource Settings_DepsLocation}" Style="{StaticResource SectionHeadingText}" />
+                                <TextBlock Text="{Binding ToolsLocationDisplay}" Style="{StaticResource CaptionText}" Margin="0,2,0,8" TextTrimming="CharacterEllipsis" ToolTip="{Binding ToolsLocationDisplay}" />
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox Grid.Column="0" Text="{Binding CustomDependenciesDirectory, UpdateSourceTrigger=PropertyChanged}" Tag="Auto" />
+                                    <Button Grid.Column="1" Margin="8,0,0,0" Style="{StaticResource SecondaryButton}"
+                                            Command="{Binding BrowseCustomDependenciesDirectoryCommand}" Content="{DynamicResource Settings_Browse}" />
+                                </Grid>
+                            </StackPanel>
 
                             <Grid Margin="0,0,0,10">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
-                                <StackPanel Grid.Column="0">
+                                <StackPanel Grid.Column="0" Margin="0,0,10,0">
                                     <TextBlock Text="{DynamicResource Settings_YtDlpVersion}" Style="{StaticResource CaptionText}" />
-                                    <TextBlock Text="{Binding YtDlpVersionText}" FontWeight="SemiBold" Margin="0,2,0,0" />
+                                    <TextBlock Text="{Binding YtDlpVersionText}" FontWeight="SemiBold" Margin="0,2,0,0" TextTrimming="CharacterEllipsis" />
                                 </StackPanel>
                                 <StackPanel Grid.Column="1">
                                     <TextBlock Text="{DynamicResource Settings_FfmpegVersion}" Style="{StaticResource CaptionText}" />
-                                    <TextBlock Text="{Binding FfmpegVersionText}" FontWeight="SemiBold" Margin="0,2,0,0" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{Binding FfmpegVersionText}" FontWeight="SemiBold" Margin="0,2,0,0" TextTrimming="CharacterEllipsis" ToolTip="{Binding FfmpegVersionText}" />
                                 </StackPanel>
                             </Grid>
 
                             <WrapPanel Margin="0,8,0,0">
-                                <Button Style="{StaticResource SecondaryButton}" Margin="0,0,12,0"
+                                <Button Style="{StaticResource SecondaryButton}" Margin="0,0,10,8"
                                         Command="{Binding CheckDependencyUpdatesCommand}"
                                         IsEnabled="{Binding IsUpdatingDependency, Converter={StaticResource InverseBool}}"
                                         Content="{DynamicResource Settings_CheckUpdates}" />
-                                <Button Style="{StaticResource PrimaryButton}" Margin="0,0,12,0"
+                                <Button Style="{StaticResource PrimaryButton}" Margin="0,0,10,8"
                                         Command="{Binding UpdateYtDlpCommand}"
                                         IsEnabled="{Binding IsUpdatingDependency, Converter={StaticResource InverseBool}}"
                                         Content="{DynamicResource Settings_UpdateYtDlp}" />
-                                <Button Style="{StaticResource SecondaryButton}"
+                                <Button Style="{StaticResource SecondaryButton}" Margin="0,0,0,8"
                                         Command="{Binding UpdateFfmpegCommand}"
                                         IsEnabled="{Binding IsUpdatingDependency, Converter={StaticResource InverseBool}}"
                                         Content="{DynamicResource Settings_UpdateFfmpeg}" />
                             </WrapPanel>
 
-                            <StackPanel Margin="0,10,0,0" Visibility="{Binding DependencyUpdateMessage, Converter={StaticResource StringToVis}}">
+                            <StackPanel Margin="0,6,0,0" Visibility="{Binding DependencyUpdateMessage, Converter={StaticResource StringToVis}}">
                                 <ProgressBar Value="{Binding DependencyUpdatePercent}" Maximum="100"
                                              Visibility="{Binding IsUpdatingDependency, Converter={StaticResource BoolToVis}}" Margin="0,0,0,5" />
-                                <TextBlock Text="{Binding DependencyUpdateMessage}" Style="{StaticResource CaptionText}" />
+                                <TextBlock Text="{Binding DependencyUpdateMessage}" Style="{StaticResource CaptionText}" TextWrapping="Wrap" />
                             </StackPanel>
 
                             <Border Height="1" Background="{DynamicResource HairlineBorderBrush}" Margin="0,12" />
@@ -499,7 +504,7 @@
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Grid.Column="0" Margin="0,0,16,0">
                                     <TextBlock Text="{DynamicResource Settings_AutoUpdateExtractors}" Style="{StaticResource SectionHeadingText}" />
-                                    <TextBlock Text="{DynamicResource Settings_AutoUpdateExtractorsDesc}" Style="{StaticResource SecondaryText}" Margin="0,2,0,0" />
+                                    <TextBlock Text="{DynamicResource Settings_AutoUpdateExtractorsDesc}" Style="{StaticResource SecondaryText}" Margin="0,2,0,0" TextWrapping="Wrap" />
                                 </StackPanel>
                                 <CheckBox Grid.Column="1" Style="{StaticResource ToggleSwitchStyle}" IsChecked="{Binding AutoCheckDependencyUpdates}" />
                             </Grid>
@@ -512,12 +517,12 @@
                             <Grid Margin="0,0,0,12">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="210" />
+                                    <ColumnDefinition Width="195" />
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Grid.Column="0" Margin="0,0,16,0">
                                     <TextBlock Text="{DynamicResource Settings_HwAccel}" Style="{StaticResource SectionHeadingText}" />
-                                    <TextBlock Text="{Binding HardwareInfoText}" Style="{StaticResource CaptionText}" Margin="0,2,0,0" Foreground="{DynamicResource AccentBrush}" />
-                                    <TextBlock Text="{DynamicResource Settings_HwAccelDesc}" Style="{StaticResource CaptionText}" Margin="0,2,0,0" />
+                                    <TextBlock Text="{Binding HardwareInfoText}" Style="{StaticResource CaptionText}" Margin="0,2,0,0" Foreground="{DynamicResource AccentBrush}" TextWrapping="Wrap" />
+                                    <TextBlock Text="{DynamicResource Settings_HwAccelDesc}" Style="{StaticResource CaptionText}" Margin="0,2,0,0" TextWrapping="Wrap" />
                                 </StackPanel>
                                 <ComboBox Grid.Column="1" VerticalAlignment="Center" ItemsSource="{Binding HardwareModes}" SelectedItem="{Binding HardwareAcceleration}">
                                     <ComboBox.ItemTemplate>
@@ -531,13 +536,13 @@
                             <Grid Margin="0,0,0,12">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="210" />
+                                    <ColumnDefinition Width="195" />
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Grid.Column="0" Margin="0,0,16,0">
                                     <TextBlock Text="{DynamicResource Settings_ConversionPreset}" Style="{StaticResource SectionHeadingText}" />
-                                    <TextBlock Text="{DynamicResource Settings_ConversionPresetDesc}" Style="{StaticResource SecondaryText}" Margin="0,2,0,0" />
+                                    <TextBlock Text="{DynamicResource Settings_ConversionPresetDesc}" Style="{StaticResource SecondaryText}" Margin="0,2,0,0" TextWrapping="Wrap" />
                                 </StackPanel>
-                                <ComboBox Grid.Column="1" ItemsSource="{Binding ConversionPresets}" SelectedItem="{Binding ConversionPreset}" />
+                                <ComboBox Grid.Column="1" VerticalAlignment="Center" ItemsSource="{Binding ConversionPresets}" SelectedItem="{Binding ConversionPreset}" />
                             </Grid>
 
                             <Grid>
@@ -547,7 +552,7 @@
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Grid.Column="0" Margin="0,0,16,0">
                                     <TextBlock Text="{DynamicResource Settings_PreferRemux}" Style="{StaticResource SectionHeadingText}" />
-                                    <TextBlock Text="{DynamicResource Settings_PreferRemuxDesc}" Style="{StaticResource SecondaryText}" Margin="0,2,0,0" />
+                                    <TextBlock Text="{DynamicResource Settings_PreferRemuxDesc}" Style="{StaticResource SecondaryText}" Margin="0,2,0,0" TextWrapping="Wrap" />
                                 </StackPanel>
                                 <CheckBox Grid.Column="1" Style="{StaticResource ToggleSwitchStyle}" IsChecked="{Binding PreferRemuxOverRecode}" />
                             </Grid>
@@ -574,16 +579,21 @@
 
                     <!-- Restore Defaults & down2u Brand Footer -->
                     <Grid Margin="0,6,0,24">
-                        <Button Style="{StaticResource SecondaryButton}" HorizontalAlignment="Left"
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Button Grid.Column="0" Style="{StaticResource SecondaryButton}" HorizontalAlignment="Left" Margin="0,0,12,0"
                                 Command="{Binding RestoreDefaultsCommand}" Content="{DynamicResource Settings_RestoreDefaults}" />
-                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                             <Image Source="pack://application:,,,/Assets/logo-mark.png" Width="22" Height="22"
                                    RenderOptions.BitmapScalingMode="HighQuality" Margin="0,0,8,0" />
                             <TextBlock Text="{Binding AppVersionDisplay}" FontSize="12" FontWeight="SemiBold"
                                        Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
                             <TextBlock Text=" · " FontSize="12" Foreground="{DynamicResource TextTertiaryBrush}" VerticalAlignment="Center" />
                             <TextBlock Text="{DynamicResource App_Slogan}" FontSize="11.5"
-                                       Foreground="{DynamicResource TextTertiaryBrush}" VerticalAlignment="Center" />
+                                       Foreground="{DynamicResource TextTertiaryBrush}" VerticalAlignment="Center"
+                                       TextTrimming="CharacterEllipsis" />
                         </StackPanel>
                     </Grid>
                 </StackPanel>

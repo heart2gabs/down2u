@@ -37,13 +37,15 @@ public sealed partial class DownloadItemViewModel : ObservableObject
     [ObservableProperty] private string? _errorMessage;
     [ObservableProperty] private string? _errorTechnicalDetails;
     [ObservableProperty] private bool _showTechnicalDetails;
+    [ObservableProperty] private bool _isTransitioning;
 
-    public bool CanPause => Status is DownloadStatus.Downloading or DownloadStatus.Queued or DownloadStatus.Analyzing;
-    public bool CanResume => Status is DownloadStatus.Paused;
-    public bool CanCancel => Status is DownloadStatus.Queued or DownloadStatus.Analyzing or DownloadStatus.Downloading or DownloadStatus.Merging or DownloadStatus.Converting or DownloadStatus.Paused;
-    public bool CanRemove => !CanCancel;
-    public bool CanRetry => Status is DownloadStatus.Failed or DownloadStatus.Cancelled;
+    public bool CanPause => !IsTransitioning && Status is DownloadStatus.Downloading or DownloadStatus.Queued or DownloadStatus.Analyzing;
+    public bool CanResume => !IsTransitioning && Status is DownloadStatus.Paused;
+    public bool CanCancel => !IsTransitioning && Status is DownloadStatus.Queued or DownloadStatus.Analyzing or DownloadStatus.Downloading or DownloadStatus.Merging or DownloadStatus.Converting or DownloadStatus.Paused;
+    public bool CanRemove => !IsTransitioning && Status is DownloadStatus.Completed or DownloadStatus.Failed or DownloadStatus.Cancelled;
+    public bool CanRetry => !IsTransitioning && Status is DownloadStatus.Failed or DownloadStatus.Cancelled;
     public bool CanOpenFile => Status == DownloadStatus.Completed && !string.IsNullOrWhiteSpace(OutputFilePath) && File.Exists(OutputFilePath);
+    public bool CanDragOut => CanOpenFile;
     public bool IsIndeterminate => Status is DownloadStatus.Analyzing or DownloadStatus.Merging or DownloadStatus.Converting;
     public bool HasError => Status == DownloadStatus.Failed && !string.IsNullOrWhiteSpace(ErrorMessage);
 
@@ -66,6 +68,7 @@ public sealed partial class DownloadItemViewModel : ObservableObject
         ThumbnailPath = job.LocalThumbnailPath;
         OutputFilePath = job.OutputFilePath;
         Status = job.Status;
+        IsTransitioning = false;
         ProgressPercent = job.ProgressPercent;
         PercentageText = $"{job.ProgressPercent:F0}%";
         SpeedText = job.SpeedBytesPerSecond > 0 ? ByteFormatter.FormatSpeed(job.SpeedBytesPerSecond) : "—";
@@ -86,8 +89,18 @@ public sealed partial class DownloadItemViewModel : ObservableObject
         OnPropertyChanged(nameof(CanRemove));
         OnPropertyChanged(nameof(CanRetry));
         OnPropertyChanged(nameof(CanOpenFile));
+        OnPropertyChanged(nameof(CanDragOut));
         OnPropertyChanged(nameof(IsIndeterminate));
         OnPropertyChanged(nameof(HasError));
+    }
+
+    partial void OnIsTransitioningChanged(bool value)
+    {
+        OnPropertyChanged(nameof(CanPause));
+        OnPropertyChanged(nameof(CanResume));
+        OnPropertyChanged(nameof(CanCancel));
+        OnPropertyChanged(nameof(CanRemove));
+        OnPropertyChanged(nameof(CanRetry));
     }
 
     public void RefreshLocalizedStatus(string? errorKey = null)
@@ -104,9 +117,32 @@ public sealed partial class DownloadItemViewModel : ObservableObject
         }
     }
 
-    [RelayCommand] private Task PauseAsync() => _manager.PauseAsync(Id);
-    [RelayCommand] private Task ResumeAsync() => _manager.ResumeAsync(Id);
-    [RelayCommand] private Task CancelAsync() => _manager.CancelAsync(Id);
+    [RelayCommand]
+    private async Task PauseAsync()
+    {
+        if (!CanPause) return;
+        IsTransitioning = true;
+        StatusText = LocalizationService.Instance["Action_Pausing"];
+        await _manager.PauseAsync(Id);
+    }
+
+    [RelayCommand]
+    private async Task ResumeAsync()
+    {
+        if (!CanResume) return;
+        IsTransitioning = true;
+        await _manager.ResumeAsync(Id);
+    }
+
+    [RelayCommand]
+    private async Task CancelAsync()
+    {
+        if (!CanCancel) return;
+        IsTransitioning = true;
+        StatusText = LocalizationService.Instance["Action_Cancelling"];
+        await _manager.CancelAsync(Id);
+    }
+
     [RelayCommand] private Task RetryAsync() => _manager.RetryAsync(Id);
     [RelayCommand] private void OpenFile() => _shell.OpenFile(OutputFilePath);
     [RelayCommand] private void OpenFolder() => _shell.OpenInExplorer(OutputFilePath);
@@ -118,6 +154,7 @@ public sealed partial class DownloadItemViewModel : ObservableObject
 public sealed partial class DownloadsViewModel : ObservableObject
 {
     private readonly IDownloadManager _manager;
+    private readonly ISettingsService _settingsService;
     private readonly ShellService _shell;
     private readonly Dictionary<string, DownloadItemViewModel> _index = new();
     private bool _sawActiveSincePostActionArmed;
@@ -139,13 +176,17 @@ public sealed partial class DownloadsViewModel : ObservableObject
     [ObservableProperty] private int _pausedCount;
     [ObservableProperty] private int _failedCount;
     [ObservableProperty] private bool _isEmpty = true;
+    [ObservableProperty] private bool _hasPausableItems;
+    [ObservableProperty] private bool _hasResumableItems;
+    [ObservableProperty] private bool _hasClearableItems;
 
     [ObservableProperty] private TaskbarItemProgressState _taskbarProgressState = TaskbarItemProgressState.None;
     [ObservableProperty] private double _taskbarProgressValue;
 
-    public DownloadsViewModel(IDownloadManager manager, ShellService shell)
+    public DownloadsViewModel(IDownloadManager manager, ISettingsService settingsService, ShellService shell)
     {
         _manager = manager;
+        _settingsService = settingsService;
         _shell = shell;
 
         _manager.JobAdded += (_, job) => RunOnUi(() => UpsertItem(job));
@@ -224,6 +265,7 @@ public sealed partial class DownloadsViewModel : ObservableObject
     [RelayCommand] private Task PauseAllAsync() => _manager.PauseAllAsync();
     [RelayCommand] private Task ResumeAllAsync() => _manager.ResumeAllAsync();
     [RelayCommand] private Task ClearCompletedAsync() => _manager.ClearCompletedAsync();
+    [RelayCommand] private void OpenDownloadsFolder() => _shell.OpenDirectory(_settingsService.Current.OutputDirectory);
 
     private void UpsertItem(DownloadJob job)
     {
@@ -257,6 +299,9 @@ public sealed partial class DownloadsViewModel : ObservableObject
         CompletedCount = AllItems.Count(i => i.Status == DownloadStatus.Completed);
         PausedCount = AllItems.Count(i => i.Status == DownloadStatus.Paused);
         FailedCount = AllItems.Count(i => i.Status == DownloadStatus.Failed);
+        HasPausableItems = AllItems.Any(i => i.CanPause);
+        HasResumableItems = PausedCount > 0;
+        HasClearableItems = AllItems.Any(i => i.Status is DownloadStatus.Completed or DownloadStatus.Cancelled);
 
         var query = SearchQuery.Trim();
         var matching = AllItems.Where(item =>

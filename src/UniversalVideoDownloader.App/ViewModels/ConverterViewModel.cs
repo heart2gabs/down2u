@@ -21,6 +21,7 @@ public sealed partial class ConverterItemViewModel : ObservableObject
 
     [ObservableProperty] private string _inputMetadataLine = string.Empty;
     [ObservableProperty] private double _progressPercent;
+    [ObservableProperty] private bool _isIndeterminate;
     [ObservableProperty] private string _statusText = string.Empty;
     [ObservableProperty] private bool _isProcessing;
     [ObservableProperty] private bool _isCompleted;
@@ -30,6 +31,7 @@ public sealed partial class ConverterItemViewModel : ObservableObject
     [ObservableProperty] private string? _errorMessage;
 
     public bool CanOpenOutput => IsCompleted && !string.IsNullOrWhiteSpace(OutputFilePath) && File.Exists(OutputFilePath);
+    public bool CanDragOut => CanOpenOutput;
 
     public ConverterItemViewModel(string inputFilePath)
     {
@@ -55,8 +57,17 @@ public sealed partial class ConverterItemViewModel : ObservableObject
         InputMetadataLine = string.Join(" · ", parts);
     }
 
-    partial void OnIsCompletedChanged(bool value) => OnPropertyChanged(nameof(CanOpenOutput));
-    partial void OnOutputFilePathChanged(string? value) => OnPropertyChanged(nameof(CanOpenOutput));
+    partial void OnIsCompletedChanged(bool value)
+    {
+        OnPropertyChanged(nameof(CanOpenOutput));
+        OnPropertyChanged(nameof(CanDragOut));
+    }
+
+    partial void OnOutputFilePathChanged(string? value)
+    {
+        OnPropertyChanged(nameof(CanOpenOutput));
+        OnPropertyChanged(nameof(CanDragOut));
+    }
 }
 
 public sealed partial class ConverterViewModel : ObservableObject
@@ -64,7 +75,11 @@ public sealed partial class ConverterViewModel : ObservableObject
     private readonly ILocalMediaConverterService _converterService;
     private readonly ISettingsService _settingsService;
     private readonly ShellService _shell;
+    private readonly NotificationService _notifications;
     private CancellationTokenSource? _cts;
+    private Task? _activeBatchTask;
+
+    public event EventHandler? ConversionProgressChanged;
 
     public ObservableCollection<ConverterItemViewModel> Items { get; } = [];
 
@@ -82,32 +97,48 @@ public sealed partial class ConverterViewModel : ObservableObject
     [ObservableProperty] private string _customOutputDirectory = string.Empty;
     [ObservableProperty] private bool _isConverting;
     [ObservableProperty] private bool _hasItems;
+    [ObservableProperty] private int _activeProcessingCount;
+    [ObservableProperty] private double _overallProgressPercent;
+    [ObservableProperty] private bool _isOverallIndeterminate;
+    [ObservableProperty] private string _batchStatusText = string.Empty;
 
     public bool IsCustomSizeSelected => SelectedPreset == LocalConversionPreset.CompressCustomTargetMb;
     public bool IsExtractAudioSelected => SelectedPreset == LocalConversionPreset.ExtractAudio;
     public bool IsAnimatedSelected => SelectedPreset is LocalConversionPreset.ConvertToGif or LocalConversionPreset.ConvertToWebP;
-    public string ConvertButtonText => LocalizationService.Instance.Format("Converter_StartAll", Items.Count);
+    public int PendingCount => Items.Count(i => !i.IsCompleted);
+    public bool CanStartConvert => !IsConverting && PendingCount > 0;
+    public string ConvertButtonText => PendingCount > 0
+        ? LocalizationService.Instance.Format("Converter_StartAll", PendingCount)
+        : LocalizationService.Instance["Converter_AllDone"];
 
     public ConverterViewModel(
         ILocalMediaConverterService converterService,
         ISettingsService settingsService,
-        ShellService shell)
+        ShellService shell,
+        NotificationService notifications)
     {
         _converterService = converterService;
         _settingsService = settingsService;
         _shell = shell;
+        _notifications = notifications;
         CustomOutputDirectory = settingsService.Current.OutputDirectory;
 
-        Items.CollectionChanged += (_, _) =>
-        {
-            HasItems = Items.Count > 0;
-            OnPropertyChanged(nameof(ConvertButtonText));
-        };
+        Items.CollectionChanged += (_, _) => NotifyQueueMetricsChanged();
+        LocalizationService.Instance.LanguageChanged += (_, _) => NotifyQueueMetricsChanged();
+    }
 
-        LocalizationService.Instance.LanguageChanged += (_, _) =>
-        {
-            OnPropertyChanged(nameof(ConvertButtonText));
-        };
+    private void NotifyQueueMetricsChanged()
+    {
+        HasItems = Items.Count > 0;
+        OnPropertyChanged(nameof(PendingCount));
+        OnPropertyChanged(nameof(CanStartConvert));
+        OnPropertyChanged(nameof(ConvertButtonText));
+    }
+
+    partial void OnIsConvertingChanged(bool value)
+    {
+        OnPropertyChanged(nameof(CanStartConvert));
+        ConversionProgressChanged?.Invoke(this, EventArgs.Empty);
     }
 
     partial void OnSelectedPresetChanged(LocalConversionPreset value)
@@ -145,13 +176,10 @@ public sealed partial class ConverterViewModel : ObservableObject
 
     public async Task AddFilesAsync(IEnumerable<string> paths)
     {
+        var expanded = LocalMediaConverterService.ExpandSupportedMediaPaths(paths);
         var added = new List<ConverterItemViewModel>();
-        foreach (var raw in paths)
+        foreach (var full in expanded)
         {
-            if (string.IsNullOrWhiteSpace(raw) || !File.Exists(raw) || !LocalMediaConverterService.IsSupportedMediaFile(raw))
-                continue;
-
-            var full = Path.GetFullPath(raw);
             if (Items.Any(i => string.Equals(i.InputFilePath, full, StringComparison.OrdinalIgnoreCase)))
                 continue;
 
@@ -159,6 +187,8 @@ public sealed partial class ConverterViewModel : ObservableObject
             Items.Add(item);
             added.Add(item);
         }
+
+        NotifyQueueMetricsChanged();
 
         foreach (var item in added)
         {
@@ -185,12 +215,25 @@ public sealed partial class ConverterViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private async Task ConvertAllAsync()
+    private Task ConvertAllAsync()
     {
-        if (IsConverting || Items.Count == 0)
-            return;
+        if (IsConverting)
+            return Task.CompletedTask;
 
+        var pending = Items.Where(i => !i.IsCompleted).ToList();
+        if (pending.Count == 0)
+            return Task.CompletedTask;
+
+        _activeBatchTask = RunBatchConversionAsync(pending);
+        return _activeBatchTask;
+    }
+
+    private async Task RunBatchConversionAsync(List<ConverterItemViewModel> pending)
+    {
         IsConverting = true;
+        ActiveProcessingCount = pending.Count;
+        OverallProgressPercent = 0;
+        IsOverallIndeterminate = true;
         _cts?.Dispose();
         _cts = new CancellationTokenSource();
         var ct = _cts.Token;
@@ -200,20 +243,31 @@ public sealed partial class ConverterViewModel : ObservableObject
         if (!double.TryParse(CustomTargetMbText.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out var customMb) || customMb <= 0)
             customMb = 10.0;
 
+        int completedCount = 0;
+        string? firstOutputPath = null;
+        int total = pending.Count;
+
         try
         {
-            foreach (var item in Items.ToList())
+            for (var index = 0; index < pending.Count; index++)
             {
                 if (ct.IsCancellationRequested)
                     break;
+
+                var item = pending[index];
+                ActiveProcessingCount = total - index;
+                BatchStatusText = loc.Format("Converter_BatchProgress", index + 1, total);
 
                 item.IsProcessing = true;
                 item.IsCompleted = false;
                 item.HasFailed = false;
                 item.ErrorMessage = null;
                 item.OutputSummaryText = string.Empty;
-                item.ProgressPercent = 2;
+                item.IsIndeterminate = true;
+                item.ProgressPercent = 0;
                 item.StatusText = loc["Converter_Processing"];
+                IsOverallIndeterminate = true;
+                ConversionProgressChanged?.Invoke(this, EventArgs.Empty);
 
                 var request = new LocalConversionRequest
                 {
@@ -230,22 +284,41 @@ public sealed partial class ConverterViewModel : ObservableObject
                     DuplicatePolicy = settings.DuplicatePolicy
                 };
 
+                var itemIndex = index;
                 var progress = new Progress<(double Percent, string Status)>(p =>
                 {
-                    item.ProgressPercent = p.Percent;
-                    item.StatusText = p.Status;
+                    if (p.Percent < 0)
+                    {
+                        item.IsIndeterminate = true;
+                        IsOverallIndeterminate = true;
+                    }
+                    else
+                    {
+                        item.IsIndeterminate = false;
+                        item.ProgressPercent = p.Percent;
+                        IsOverallIndeterminate = false;
+                        OverallProgressPercent = Math.Clamp(((itemIndex + p.Percent / 100.0) / total) * 100.0, 1, 99);
+                    }
+
+                    item.StatusText = p.Status is "Status_Analyzing" or "Status_Converting" or "Converter_Done"
+                        ? loc[p.Status]
+                        : p.Status;
+                    ConversionProgressChanged?.Invoke(this, EventArgs.Empty);
                 });
 
                 try
                 {
                     var result = await _converterService.ConvertAsync(request, progress, ct);
                     item.IsProcessing = false;
+                    item.IsIndeterminate = false;
                     if (result.Success && !string.IsNullOrWhiteSpace(result.OutputFilePath))
                     {
                         item.IsCompleted = true;
                         item.ProgressPercent = 100;
                         item.OutputFilePath = result.OutputFilePath;
                         item.StatusText = loc["Converter_Done"];
+                        completedCount++;
+                        firstOutputPath ??= result.OutputFilePath;
 
                         var deltaText = string.Empty;
                         if (result.InputSizeBytes > 0 && result.OutputSizeBytes > 0)
@@ -263,18 +336,31 @@ public sealed partial class ConverterViewModel : ObservableObject
                             ? loc["Error_ConversionFailure"]
                             : loc[result.ErrorResourceKey];
                     }
+                    NotifyQueueMetricsChanged();
                 }
                 catch (OperationCanceledException)
                 {
                     item.IsProcessing = false;
+                    item.IsIndeterminate = false;
                     item.StatusText = loc["Status_Cancelled"];
                     break;
                 }
+            }
+
+            if (!ct.IsCancellationRequested && completedCount > 0)
+            {
+                _notifications.ShowConversionCompleted(completedCount, firstOutputPath);
             }
         }
         finally
         {
             IsConverting = false;
+            ActiveProcessingCount = 0;
+            OverallProgressPercent = 0;
+            IsOverallIndeterminate = false;
+            BatchStatusText = string.Empty;
+            NotifyQueueMetricsChanged();
+            ConversionProgressChanged?.Invoke(this, EventArgs.Empty);
         }
     }
 
@@ -282,6 +368,23 @@ public sealed partial class ConverterViewModel : ObservableObject
     private void CancelConversion()
     {
         try { _cts?.Cancel(); } catch { }
+    }
+
+    public async Task ShutdownAndCleanupAsync()
+    {
+        try { _cts?.Cancel(); } catch { }
+        var task = _activeBatchTask;
+        if (task is not null && !task.IsCompleted)
+        {
+            try
+            {
+                await Task.WhenAny(task, Task.Delay(1500)).ConfigureAwait(false);
+            }
+            catch
+            {
+                // Ensure clean exit
+            }
+        }
     }
 
     [RelayCommand] private void OpenOutputFile(ConverterItemViewModel? item) => _shell.OpenFile(item?.OutputFilePath);

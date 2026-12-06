@@ -301,6 +301,38 @@ public sealed class InfrastructureTests : IDisposable
     }
 
     [Fact]
+    public void LocalMediaConverterService_ExpandsMediaFoldersRejectsUnsupportedAndCleansPartialOutput()
+    {
+        var mediaDir = Path.Combine(_tempDir, "drop-folder");
+        Directory.CreateDirectory(mediaDir);
+
+        var mp4 = Path.Combine(mediaDir, "clip.mp4");
+        var mp3 = Path.Combine(mediaDir, "track.mp3");
+        var pdf = Path.Combine(mediaDir, "manual.pdf");
+        var png = Path.Combine(mediaDir, "image.png");
+        File.WriteAllText(mp4, "fake-video");
+        File.WriteAllText(mp3, "fake-audio");
+        File.WriteAllText(pdf, "fake-pdf");
+        File.WriteAllText(png, "fake-png");
+
+        // Unsupported files alone yield empty
+        Assert.Empty(LocalMediaConverterService.ExpandSupportedMediaPaths([pdf, png]));
+
+        // Dropping folder + duplicate file deduplicates and includes only supported media
+        var expanded = LocalMediaConverterService.ExpandSupportedMediaPaths([mediaDir, mp4, pdf]);
+        Assert.Equal(2, expanded.Count);
+        Assert.Contains(Path.GetFullPath(mp4), expanded, StringComparer.OrdinalIgnoreCase);
+        Assert.Contains(Path.GetFullPath(mp3), expanded, StringComparer.OrdinalIgnoreCase);
+
+        // Partial output cleanup removes cancelled/corrupted output file cleanly
+        var partialOut = Path.Combine(_tempDir, "partial_out.mp4");
+        File.WriteAllText(partialOut, "half-written");
+        Assert.True(File.Exists(partialOut));
+        LocalMediaConverterService.CleanupPartialOutput(partialOut);
+        Assert.False(File.Exists(partialOut));
+    }
+
+    [Fact]
     public void DependencyManager_VerifiesSha256IntegrityAndRejectsInvalidManifests()
     {
         var sampleFile = Path.Combine(_tempDir, "yt-dlp.exe");

@@ -379,10 +379,16 @@
                             <Border x:Name="Indicator" Width="3" Height="18" CornerRadius="1.5"
                                     HorizontalAlignment="Left" Margin="-14,0,0,0"
                                     Background="{DynamicResource AccentBrush}" Opacity="0" />
-                            <ContentPresenter VerticalAlignment="Center" />
+                            <ContentPresenter x:Name="ContentHost" VerticalAlignment="Center" />
                         </Grid>
                     </Border>
                     <ControlTemplate.Triggers>
+                        <DataTrigger Binding="{Binding IsCompactSidebar}" Value="True">
+                            <Setter Property="Margin" Value="8,3" />
+                            <Setter TargetName="Bd" Property="Padding" Value="0" />
+                            <Setter TargetName="Indicator" Property="Margin" Value="0" />
+                            <Setter TargetName="ContentHost" Property="HorizontalAlignment" Value="Center" />
+                        </DataTrigger>
                         <Trigger Property="IsMouseOver" Value="True">
                             <Setter TargetName="Bd" Property="Background" Value="{DynamicResource NavHoverBrush}" />
                             <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
@@ -599,10 +605,12 @@
                             </ToggleButton.Template>
                         </ToggleButton>
 
-                        <ContentPresenter x:Name="ContentSite" IsHitTestVisible="False"
-                                          Content="{TemplateBinding SelectionBoxItem}"
-                                          ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
-                                          Margin="10,0,28,0" VerticalAlignment="Center" HorizontalAlignment="Left" />
+                        <Border Margin="10,0,28,0" ClipToBounds="True" IsHitTestVisible="False">
+                            <ContentPresenter x:Name="ContentSite" IsHitTestVisible="False"
+                                              Content="{TemplateBinding SelectionBoxItem}"
+                                              ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
+                                              VerticalAlignment="Center" HorizontalAlignment="Left" />
+                        </Border>
 
                         <Popup x:Name="Popup" Placement="Bottom" IsOpen="{TemplateBinding IsDropDownOpen}"
                                AllowsTransparency="True" Focusable="False" PopupAnimation="Fade" VerticalOffset="3">
@@ -652,7 +660,7 @@
         </Setter>
     </Style>
 
-    <!-- Slim Modern ProgressBar -->
+    <!-- Slim Modern ProgressBar (supports smooth determinate fill AND animated indeterminate sweep) -->
     <Style TargetType="ProgressBar">
         <Setter Property="Height" Value="4" />
         <Setter Property="Background" Value="{DynamicResource ProgressTrackBrush}" />
@@ -660,11 +668,46 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="ProgressBar">
-                    <Grid x:Name="TemplateRoot" SnapsToDevicePixels="True">
+                    <Grid x:Name="TemplateRoot" SnapsToDevicePixels="True" ClipToBounds="True">
                         <Border x:Name="PART_Track" Background="{TemplateBinding Background}" CornerRadius="2" />
                         <Border x:Name="PART_Indicator" Background="{TemplateBinding Foreground}"
                                 CornerRadius="2" HorizontalAlignment="Left" />
+                        <Border x:Name="IndeterminateBar"
+                                Background="{TemplateBinding Foreground}"
+                                CornerRadius="2"
+                                Visibility="Collapsed">
+                            <Border.OpacityMask>
+                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                    <LinearGradientBrush.RelativeTransform>
+                                        <TranslateTransform X="-0.6" />
+                                    </LinearGradientBrush.RelativeTransform>
+                                    <GradientStop Color="#00000000" Offset="0.0" />
+                                    <GradientStop Color="#FFFFFFFF" Offset="0.14" />
+                                    <GradientStop Color="#FFFFFFFF" Offset="0.40" />
+                                    <GradientStop Color="#00000000" Offset="0.54" />
+                                </LinearGradientBrush>
+                            </Border.OpacityMask>
+                        </Border>
                     </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsIndeterminate" Value="True">
+                            <Setter TargetName="PART_Indicator" Property="Visibility" Value="Collapsed" />
+                            <Setter TargetName="IndeterminateBar" Property="Visibility" Value="Visible" />
+                            <Trigger.EnterActions>
+                                <BeginStoryboard x:Name="IndeterminateSweep">
+                                    <Storyboard RepeatBehavior="Forever">
+                                        <DoubleAnimation Storyboard.TargetName="IndeterminateBar"
+                                                         Storyboard.TargetProperty="(UIElement.OpacityMask).(Brush.RelativeTransform).(TranslateTransform.X)"
+                                                         From="-0.6" To="1.1"
+                                                         Duration="0:0:1.25" />
+                                    </Storyboard>
+                                </BeginStoryboard>
+                            </Trigger.EnterActions>
+                            <Trigger.ExitActions>
+                                <StopStoryboard BeginStoryboardName="IndeterminateSweep" />
+                            </Trigger.ExitActions>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
                 </ControlTemplate>
             </Setter.Value>
         </Setter>

@@ -34,7 +34,8 @@
     </UserControl.Resources>
 
     <Grid>
-        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="44,24,44,36">
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="36,24,36,36"
+                      IsEnabled="{Binding IsPlatformsDialogOpen, Converter={StaticResource InverseBool}}">
             <StackPanel MaxWidth="820" HorizontalAlignment="Stretch">
 
                 <!-- Header -->
@@ -74,10 +75,10 @@
                             </Grid>
 
                             <!-- High-Contrast Monochrome Primary CTA -->
-                            <Button Grid.Column="1" Margin="14,0,0,0" Height="46" MinWidth="156"
+                            <Button Grid.Column="1" Margin="14,0,0,0" Height="46" MinWidth="148"
                                     Style="{StaticResource PrimaryButton}"
                                     Command="{Binding AnalyzeCommand}"
-                                    IsEnabled="{Binding IsAnalyzing, Converter={StaticResource InverseBool}}"
+                                    IsEnabled="{Binding CanAnalyze}"
                                     AutomationProperties.Name="{DynamicResource Home_Analyze}">
                                 <TextBlock Text="{DynamicResource Home_Analyze}"
                                            Foreground="{DynamicResource PrimaryCtaFgBrush}"
@@ -91,6 +92,7 @@
                             <Button Style="{StaticResource GhostButton}" HorizontalAlignment="Left"
                                     Padding="4,3" MinHeight="28"
                                     Command="{Binding PasteAndOptionallyAnalyzeCommand}"
+                                    ToolTip="{DynamicResource Home_CtrlVTooltip}"
                                     AutomationProperties.Name="{DynamicResource Home_Paste}">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <Border Background="{DynamicResource ControlFillBrush}"
@@ -117,6 +119,7 @@
                             <Button HorizontalAlignment="Right"
                                     Padding="11,5" MinHeight="30"
                                     Command="{Binding ToggleBatchPanelCommand}"
+                                    ToolTip="{DynamicResource Home_BatchTooltip}"
                                     AutomationProperties.Name="{DynamicResource Home_BatchToggle}">
                                 <Button.Style>
                                     <Style TargetType="Button" BasedOn="{StaticResource SecondaryButton}">
@@ -143,22 +146,27 @@
                     </StackPanel>
                 </Border>
 
-                <!-- Analysis Progress Bar -->
+                <!-- Analysis Progress Bar with Cancel Action -->
                 <StackPanel Margin="2,12,2,0" Visibility="{Binding IsAnalyzing, Converter={StaticResource BoolToVis}}">
                     <ProgressBar IsIndeterminate="True" Height="3" />
-                    <TextBlock Text="{DynamicResource Home_Analyzing}" Style="{StaticResource CaptionText}" Margin="0,6,0,0" />
+                    <Grid Margin="0,6,0,0">
+                        <TextBlock Text="{DynamicResource Home_Analyzing}" Style="{StaticResource CaptionText}" VerticalAlignment="Center" />
+                        <Button Style="{StaticResource GhostButton}" HorizontalAlignment="Right" Padding="8,2" MinHeight="22"
+                                Command="{Binding CancelAnalysisCommand}"
+                                Content="{DynamicResource Home_CancelAnalysis}" />
+                    </Grid>
                 </StackPanel>
 
                 <!-- Sleek Platform Icon Strip + "+ 1.700 sites compatíveis" -->
                 <WrapPanel Margin="0,22,0,0" VerticalAlignment="Center">
                     <!-- YouTube -->
-                    <Button Style="{StaticResource PlatformTileButton}" ToolTip="YouTube" Command="{Binding TogglePlatformsDialogCommand}">
-                        <Border Width="20" Height="15" CornerRadius="4" Background="#3B82F6">
+                    <Button Style="{StaticResource PlatformTileButton}" Margin="0,0,10,8" ToolTip="YouTube" Command="{Binding TogglePlatformsDialogCommand}">
+                        <Border Width="20" Height="15" CornerRadius="4" Background="#EF4444">
                             <Path Data="M 0,0 L 6,3.5 L 0,7 Z" Fill="White" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="1,0,0,0" />
                         </Border>
                     </Button>
                     <!-- Instagram -->
-                    <Button Style="{StaticResource PlatformTileButton}" ToolTip="Instagram" Command="{Binding TogglePlatformsDialogCommand}">
+                    <Button Style="{StaticResource PlatformTileButton}" Margin="0,0,10,8" ToolTip="Instagram" Command="{Binding TogglePlatformsDialogCommand}">
                         <Grid Width="16" Height="16">
                             <Border BorderBrush="#E15A97" BorderThickness="1.6" CornerRadius="4.5" />
                             <Ellipse Width="6.5" Height="6.5" Stroke="#E15A97" StrokeThickness="1.5" />
@@ -166,34 +174,39 @@
                         </Grid>
                     </Button>
                     <!-- TikTok -->
-                    <Button Style="{StaticResource PlatformTileButton}" ToolTip="TikTok" Command="{Binding TogglePlatformsDialogCommand}">
+                    <Button Style="{StaticResource PlatformTileButton}" Margin="0,0,10,8" ToolTip="TikTok" Command="{Binding TogglePlatformsDialogCommand}">
                         <Path Data="M 9,1 V 10.5 A 3,3 0 1 1 6,7.5 V 9.2 A 1.4,1.4 0 1 0 7.4,10.5 V 1 H 9.5 C 9.8,3 11.2,4.2 13,4.4 V 6.2 C 11.5,6.1 10.2,5.4 9,4.4 Z"
                               Fill="{DynamicResource TextPrimaryBrush}" Width="14" Height="15" Stretch="Uniform" />
                     </Button>
                     <!-- Facebook -->
-                    <Button Style="{StaticResource PlatformTileButton}" ToolTip="Facebook" Command="{Binding TogglePlatformsDialogCommand}">
+                    <Button Style="{StaticResource PlatformTileButton}" Margin="0,0,10,8" ToolTip="Facebook" Command="{Binding TogglePlatformsDialogCommand}">
                         <TextBlock Text="f" FontSize="17" FontWeight="Bold" Foreground="#4F8EF7" Margin="0,-1,0,0" />
                     </Button>
                     <!-- X (Twitter) -->
-                    <Button Style="{StaticResource PlatformTileButton}" ToolTip="X (Twitter)" Command="{Binding TogglePlatformsDialogCommand}">
+                    <Button Style="{StaticResource PlatformTileButton}" Margin="0,0,10,8" ToolTip="X (Twitter)" Command="{Binding TogglePlatformsDialogCommand}">
                         <Path Data="M 1,1 L 6.2,7.8 L 1.2,13.5 H 3 L 7,8.9 L 10.6,13.5 H 14 L 8.5,6.3 L 13.2,1 H 11.4 L 7.7,5.2 L 4.4,1 Z"
                               Fill="{DynamicResource TextPrimaryBrush}" Width="14" Height="14" Stretch="Uniform" />
                     </Button>
                     <!-- Reddit -->
-                    <Button Style="{StaticResource PlatformTileButton}" ToolTip="Reddit" Command="{Binding TogglePlatformsDialogCommand}">
-                        <Ellipse Width="10" Height="10" Fill="#F97316" />
+                    <Button Style="{StaticResource PlatformTileButton}" Margin="0,0,10,8" ToolTip="Reddit" Command="{Binding TogglePlatformsDialogCommand}">
+                        <Grid Width="18" Height="18">
+                            <Ellipse Width="18" Height="18" Fill="#FF4500" />
+                            <TextBlock Text="r/" FontSize="9.5" FontWeight="Bold" Foreground="White"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,-0.5,0,0" />
+                        </Grid>
                     </Button>
                     <!-- Pinterest -->
-                    <Button Style="{StaticResource PlatformTileButton}" ToolTip="Pinterest" Command="{Binding TogglePlatformsDialogCommand}">
+                    <Button Style="{StaticResource PlatformTileButton}" Margin="0,0,10,8" ToolTip="Pinterest" Command="{Binding TogglePlatformsDialogCommand}">
                         <TextBlock Text="p" FontSize="17" FontWeight="Bold" Foreground="#EF4444" Margin="0,-2,0,0" />
                     </Button>
                     <!-- Vimeo -->
-                    <Button Style="{StaticResource PlatformTileButton}" ToolTip="Vimeo" Command="{Binding TogglePlatformsDialogCommand}">
+                    <Button Style="{StaticResource PlatformTileButton}" Margin="0,0,10,8" ToolTip="Vimeo" Command="{Binding TogglePlatformsDialogCommand}">
                         <TextBlock Text="v" FontSize="16" FontWeight="Bold" Foreground="#38BDF8" Margin="0,-1,0,0" />
                     </Button>
 
-                    <Button Style="{StaticResource GhostButton}" Margin="6,0,0,0" Padding="8,6" VerticalAlignment="Center"
-                            Command="{Binding TogglePlatformsDialogCommand}">
+                    <Button Style="{StaticResource GhostButton}" Margin="4,0,0,8" Padding="8,6" VerticalAlignment="Center"
+                            Command="{Binding TogglePlatformsDialogCommand}"
+                            ToolTip="{DynamicResource Home_ViewPlatforms}">
                         <TextBlock Text="{DynamicResource Home_MoreSites}" FontSize="12.5"
                                    Foreground="{DynamicResource TextSecondaryBrush}" />
                     </Button>
@@ -209,22 +222,17 @@
                                        HorizontalAlignment="Right" VerticalAlignment="Center" />
                         </Grid>
 
-                        <TextBox Text="{Binding BatchUrlsText, UpdateSourceTrigger=PropertyChanged}"
+                        <TextBox x:Name="BatchUrlsTextBox"
+                                 Text="{Binding BatchUrlsText, UpdateSourceTrigger=PropertyChanged}"
                                  Tag="{DynamicResource Home_BatchPlaceholder}"
                                  AcceptsReturn="True" TextWrapping="NoWrap"
                                  VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Top"
                                  MinHeight="96" MaxHeight="180" Padding="12,10"
+                                 PreviewKeyDown="BatchUrlsTextBox_OnPreviewKeyDown"
                                  AutomationProperties.Name="{DynamicResource Home_BatchPlaceholder}" />
 
-                        <Grid Margin="0,12,0,0">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-
-                            <Button Grid.Column="0" Style="{StaticResource SecondaryButton}"
+                        <WrapPanel Margin="0,12,0,0" VerticalAlignment="Center">
+                            <Button Style="{StaticResource SecondaryButton}" Margin="0,0,8,6"
                                     Command="{Binding ImportBatchFileCommand}">
                                 <StackPanel Orientation="Horizontal">
                                     <TextBlock Text="&#xE8E5;" Style="{StaticResource GlyphIcon}" FontSize="13" Margin="0,0,6,0" />
@@ -232,7 +240,7 @@
                                 </StackPanel>
                             </Button>
 
-                            <ComboBox Grid.Column="1" Margin="8,0,0,0" MinWidth="156"
+                            <ComboBox Margin="0,0,10,6" MinWidth="156"
                                       SelectedItem="{Binding BatchMode}">
                                 <ComboBox.ItemsSource>
                                     <x:Array Type="{x:Type enums:DownloadMode}" xmlns:enums="clr-namespace:UniversalVideoDownloader.Core.Enums;assembly=UniversalVideoDownloader.Core">
@@ -248,12 +256,12 @@
                                 </ComboBox.ItemTemplate>
                             </ComboBox>
 
-                            <Button Grid.Column="3" Style="{StaticResource PrimaryButton}"
+                            <Button Style="{StaticResource PrimaryButton}" Margin="0,0,0,6"
                                     Command="{Binding EnqueueBatchCommand}"
-                                    IsEnabled="{Binding BatchValidCount, Converter={StaticResource IntGtZeroToBool}}">
+                                    IsEnabled="{Binding CanEnqueueBatch}">
                                 <TextBlock Text="{DynamicResource Home_BatchEnqueue}" Foreground="{DynamicResource PrimaryCtaFgBrush}" />
                             </Button>
-                        </Grid>
+                        </WrapPanel>
                     </StackPanel>
                 </Border>
 
@@ -343,14 +351,19 @@
                                 BorderBrush="{DynamicResource SuccessBrush}" BorderThickness="1"
                                 Visibility="{Binding HasDuplicateWarning, Converter={StaticResource BoolToVis}}">
                             <Grid>
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,10,0">
                                     <TextBlock Text="&#xE73E;" Style="{StaticResource GlyphIcon}" FontSize="12"
                                                Foreground="{DynamicResource SuccessBrush}" Margin="0,0,8,0" />
                                     <TextBlock Text="{Binding DuplicateWarningText}" FontSize="12.5" FontWeight="SemiBold"
-                                               Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
+                                               Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"
+                                               TextTrimming="CharacterEllipsis" />
                                 </StackPanel>
 
-                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right">
                                     <Button Style="{StaticResource GhostButton}" Padding="9,3" MinHeight="24"
                                             Visibility="{Binding DuplicateFileExists, Converter={StaticResource BoolToVis}}"
                                             Command="{Binding OpenDuplicateFileCommand}"
@@ -438,9 +451,9 @@
                         <!-- Divider -->
                         <Border Height="1" Background="{DynamicResource HairlineBorderBrush}" Margin="0,16,0,14" />
 
-                        <!-- Output Mode Switcher + Contextual Clip / Trim Toggle -->
-                        <Grid Margin="0,0,0,14">
-                            <Border Background="{DynamicResource InputFillBrush}" CornerRadius="7" Padding="3" HorizontalAlignment="Left">
+                        <!-- Output Mode Switcher + Contextual Clip / Trim Toggle (responsive wrap) -->
+                        <WrapPanel Margin="0,0,0,10" VerticalAlignment="Center">
+                            <Border Background="{DynamicResource InputFillBrush}" CornerRadius="7" Padding="3" Margin="0,0,10,6">
                                 <StackPanel Orientation="Horizontal">
                                     <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="OutputMode"
                                                  IsChecked="{Binding IsQuickMode, Mode=OneWay}"
@@ -462,9 +475,10 @@
                             </Border>
 
                             <!-- Clip / Trim Pill Button -->
-                            <Button HorizontalAlignment="Right" Padding="11,5" MinHeight="32"
+                            <Button Padding="11,5" MinHeight="32" Margin="0,0,0,6"
                                     Visibility="{Binding CanUseClip, Converter={StaticResource BoolToVis}}"
-                                    Command="{Binding ToggleClipPanelCommand}">
+                                    Command="{Binding ToggleClipPanelCommand}"
+                                    ToolTip="{DynamicResource Home_ClipTooltip}">
                                 <Button.Style>
                                     <Style TargetType="Button" BasedOn="{StaticResource SecondaryButton}">
                                         <Setter Property="FontSize" Value="12" />
@@ -490,7 +504,7 @@
                                     </Border>
                                 </StackPanel>
                             </Button>
-                        </Grid>
+                        </WrapPanel>
 
                         <!-- Expandable Clip / Trim & Chapters Panel -->
                         <Border Margin="0,0,0,14" Padding="12" CornerRadius="8"
@@ -500,8 +514,8 @@
                             <StackPanel>
                                 <Grid>
                                     <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="136" />
-                                        <ColumnDefinition Width="136" />
+                                        <ColumnDefinition Width="126" />
+                                        <ColumnDefinition Width="126" />
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
@@ -509,12 +523,14 @@
                                     <StackPanel Grid.Column="0" Margin="0,0,10,0">
                                         <TextBlock Text="{DynamicResource Preview_ClipStart}" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
                                         <TextBox Text="{Binding ClipStartText, UpdateSourceTrigger=PropertyChanged}"
+                                                 KeyDown="ClipInput_OnKeyDown"
                                                  Tag="00:00:00" MinHeight="32" Padding="10,4" />
                                     </StackPanel>
 
                                     <StackPanel Grid.Column="1" Margin="0,0,12,0">
                                         <TextBlock Text="{DynamicResource Preview_ClipEnd}" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
                                         <TextBox Text="{Binding ClipEndText, UpdateSourceTrigger=PropertyChanged}"
+                                                 KeyDown="ClipInput_OnKeyDown"
                                                  Tag="00:01:30" MinHeight="32" Padding="10,4" />
                                     </StackPanel>
 
@@ -664,8 +680,10 @@
                                 <TextBlock Text="{DynamicResource Preview_ThumbnailOnly}" Style="{StaticResource CaptionText}"
                                            Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,6,0" />
                                 <Button Style="{StaticResource SecondaryButton}" Padding="8,2" MinHeight="24" FontSize="11"
+                                        ToolTip="{DynamicResource Home_QuickExtraTooltip}"
                                         Command="{Binding DownloadThumbnailOnlyCommand}" CommandParameter="Jpg" Content="JPG" />
                                 <Button Style="{StaticResource SecondaryButton}" Padding="8,2" MinHeight="24" FontSize="11" Margin="4,0,0,0"
+                                        ToolTip="{DynamicResource Home_QuickExtraTooltip}"
                                         Command="{Binding DownloadThumbnailOnlyCommand}" CommandParameter="Png" Content="PNG" />
                             </StackPanel>
 
@@ -674,10 +692,13 @@
                                 <TextBlock Text="{DynamicResource Preview_SubtitlesOnly}" Style="{StaticResource CaptionText}"
                                            Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,6,0" />
                                 <Button Style="{StaticResource SecondaryButton}" Padding="8,2" MinHeight="24" FontSize="11"
+                                        ToolTip="{DynamicResource Home_QuickExtraTooltip}"
                                         Command="{Binding DownloadSubtitlesOnlyCommand}" CommandParameter="Srt" Content="SRT" />
                                 <Button Style="{StaticResource SecondaryButton}" Padding="8,2" MinHeight="24" FontSize="11" Margin="4,0,0,0"
+                                        ToolTip="{DynamicResource Home_QuickExtraTooltip}"
                                         Command="{Binding DownloadSubtitlesOnlyCommand}" CommandParameter="Vtt" Content="VTT" />
                                 <Button Style="{StaticResource SecondaryButton}" Padding="8,2" MinHeight="24" FontSize="11" Margin="4,0,0,0"
+                                        ToolTip="{DynamicResource Home_QuickExtraTooltip}"
                                         Command="{Binding DownloadSubtitlesOnlyCommand}" CommandParameter="Txt" Content="TXT" />
                             </StackPanel>
                         </WrapPanel>
@@ -696,7 +717,7 @@
                         <TextBlock Margin="2,8,0,0" Text="{Binding ConversionNotice}" Style="{StaticResource CaptionText}"
                                    Visibility="{Binding RequiresConversion, Converter={StaticResource InverseBoolToVis}}" />
 
-                        <!-- Output Folder & Download CTA Row -->
+                        <!-- Output Folder & Download CTA Row (Grid prevents clipping Alterar on long paths) -->
                         <Grid Margin="0,16,0,0">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
@@ -704,26 +725,39 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
 
-                            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                                <TextBlock Text="&#xE8B7;" Style="{StaticResource GlyphIcon}" FontSize="13"
+                            <Grid Grid.Column="0" VerticalAlignment="Center" Margin="0,0,10,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="&#xE8B7;" Style="{StaticResource GlyphIcon}" FontSize="13"
                                            Foreground="{DynamicResource TextTertiaryBrush}" Margin="0,0,6,0" />
-                                <TextBlock Text="{Binding OutputDirectory}" Style="{StaticResource CaptionText}"
-                                           MaxWidth="360" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                                <TextBlock Grid.Column="1" Text="{Binding OutputDirectory}" Style="{StaticResource CaptionText}"
+                                           TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
                                            ToolTip="{Binding OutputDirectory}" />
-                                <Button Style="{StaticResource GhostButton}" Margin="6,0,0,0" Padding="6,2" MinHeight="24"
+                                <Button Grid.Column="2" Style="{StaticResource GhostButton}" Margin="6,0,0,0" Padding="6,2" MinHeight="24"
                                         Command="{Binding BrowseOutputDirectoryCommand}"
                                         Content="{DynamicResource Preview_Change}" />
-                            </StackPanel>
+                                <Button Grid.Column="3" Style="{StaticResource GhostButton}" Margin="2,0,0,0" Padding="6,2" MinHeight="24"
+                                        Command="{Binding OpenOutputDirectoryCommand}"
+                                        ToolTip="{DynamicResource Downloads_OpenDownloadsFolder}"
+                                        AutomationProperties.Name="{DynamicResource Downloads_OpenDownloadsFolder}">
+                                    <TextBlock Text="&#xE838;" Style="{StaticResource GlyphIcon}" FontSize="12" />
+                                </Button>
+                            </Grid>
 
                             <Button Grid.Column="1" Style="{StaticResource SecondaryButton}" Margin="8,0,0,0"
                                     Command="{Binding ClearAnalysisCommand}" Content="{DynamicResource Preview_Clear}" />
 
                             <Button Grid.Column="2" Style="{StaticResource PrimaryButton}" Margin="8,0,0,0" MinWidth="142"
-                                    Command="{Binding StartDownloadCommand}">
+                                    Command="{Binding StartDownloadCommand}"
+                                    IsEnabled="{Binding CanStartDownload}">
                                 <StackPanel Orientation="Horizontal">
                                     <TextBlock Text="&#xE896;" Style="{StaticResource GlyphIcon}" FontSize="13"
                                                Foreground="{DynamicResource PrimaryCtaFgBrush}" Margin="0,0,7,0" />
-                                    <TextBlock Text="{DynamicResource Preview_DownloadNow}"
+                                    <TextBlock Text="{Binding DownloadButtonText}"
                                                Foreground="{DynamicResource PrimaryCtaFgBrush}" VerticalAlignment="Center" />
                                 </StackPanel>
                             </Button>
@@ -758,10 +792,20 @@
                                   Visibility="{Binding HasRecentDownloads, Converter={StaticResource BoolToVis}}">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
-                                <Border Style="{StaticResource SurfacePanel}" Padding="16,13" Margin="0,0,0,12"
+                                <Border Padding="16,13" Margin="0,0,0,12"
                                         svc:FileDragOutHelper.FilePath="{Binding FilePath}"
-                                        ToolTip="{DynamicResource DragOut_Tooltip}"
+                                        ToolTipService.InitialShowDelay="700"
+                                        MouseLeftButtonDown="RecentItem_OnMouseLeftButtonDown"
                                         Tag="{Binding DataContext, RelativeSource={RelativeSource AncestorType=UserControl}}">
+                                    <Border.Style>
+                                        <Style TargetType="Border" BasedOn="{StaticResource SurfacePanel}">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding CanDragOut}" Value="True">
+                                                    <Setter Property="ToolTip" Value="{DynamicResource DragOut_Tooltip}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
                                     <Border.ContextMenu>
                                         <ContextMenu>
                                             <MenuItem Header="{DynamicResource Action_OpenFile}"
@@ -791,6 +835,8 @@
                                             <ColumnDefinition Width="Auto" />
                                             <ColumnDefinition Width="Auto" />
                                             <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
 
                                         <!-- Thumbnail -->
@@ -799,7 +845,7 @@
                                                 BorderBrush="{DynamicResource HairlineBorderBrush}" BorderThickness="1"
                                                 HorizontalAlignment="Left" ClipToBounds="True">
                                             <Grid>
-                                                <Border Width="18" Height="13" CornerRadius="3" Background="#3B82F6" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                <Border Width="18" Height="13" CornerRadius="3" Background="#EF4444" HorizontalAlignment="Center" VerticalAlignment="Center">
                                                     <Path Data="M 0,0 L 5,3 L 0,6 Z" Fill="White" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="1,0,0,0" />
                                                 </Border>
                                                 <Image Source="{Binding ThumbnailPath, Converter={StaticResource FilePathToImg}}"
@@ -813,16 +859,34 @@
                                                        Foreground="{DynamicResource TextPrimaryBrush}"
                                                        TextTrimming="CharacterEllipsis" ToolTip="{Binding Title}" />
                                             <TextBlock Text="{Binding MetadataLine}" Style="{StaticResource CaptionText}"
-                                                       Margin="0,2,0,0" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                                       Margin="0,2,0,0" Foreground="{DynamicResource TextSecondaryBrush}"
+                                                       TextTrimming="CharacterEllipsis" />
                                         </StackPanel>
 
                                         <!-- Status -->
                                         <TextBlock Grid.Column="2" Text="{Binding StatusText}" FontSize="12.5" FontWeight="Medium"
                                                    Foreground="{Binding Status, Converter={StaticResource StatusToBrush}}"
-                                                   VerticalAlignment="Center" Margin="0,0,10,0" />
+                                                   VerticalAlignment="Center" Margin="0,0,8,0" />
+
+                                        <!-- Direct Open File Button -->
+                                        <Button Grid.Column="3" Style="{StaticResource GhostButton}" Padding="7,4" MinHeight="28" Margin="0,0,2,0"
+                                                Visibility="{Binding CanOpenFile, Converter={StaticResource BoolToVis}}"
+                                                Command="{Binding DataContext.OpenRecentFileCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                CommandParameter="{Binding}"
+                                                ToolTip="{DynamicResource Action_OpenFile}" AutomationProperties.Name="{DynamicResource Action_OpenFile}">
+                                            <TextBlock Text="&#xE8A7;" Style="{StaticResource GlyphIcon}" FontSize="13" />
+                                        </Button>
+
+                                        <!-- Direct Open Folder Button -->
+                                        <Button Grid.Column="4" Style="{StaticResource GhostButton}" Padding="7,4" MinHeight="28" Margin="0,0,2,0"
+                                                Command="{Binding DataContext.OpenRecentFolderCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                CommandParameter="{Binding}"
+                                                ToolTip="{DynamicResource Action_OpenFolder}" AutomationProperties.Name="{DynamicResource Action_OpenFolder}">
+                                            <TextBlock Text="&#xE838;" Style="{StaticResource GlyphIcon}" FontSize="13" />
+                                        </Button>
 
                                         <!-- Individual Remove Button -->
-                                        <Button Grid.Column="3" Style="{StaticResource DangerGhostButton}" Padding="7,4" MinHeight="28" Margin="0,0,2,0"
+                                        <Button Grid.Column="5" Style="{StaticResource DangerGhostButton}" Padding="7,4" MinHeight="28" Margin="0,0,2,0"
                                                 Command="{Binding DataContext.RemoveRecentCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                 CommandParameter="{Binding}"
                                                 ToolTip="{DynamicResource Action_Remove}" AutomationProperties.Name="{DynamicResource Action_Remove}">
@@ -830,9 +894,9 @@
                                         </Button>
 
                                         <!-- Overflow Menu Button (...) -->
-                                        <Button Grid.Column="4" Style="{StaticResource GhostButton}" Padding="7,4" MinHeight="28"
+                                        <Button Grid.Column="6" Style="{StaticResource GhostButton}" Padding="7,4" MinHeight="28"
                                                 Click="RecentOverflowButton_OnClick"
-                                                ToolTip="{DynamicResource Action_OpenFolder}">
+                                                ToolTip="{DynamicResource Action_MoreOptions}" AutomationProperties.Name="{DynamicResource Action_MoreOptions}">
                                             <TextBlock Text="&#xE712;" Style="{StaticResource GlyphIcon}" FontSize="14" />
                                         </Button>
                                     </Grid>
@@ -847,6 +911,8 @@
 
         <!-- Clean Inline Modal Overlay: Verified Platform Compatibility Matrix -->
         <Grid Background="{DynamicResource OverlayBackdropBrush}"
+              KeyboardNavigation.TabNavigation="Cycle"
+              MouseLeftButtonDown="PlatformsBackdrop_OnMouseLeftButtonDown"
               Visibility="{Binding IsPlatformsDialogOpen, Converter={StaticResource BoolToVis}}">
             <Border Style="{StaticResource SurfacePanel}" Background="{DynamicResource SurfaceElevatedBrush}"
                     MaxWidth="680" MaxHeight="540" Margin="32" Padding="20">

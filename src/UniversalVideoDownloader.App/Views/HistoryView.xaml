@@ -5,7 +5,7 @@
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:svc="clr-namespace:UniversalVideoDownloader.App.Services"
              mc:Ignorable="d">
-    <Grid Margin="44,24,44,28">
+    <Grid Margin="36,24,36,28">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -13,38 +13,32 @@
         </Grid.RowDefinitions>
 
         <!-- Header -->
-        <Grid Grid.Row="0" Margin="0,0,0,20">
+        <Grid Grid.Row="0" Margin="0,0,0,18">
             <TextBlock Text="{DynamicResource History_Title}" Style="{StaticResource PageTitleText}" VerticalAlignment="Center" />
             <Button Style="{StaticResource GhostButton}" HorizontalAlignment="Right" Padding="12,7"
+                    IsEnabled="{Binding HasEntries}"
                     Command="{Binding ClearHistoryCommand}" Content="{DynamicResource History_ClearAll}" />
         </Grid>
 
-        <!-- Search + Filters + Sort -->
-        <Grid Grid.Row="1" Margin="0,0,0,18">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="192" />
-                <ColumnDefinition Width="166" />
-                <ColumnDefinition Width="158" />
-            </Grid.ColumnDefinitions>
-
-            <TextBox x:Name="SearchBox" Grid.Column="0"
+        <!-- Search + Filters + Sort (responsive wrap keeps Search usable at all widths) -->
+        <WrapPanel Grid.Row="1" Margin="0,0,0,12" VerticalAlignment="Center">
+            <TextBox x:Name="SearchBox" Width="240" MinHeight="34" Margin="0,0,10,8"
                      Text="{Binding SearchQuery, UpdateSourceTrigger=PropertyChanged}"
                      Tag="{DynamicResource History_SearchPlaceholder}"
                      AutomationProperties.Name="{DynamicResource History_SearchPlaceholder}" />
 
-            <ComboBox Grid.Column="1" Margin="12,0,0,0"
+            <ComboBox Width="178" Margin="0,0,10,8"
                       ItemsSource="{Binding PlatformOptions}" SelectedItem="{Binding SelectedPlatform}"
                       DisplayMemberPath="Label" />
 
-            <ComboBox Grid.Column="2" Margin="12,0,0,0"
+            <ComboBox Width="154" Margin="0,0,10,8"
                       ItemsSource="{Binding FormatOptions}" SelectedItem="{Binding SelectedFormat}"
                       DisplayMemberPath="Label" />
 
-            <ComboBox Grid.Column="3" Margin="12,0,0,0"
+            <ComboBox Width="152" Margin="0,0,0,8"
                       ItemsSource="{Binding SortOptions}" SelectedItem="{Binding SelectedSort}"
                       DisplayMemberPath="Label" />
-        </Grid>
+        </WrapPanel>
 
         <!-- Empty State -->
         <StackPanel Grid.Row="2" VerticalAlignment="Center" HorizontalAlignment="Center"
@@ -82,9 +76,19 @@
 
             <ListBox.ItemTemplate>
                 <DataTemplate>
-                    <Border Style="{StaticResource SurfacePanel}" Padding="16,13"
+                    <Border Padding="16,13"
                             svc:FileDragOutHelper.FilePath="{Binding FilePath}"
-                            ToolTip="{DynamicResource DragOut_Tooltip}">
+                            ToolTipService.InitialShowDelay="700"
+                            MouseLeftButtonDown="HistoryItem_OnMouseLeftButtonDown">
+                        <Border.Style>
+                            <Style TargetType="Border" BasedOn="{StaticResource SurfacePanel}">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding CanDragOut}" Value="True">
+                                        <Setter Property="ToolTip" Value="{DynamicResource DragOut_Tooltip}" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
                         <Border.ContextMenu>
                             <ContextMenu>
                                 <MenuItem Header="{DynamicResource Action_OpenFile}"
@@ -157,7 +161,7 @@
                                         CommandParameter="{Binding}"
                                         IsEnabled="{Binding FileExists}"
                                         ToolTip="{DynamicResource Action_OpenFile}">
-                                    <TextBlock Text="&#xE768;" Style="{StaticResource GlyphIcon}" FontSize="13" />
+                                    <TextBlock Text="&#xE8A7;" Style="{StaticResource GlyphIcon}" FontSize="13" />
                                 </Button>
                                 <Button Style="{StaticResource GhostButton}"
                                         Command="{Binding DataContext.OpenFolderCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"

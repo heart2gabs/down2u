@@ -9,6 +9,10 @@ namespace UniversalVideoDownloader.App.Services;
 public sealed class ShellService
 {
     private readonly ClipboardMonitorService _clipboardMonitor;
+    private DateTime _lastOpenFileUtc = DateTime.MinValue;
+    private string? _lastOpenFilePath;
+    private DateTime _lastOpenFolderUtc = DateTime.MinValue;
+    private string? _lastOpenFolderPath;
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     private static extern int SHParseDisplayName(string pszName, IntPtr pbc, out IntPtr ppidl, uint sfgaoIn, out uint psfgaoOut);
@@ -55,6 +59,15 @@ public sealed class ShellService
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
             return;
 
+        var now = DateTime.UtcNow;
+        if (string.Equals(_lastOpenFilePath, path, StringComparison.OrdinalIgnoreCase) &&
+            (now - _lastOpenFileUtc).TotalMilliseconds < 450)
+        {
+            return;
+        }
+        _lastOpenFilePath = path;
+        _lastOpenFileUtc = now;
+
         try
         {
             Process.Start(new ProcessStartInfo
@@ -69,10 +82,38 @@ public sealed class ShellService
         }
     }
 
+    public void OpenDirectory(string? directoryPath)
+    {
+        if (string.IsNullOrWhiteSpace(directoryPath))
+            return;
+
+        try
+        {
+            var fullPath = Path.GetFullPath(directoryPath);
+            if (!Directory.Exists(fullPath))
+                Directory.CreateDirectory(fullPath);
+
+            OpenInExplorer(fullPath);
+        }
+        catch
+        {
+            // Ignore directory creation/shell failure
+        }
+    }
+
     public void OpenInExplorer(string? fileOrFolderPath)
     {
         if (string.IsNullOrWhiteSpace(fileOrFolderPath))
             return;
+
+        var now = DateTime.UtcNow;
+        if (string.Equals(_lastOpenFolderPath, fileOrFolderPath, StringComparison.OrdinalIgnoreCase) &&
+            (now - _lastOpenFolderUtc).TotalMilliseconds < 450)
+        {
+            return;
+        }
+        _lastOpenFolderPath = fileOrFolderPath;
+        _lastOpenFolderUtc = now;
 
         try
         {
