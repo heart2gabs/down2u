@@ -4,6 +4,19 @@ All notable changes to **down2u** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.2] - 2026-12-06
+
+### Fixed — Companion Extension (`down2u Companion` v2.0.2 — Chromium & Firefox)
+- **Floating Button Click Regression**: Delayed `setPointerCapture` until the pointer actually moves ≥ 6 px (drag threshold), fixing the v2.0.0 regression where `pointerdown` capture swallowed `click` events on the floating **Baixar** pill and prevented the popover from opening. Added click-outside and `Escape` dismissal, plus safe `sendMessage` error handling so the loading spinner never hangs.
+
+### Fixed — Desktop App (`down2u` v2.0.2)
+- **Animated Indeterminate ProgressBar**: Fixed the custom WPF `ProgressBar` template so `IsIndeterminate="True"` renders a smooth sweeping animation instead of appearing frozen at 100% during link analysis, FFmpeg merging, and conversion.
+- **Drag & Drop Reliability (`Preview*` Events)**: Switched `MainWindow` drag-and-drop handlers to tunneling `Preview*` events so dropping links onto the URL input box never leaves `DropOverlay` stuck on screen. Added strict file validation (rejecting unsupported files like `.pdf`/`.png`/`.zip`), folder media expansion for the Converter, and clear transient toast feedback when dropped files/text contain no valid links.
+- **Safe Window Closing & FFmpeg Cleanup**: Clicking `X` while the 30-second Sleep/Shut down countdown is active now always cancels the timer instead of hiding it to the tray; closing with `MinimizeToTray` enabled shows a discreet first-time tray notification; exiting with active downloads or conversions prompts for confirmation; and cancelling or exiting mid-conversion cleanly deletes partial/corrupted FFmpeg output files.
+- **Keyboard Navigation, Modals & Multi-Monitor DPI**: Added global `Escape` support (cancels power countdown, dismisses modals, clears search, collapses panels), contextual `Enter` submission (starts download after analysis without re-analyzing the same URL; confirms Clip & Converter inputs; `Ctrl+Enter` for Batch), modal backdrop click & keyboard focus trapping, `Alt+Space` / titlebar right-click system menu, `MinWidth="740"` for 50/50 Windows 11 Snap Layouts on 1080p@125% displays, dynamic DPI-aware maximize padding (`OnDpiChanged`), and multi-monitor placement validation via `Screen.AllScreens`.
+- **Responsive Layout & Compact Sidebar**: Raised compact sidebar breakpoint to `< 1040 px`, centered compact sidebar icons with active indicator dots (eliminating icon clipping), and eliminated header overlaps, clipped filter tabs, crushed search bars, clipped *"Change"* buttons, and truncated descriptions across **Home**, **Downloads**, **History**, **Converter**, and **Settings**.
+- **Workflow Guards, Converter Parity & Desktop Polish**: Added cancel button during analysis, non-blocking thumbnail prefetch when queueing playlists, `"Download selected (N)"` button state, automatic Clip panel reopen on hidden validation error, double-click debounce on file/folder launch, confirmations on *Clear history* and *Clear recent* (preserving paused downloads), taskbar progress + sidebar badge + Windows completion notification for **Local Converter** (skipping already-converted files), corrected the `"..."` overflow tooltip on Home recents, conditional Drag-Out tooltips, direct **Open file** / **Open folder** actions + double-click to open completed files, global **Open downloads folder** buttons, recognizable YouTube/Reddit platform tiles, and complete `pt-BR`/`en-US`/`es-ES` localization (including percentage progress on initial dependency downloads).
+
 ## [2.0.1] - 2026-12-06
 
 ### Changed

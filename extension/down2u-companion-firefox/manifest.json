@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "down2u Companion",
-  "version": "2.0.0",
+  "version": "2.0.2",
   "description": "Detect videos on compatible sites, mark In/Out clips, track live downloads, and send video, audio, thumbnails, or subtitles straight to down2u.",
   "browser_specific_settings": {
     "gecko": {
