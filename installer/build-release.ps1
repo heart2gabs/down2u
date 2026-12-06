@@ -1,6 +1,7 @@
 param(
     [switch]$SkipArm64,
-    [switch]$SkipInstaller
+    [switch]$SkipInstaller,
+    [switch]$ForceRefreshTools
 )
 
 $ErrorActionPreference = "Stop"
@@ -8,7 +9,7 @@ $ProgressPreference = "SilentlyContinue"
 $Root = Split-Path -Parent $PSScriptRoot
 $Dist = Join-Path $Root "dist"
 $ToolsCache = Join-Path $Dist "_tools_cache"
-$Version = "2.0.2"
+$Version = "2.0.3"
 
 New-Item -ItemType Directory -Force -Path $Dist, $ToolsCache | Out-Null
 
@@ -65,8 +66,9 @@ function Ensure-BundledTools([string]$Rid, [string]$TargetBinDir) {
     $cachedFfmpeg = Join-Path $ToolsCache "$Rid-ffmpeg.exe"
     $cachedFfprobe = Join-Path $ToolsCache "$Rid-ffprobe.exe"
 
-    # 1. Official yt-dlp with mandatory SHA-256 verification
-    if (!(Test-Path $cachedYt)) {
+    # 1. Official yt-dlp with mandatory SHA-256 verification (invalidate local cache older than 7 days or on -ForceRefreshTools)
+    $ytCacheStale = $ForceRefreshTools -or !(Test-Path $cachedYt) -or ((Get-Item $cachedYt).LastWriteTimeUtc -lt (Get-Date).ToUniversalTime().AddDays(-7))
+    if ($ytCacheStale) {
         Write-Host "Fetching official yt-dlp ($ytAsset)..."
         $ytRel = Invoke-RestMethod "https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest" -Headers @{"User-Agent"="down2u-ReleaseBuilder"}
         $binUrl = ($ytRel.assets | Where-Object { $_.name -eq $ytAsset }).browser_download_url
@@ -81,7 +83,8 @@ function Ensure-BundledTools([string]$Rid, [string]$TargetBinDir) {
     Write-BinaryWithIntegrity -SourcePath $cachedYt -DestPath (Join-Path $TargetBinDir "yt-dlp.exe")
 
     # 2. Official FFmpeg & FFprobe with mandatory SHA-256 verification
-    if (!(Test-Path $cachedFfmpeg) -or !(Test-Path $cachedFfprobe)) {
+    $ffCacheStale = $ForceRefreshTools -or !(Test-Path $cachedFfmpeg) -or !(Test-Path $cachedFfprobe) -or ((Get-Item $cachedFfmpeg).LastWriteTimeUtc -lt (Get-Date).ToUniversalTime().AddDays(-14))
+    if ($ffCacheStale) {
         Write-Host "Fetching official FFmpeg ($ffAsset)..."
         $ffRel = Invoke-RestMethod "https://api.github.com/repos/yt-dlp/FFmpeg-Builds/releases/latest" -Headers @{"User-Agent"="down2u-ReleaseBuilder"}
         $zipUrl = ($ffRel.assets | Where-Object { $_.name -eq $ffAsset }).browser_download_url

@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using UniversalVideoDownloader.Core.Enums;
 using UniversalVideoDownloader.Core.Interfaces;
 using UniversalVideoDownloader.Core.Models;
+using UniversalVideoDownloader.Core.Services;
 
 namespace UniversalVideoDownloader.Infrastructure.Extractors;
 
@@ -48,12 +49,15 @@ public sealed partial class KwaiExtractor : IMediaExtractor
     {
         try
         {
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(25));
+
             using var req = new HttpRequestMessage(HttpMethod.Get, uri);
             req.Headers.UserAgent.ParseAdd("Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Mobile Safari/537.36");
             req.Headers.Accept.ParseAdd("text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8");
             req.Headers.AcceptLanguage.ParseAdd("pt-BR,pt;q=0.9,en-US;q=0.8");
 
-            using var resp = await _http.SendAsync(req, cancellationToken).ConfigureAwait(false);
+            using var resp = await _http.SendAsync(req, timeoutCts.Token).ConfigureAwait(false);
             if (!resp.IsSuccessStatusCode)
             {
                 throw new MediaExtractionException(
@@ -62,7 +66,7 @@ public sealed partial class KwaiExtractor : IMediaExtractor
                     $"Kwai returned HTTP {(int)resp.StatusCode}");
             }
 
-            var html = await resp.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            var html = await resp.Content.ReadAsStringAsync(timeoutCts.Token).ConfigureAwait(false);
             var finalUri = resp.RequestMessage?.RequestUri ?? uri;
 
             var meta = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -127,9 +131,12 @@ public sealed partial class KwaiExtractor : IMediaExtractor
                 DirectUrl = c.Url
             }).ToList();
 
+            var kwaiId = MediaIdentityHelper.TryExtractMediaIdFromUri(finalUri, "kwai")
+                         ?? MediaIdentityHelper.ComputeDeterministicId("kwai", finalUri.AbsoluteUri);
+
             var item = new MediaItemInfo
             {
-                Id = $"kwai_{Math.Abs(finalUri.AbsoluteUri.GetHashCode()):x}",
+                Id = kwaiId,
                 SourceUrl = finalUri.AbsoluteUri,
                 Title = string.IsNullOrWhiteSpace(title) ? "Kwai Video" : title.Trim(),
                 Author = author,
@@ -158,6 +165,14 @@ public sealed partial class KwaiExtractor : IMediaExtractor
                 SupportsWatermarkFreeStream = item.IsWatermarkFreeAvailable,
                 AvailableResolutions = ["Original"]
             };
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (OperationCanceledException)
+        {
+            throw new MediaExtractionException(ErrorClassifier.Classify("Request timed out", new TimeoutException("Kwai request timed out.")));
         }
         catch (MediaExtractionException)
         {

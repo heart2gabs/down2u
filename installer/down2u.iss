@@ -2,7 +2,7 @@
 ; Per-user installation (no admin privileges required), multi-language (pt-BR, en-US, es-ES)
 
 #define MyAppName "down2u"
-#define MyAppVersion "2.0.2"
+#define MyAppVersion "2.0.3"
 #define MyAppPublisher "down2u"
 #define MyAppExeName "down2u.exe"
 
@@ -41,10 +41,12 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Source: "..\dist\staging-win-x64\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "portable.marker"
 
 [Registry]
-Root: HKCU; Subkey: "Software\Classes\down2u"; ValueType: string; ValueName: ""; ValueData: "URL:down2u Protocol"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\down2u"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
-Root: HKCU; Subkey: "Software\Classes\down2u\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"",0"
-Root: HKCU; Subkey: "Software\Classes\down2u\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\down2u"; ValueType: string; ValueName: ""; ValueData: "URL:down2u Protocol"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\down2u"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\down2u\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"",0"
+Root: HKA; Subkey: "Software\Classes\down2u\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" ""%1"""
+; Clean up optional per-user Windows startup entry on uninstall if enabled by the user (P2-13)
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "down2u"; Flags: uninsdeletevalue dontcreatekey
 
 [Icons]
 Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\{#MyAppExeName}"

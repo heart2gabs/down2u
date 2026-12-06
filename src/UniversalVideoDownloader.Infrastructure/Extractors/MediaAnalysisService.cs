@@ -83,14 +83,43 @@ public sealed class MediaAnalysisService : IMediaAnalysisService
 
     private async Task PopulateThumbnailsAsync(MediaAnalysisResult result, CancellationToken cancellationToken)
     {
-        var tasks = result.Items.Take(12).Select(async item =>
+        var primary = result.Items.FirstOrDefault();
+        if (primary is not null && !string.IsNullOrWhiteSpace(primary.ThumbnailUrl))
         {
-            if (!string.IsNullOrWhiteSpace(item.ThumbnailUrl))
+            try
             {
-                item.LocalThumbnailPath = await _thumbnailCache.GetOrDownloadAsync(item.ThumbnailUrl, cancellationToken).ConfigureAwait(false);
+                using var thumbCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                thumbCts.CancelAfter(TimeSpan.FromSeconds(3));
+                primary.LocalThumbnailPath = await _thumbnailCache.GetOrDownloadAsync(primary.ThumbnailUrl, thumbCts.Token).ConfigureAwait(false);
             }
-        });
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch
+            {
+                // Primary thumbnail fetch is best-effort and must not delay analysis
+            }
+        }
 
-        await Task.WhenAll(tasks).ConfigureAwait(false);
+        // Prefetch additional collection thumbnails asynchronously without blocking AnalyzeAsync (P2-15)
+        var remaining = result.Items.Skip(1).Take(11).Where(i => !string.IsNullOrWhiteSpace(i.ThumbnailUrl)).ToList();
+        if (remaining.Count > 0)
+        {
+            _ = Task.Run(async () =>
+            {
+                foreach (var item in remaining)
+                {
+                    try
+                    {
+                        item.LocalThumbnailPath = await _thumbnailCache.GetOrDownloadAsync(item.ThumbnailUrl, CancellationToken.None).ConfigureAwait(false);
+                    }
+                    catch
+                    {
+                        // Non-fatal background prefetch
+                    }
+                }
+            });
+        }
     }
 }

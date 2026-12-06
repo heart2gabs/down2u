@@ -68,6 +68,11 @@ public sealed class IntGreaterThanZeroToBoolConverter : IValueConverter
 
 public sealed class FilePathToImageConverter : IValueConverter
 {
+    private const int MaxCacheEntries = 128;
+    private static readonly object CacheLock = new();
+    private static readonly Dictionary<string, (long LastWriteTicks, BitmapImage Image, LinkedListNode<string> Node)> Cache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly LinkedList<string> LruOrder = new();
+
     public object? Convert(object value, Type targetType, object parameter, CultureInfo culture)
     {
         if (value is not string path || string.IsNullOrWhiteSpace(path))
@@ -75,24 +80,54 @@ public sealed class FilePathToImageConverter : IValueConverter
 
         try
         {
-            if (File.Exists(path))
+            if (!File.Exists(path))
+                return null;
+
+            var lastWriteTicks = File.GetLastWriteTimeUtc(path).Ticks;
+            lock (CacheLock)
             {
-                var bmp = new BitmapImage();
-                bmp.BeginInit();
-                bmp.CacheOption = BitmapCacheOption.OnLoad;
-                bmp.DecodePixelWidth = 320;
-                bmp.UriSource = new Uri(path, UriKind.Absolute);
-                bmp.EndInit();
-                bmp.Freeze();
-                return bmp;
+                if (Cache.TryGetValue(path, out var entry))
+                {
+                    if (entry.LastWriteTicks == lastWriteTicks)
+                    {
+                        LruOrder.Remove(entry.Node);
+                        LruOrder.AddFirst(entry.Node);
+                        return entry.Image;
+                    }
+                    LruOrder.Remove(entry.Node);
+                    Cache.Remove(path);
+                }
             }
+
+            var bmp = new BitmapImage();
+            bmp.BeginInit();
+            bmp.CacheOption = BitmapCacheOption.OnLoad;
+            bmp.DecodePixelWidth = 320;
+            bmp.UriSource = new Uri(path, UriKind.Absolute);
+            bmp.EndInit();
+            bmp.Freeze();
+
+            lock (CacheLock)
+            {
+                if (!Cache.ContainsKey(path))
+                {
+                    if (Cache.Count >= MaxCacheEntries && LruOrder.Last is { } oldest)
+                    {
+                        Cache.Remove(oldest.Value);
+                        LruOrder.RemoveLast();
+                    }
+
+                    var node = LruOrder.AddFirst(path);
+                    Cache[path] = (lastWriteTicks, bmp, node);
+                }
+            }
+
+            return bmp;
         }
         catch
         {
             return null;
         }
-
-        return null;
     }
 
     public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) =>

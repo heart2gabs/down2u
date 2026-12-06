@@ -75,7 +75,8 @@ public static class FormatSelectionEngine
         AudioBitrate bitrate,
         IReadOnlyList<MediaFormatOption> formats)
     {
-        var ext = targetFormat.ToString().ToLowerInvariant();
+        // yt-dlp --audio-format aac writes an .m4a container (P2-07)
+        var ext = targetFormat == AudioFormat.Aac ? "m4a" : targetFormat.ToString().ToLowerInvariant();
         var bestAudio = formats
             .Where(f => f.HasAudio)
             .OrderByDescending(f => f.IsAudioOnly)
@@ -118,14 +119,39 @@ public static class FormatSelectionEngine
         var heightFilter = maxHeight.HasValue ? $"[height<={maxHeight.Value}]" : string.Empty;
         var wmFilter = preferWatermarkFree && formats.Any(f => f.IsWatermarkFree) ? "[format_note!*=watermark]" : string.Empty;
 
-        // Prioritize H.264 (avc1) + AAC (mp4a) in MP4 for universal editor & social compatibility without re-encoding
-        var selector =
-            $"bestvideo{heightFilter}{wmFilter}[vcodec^=avc1]+bestaudio[acodec^=mp4a]/" +
-            $"bestvideo{heightFilter}{wmFilter}[ext=mp4]+bestaudio[ext=m4a]/" +
-            $"best{heightFilter}{wmFilter}[ext=mp4]/" +
-            $"bestvideo{heightFilter}+bestaudio/best{heightFilter}/best";
+        var bestAtTarget = FindBestVideoFormat(formats, maxHeight, VideoCodecPreference.Auto, preferWatermarkFree);
+        var bestH264 = FindBestVideoFormat(formats, maxHeight, VideoCodecPreference.H264, preferWatermarkFree);
 
-        var matchedVideo = FindBestVideoFormat(formats, maxHeight, VideoCodecPreference.H264, preferWatermarkFree);
+        // If the user explicitly requested a resolution above 1080p (e.g. 1440p/4K/8K) and no native H.264
+        // exists at that tier, honor their resolution choice and transcode honestly instead of downgrading to 1080p (P1-10).
+        var explicitHighResNeedsTranscode =
+            quality != VideoQualityPreset.Best &&
+            maxHeight is > 1080 &&
+            bestAtTarget?.Height is > 1080 &&
+            (bestH264?.Height ?? 0) < (int)(bestAtTarget.Height.Value * 0.85);
+
+        string selector;
+        MediaFormatOption? matchedVideo;
+        if (explicitHighResNeedsTranscode)
+        {
+            selector =
+                $"bestvideo{heightFilter}{wmFilter}+bestaudio[acodec^=mp4a]/" +
+                $"bestvideo{heightFilter}{wmFilter}+bestaudio/" +
+                $"best{heightFilter}{wmFilter}/best";
+            matchedVideo = bestAtTarget;
+        }
+        else
+        {
+            // Prioritize H.264 (avc1) + AAC (mp4a) in MP4 for universal editor & social compatibility without re-encoding
+            selector =
+                $"bestvideo{heightFilter}{wmFilter}[vcodec^=avc1]+bestaudio[acodec^=mp4a]/" +
+                $"bestvideo{heightFilter}{wmFilter}[ext=mp4]+bestaudio[ext=m4a]/" +
+                $"best{heightFilter}{wmFilter}[ext=mp4]/" +
+                $"bestvideo{heightFilter}+bestaudio[acodec^=mp4a]/" +
+                $"bestvideo{heightFilter}+bestaudio/best{heightFilter}/best";
+            matchedVideo = bestH264;
+        }
+
         var matchedAudio = FindBestAudioFormat(formats, preferAac: true);
 
         var hasNativeH264 = matchedVideo is not null && MatchesCodec(matchedVideo.VideoCodec, VideoCodecPreference.H264);
@@ -162,19 +188,32 @@ public static class FormatSelectionEngine
         var codecFilter = BuildCodecFilter(codecPref);
         var wmFilter = preferWatermarkFree && formats.Any(f => f.IsWatermarkFree) ? "[format_note!*=watermark]" : string.Empty;
 
+        var preferAacAudio = container is VideoContainer.Mp4 or VideoContainer.Mov;
         string selector;
         if (!string.IsNullOrEmpty(codecFilter))
         {
-            selector =
-                $"bestvideo{heightFilter}{wmFilter}{codecFilter}+bestaudio/" +
-                $"bestvideo{heightFilter}{wmFilter}+bestaudio/" +
-                $"best{heightFilter}{wmFilter}/best";
+            selector = preferAacAudio
+                ? $"bestvideo{heightFilter}{wmFilter}{codecFilter}+bestaudio[acodec^=mp4a]/" +
+                  $"bestvideo{heightFilter}{wmFilter}{codecFilter}+bestaudio/" +
+                  $"bestvideo{heightFilter}{wmFilter}+bestaudio[acodec^=mp4a]/" +
+                  $"bestvideo{heightFilter}{wmFilter}+bestaudio/" +
+                  $"best{heightFilter}{wmFilter}/best"
+                : $"bestvideo{heightFilter}{wmFilter}{codecFilter}+bestaudio/" +
+                  $"bestvideo{heightFilter}{wmFilter}+bestaudio/" +
+                  $"best{heightFilter}{wmFilter}/best";
         }
         else if (container == VideoContainer.WebM)
         {
             selector =
                 $"bestvideo{heightFilter}{wmFilter}[ext=webm]+bestaudio[ext=webm]/" +
                 $"bestvideo{heightFilter}{wmFilter}+bestaudio/best{heightFilter}/best";
+        }
+        else if (preferAacAudio)
+        {
+            selector =
+                $"bestvideo{heightFilter}{wmFilter}+bestaudio[acodec^=mp4a]/" +
+                $"bestvideo{heightFilter}{wmFilter}+bestaudio/" +
+                $"best{heightFilter}{wmFilter}/best";
         }
         else
         {

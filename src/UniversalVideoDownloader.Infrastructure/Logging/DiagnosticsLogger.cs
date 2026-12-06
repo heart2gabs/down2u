@@ -8,6 +8,8 @@ namespace UniversalVideoDownloader.Infrastructure.Logging;
 
 public sealed class DiagnosticsLogger : IDiagnosticsLogger
 {
+    private const long MaxDailyLogFileBytes = 10L * 1024 * 1024; // 10 MB per daily log ceiling (P3-08)
+
     private static readonly Regex UrlRegex = new(@"https?://[^\s<>""']+", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex SensitiveHeaderRegex = new(@"(?im)\b(authorization|proxy-authorization|cookie|set-cookie)\s*:\s*[^\r\n]+", RegexOptions.Compiled);
 
@@ -70,7 +72,14 @@ public sealed class DiagnosticsLogger : IDiagnosticsLogger
         {
             try
             {
-                File.AppendAllText(CurrentLogFilePath, line, Encoding.UTF8);
+                var path = CurrentLogFilePath;
+                if (File.Exists(path) && new FileInfo(path).Length >= MaxDailyLogFileBytes)
+                {
+                    var rotated = path + ".1";
+                    File.Move(path, rotated, overwrite: true);
+                }
+
+                File.AppendAllText(path, line, Encoding.UTF8);
             }
             catch
             {
@@ -84,7 +93,7 @@ public sealed class DiagnosticsLogger : IDiagnosticsLogger
         try
         {
             var cutoff = DateTime.Now.AddDays(-14);
-            foreach (var file in Directory.GetFiles(LogDirectory, "uvd-*.log"))
+            foreach (var file in Directory.GetFiles(LogDirectory, "uvd-*.log*"))
             {
                 if (File.GetLastWriteTime(file) < cutoff)
                 {

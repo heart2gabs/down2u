@@ -372,7 +372,8 @@ public sealed class YtDlpExtractor : IMediaExtractor
             foreach (var fmt in parsedRaw)
             {
                 var isWm = fmt.FormatNote.Contains("watermark", StringComparison.OrdinalIgnoreCase) &&
-                           !fmt.FormatNote.Contains("no watermark", StringComparison.OrdinalIgnoreCase);
+                           !fmt.FormatNote.Contains("no watermark", StringComparison.OrdinalIgnoreCase) &&
+                           !fmt.FormatNote.Contains("without watermark", StringComparison.OrdinalIgnoreCase);
                 list.Add(fmt with { IsWatermarkFree = !isWm && fmt.HasVideo });
             }
         }

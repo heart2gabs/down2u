@@ -10,6 +10,7 @@ namespace UniversalVideoDownloader.Infrastructure.Storage;
 public sealed class SqliteConnectionFactory
 {
     private readonly string _connectionString;
+    private volatile bool _walInitialized;
 
     public SqliteConnectionFactory(AppPaths paths)
     {
@@ -18,7 +19,8 @@ public sealed class SqliteConnectionFactory
         {
             DataSource = paths.DatabaseFilePath,
             Mode = SqliteOpenMode.ReadWriteCreate,
-            Cache = SqliteCacheMode.Shared
+            // Default cache mode is strongly recommended with WAL to prevent SQLITE_LOCKED under concurrency (P2-10)
+            Cache = SqliteCacheMode.Default
         };
         _connectionString = builder.ToString();
     }
@@ -28,8 +30,17 @@ public sealed class SqliteConnectionFactory
         var conn = new SqliteConnection(_connectionString);
         await conn.OpenAsync(cancellationToken).ConfigureAwait(false);
         await using var pragma = conn.CreateCommand();
-        pragma.CommandText = "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000;";
-        await pragma.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        if (!_walInitialized)
+        {
+            pragma.CommandText = "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000;";
+            await pragma.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            _walInitialized = true;
+        }
+        else
+        {
+            pragma.CommandText = "PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000;";
+            await pragma.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
         return conn;
     }
 }
@@ -99,6 +110,10 @@ public sealed class SqliteHistoryRepository : IHistoryRepository
         idxCmd.CommandText = """
             CREATE INDEX IF NOT EXISTS IX_DownloadHistory_MediaId ON DownloadHistory(PlatformId, MediaId);
             CREATE INDEX IF NOT EXISTS IX_DownloadHistory_NormUrl ON DownloadHistory(NormalizedUrl);
+            CREATE INDEX IF NOT EXISTS IX_DownloadHistory_Url_NC ON DownloadHistory(Url COLLATE NOCASE);
+            CREATE INDEX IF NOT EXISTS IX_DownloadHistory_NormUrl_NC ON DownloadHistory(NormalizedUrl COLLATE NOCASE);
+            CREATE INDEX IF NOT EXISTS IX_DownloadHistory_MediaId_NC ON DownloadHistory(PlatformId COLLATE NOCASE, MediaId COLLATE NOCASE);
+            CREATE INDEX IF NOT EXISTS IX_DownloadHistory_MediaIdOnly_NC ON DownloadHistory(MediaId COLLATE NOCASE);
             """;
         await idxCmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
@@ -147,8 +162,9 @@ public sealed class SqliteHistoryRepository : IHistoryRepository
         var clauses = new List<string>();
         if (!string.IsNullOrWhiteSpace(search))
         {
-            clauses.Add("(Title LIKE $search OR Author LIKE $search OR PlatformName LIKE $search OR Url LIKE $search OR FilePath LIKE $search)");
-            cmd.Parameters.AddWithValue("$search", $"%{search.Trim()}%");
+            var escaped = EscapeLikePattern(search.Trim());
+            clauses.Add(@"(Title LIKE $search ESCAPE '\' OR Author LIKE $search ESCAPE '\' OR PlatformName LIKE $search ESCAPE '\' OR Url LIKE $search ESCAPE '\' OR FilePath LIKE $search ESCAPE '\')");
+            cmd.Parameters.AddWithValue("$search", $"%{escaped}%");
         }
 
         if (!string.IsNullOrWhiteSpace(platformId) && !platformId.Equals("all", StringComparison.OrdinalIgnoreCase))
@@ -239,31 +255,31 @@ public sealed class SqliteHistoryRepository : IHistoryRepository
         string? platformId,
         CancellationToken cancellationToken)
     {
-        // 1. Fast indexed lookup by exact Url, NormalizedUrl, or (PlatformId, MediaId)
+        // 1. Fast indexed lookup using COLLATE NOCASE indexes (avoids LOWER() full table scans - P2-10)
         await using (var cmd = conn.CreateCommand())
         {
             var predicates = new List<string>();
             if (!string.IsNullOrWhiteSpace(rawUrl))
             {
-                predicates.Add("LOWER(Url) = LOWER($rawUrl)");
+                predicates.Add("Url = $rawUrl COLLATE NOCASE");
                 cmd.Parameters.AddWithValue("$rawUrl", rawUrl);
             }
             if (!string.IsNullOrWhiteSpace(normUrl))
             {
-                predicates.Add("LOWER(NormalizedUrl) = LOWER($normUrl)");
-                predicates.Add("LOWER(Url) = LOWER($normUrl)");
+                predicates.Add("NormalizedUrl = $normUrl COLLATE NOCASE");
+                predicates.Add("Url = $normUrl COLLATE NOCASE");
                 cmd.Parameters.AddWithValue("$normUrl", normUrl);
             }
             if (!string.IsNullOrWhiteSpace(canonicalId))
             {
                 if (!string.IsNullOrWhiteSpace(platformId))
                 {
-                    predicates.Add("(LOWER(PlatformId) = LOWER($pid) AND LOWER(MediaId) = LOWER($mid))");
+                    predicates.Add("(PlatformId = $pid COLLATE NOCASE AND MediaId = $mid COLLATE NOCASE)");
                     cmd.Parameters.AddWithValue("$pid", platformId);
                 }
                 else
                 {
-                    predicates.Add("LOWER(MediaId) = LOWER($mid)");
+                    predicates.Add("MediaId = $mid COLLATE NOCASE");
                 }
                 cmd.Parameters.AddWithValue("$mid", canonicalId);
             }
@@ -292,11 +308,11 @@ public sealed class SqliteHistoryRepository : IHistoryRepository
             legacyCmd.CommandText = """
                 SELECT Id, Url, MediaId, Title, Author, PlatformId, PlatformName, ThumbnailPath, FilePath, FileSizeBytes, Format, Resolution, DurationSeconds, DownloadedAtUtc
                 FROM DownloadHistory
-                WHERE MediaId IS NULL AND Url LIKE $likePattern AND Resolution NOT IN ('Thumbnail', 'Subtitles')
+                WHERE MediaId IS NULL AND Url LIKE $likePattern ESCAPE '\' AND Resolution NOT IN ('Thumbnail', 'Subtitles')
                 ORDER BY DownloadedAtUtc DESC
                 LIMIT 10;
                 """;
-            legacyCmd.Parameters.AddWithValue("$likePattern", $"%{canonicalId}%");
+            legacyCmd.Parameters.AddWithValue("$likePattern", $"%{EscapeLikePattern(canonicalId)}%");
 
             await using var reader = await legacyCmd.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
@@ -313,6 +329,11 @@ public sealed class SqliteHistoryRepository : IHistoryRepository
 
         return null;
     }
+
+    private static string EscapeLikePattern(string value) =>
+        value.Replace(@"\", @"\\", StringComparison.Ordinal)
+             .Replace("%", @"\%", StringComparison.Ordinal)
+             .Replace("_", @"\_", StringComparison.Ordinal);
 
     private static HistoryEntry ReadHistoryEntry(SqliteDataReader reader) => new()
     {
@@ -468,7 +489,13 @@ public sealed class SqliteDownloadQueueRepository : IDownloadQueueRepository
     {
         await using var conn = await _factory.OpenAsync(cancellationToken).ConfigureAwait(false);
         await using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT * FROM DownloadQueue ORDER BY CreatedAtUtc DESC;";
+        cmd.CommandText = """
+            SELECT Id, Url, Title, Author, PlatformId, PlatformName, ThumbnailUrl, LocalThumbnailPath, FileName, OutputFilePath,
+                   QualityLabel, FormatLabel, CodecLabel, Status, ProgressPercent, DownloadedBytes, TotalBytes, RequiresConversion,
+                   ErrorKind, ErrorMessage, ErrorTechnicalDetails, RetryCount, CreatedAtUtc, UpdatedAtUtc, CompletedAtUtc, RequestJson
+            FROM DownloadQueue
+            ORDER BY CreatedAtUtc DESC;
+            """;
 
         var list = new List<DownloadJob>();
         await using var reader = await cmd.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);

@@ -93,6 +93,8 @@ public sealed partial class ConverterViewModel : ObservableObject
     [ObservableProperty] private AudioBitrate _selectedAudioBitrate = AudioBitrate.Kbps320;
     [ObservableProperty] private int _animatedFps = 15;
     [ObservableProperty] private int _animatedMaxWidth = 480;
+    [ObservableProperty] private string _animatedFpsText = "15";
+    [ObservableProperty] private string _animatedMaxWidthText = "480";
     [ObservableProperty] private bool _saveInSourceFolder = true;
     [ObservableProperty] private string _customOutputDirectory = string.Empty;
     [ObservableProperty] private bool _isConverting;
@@ -146,6 +148,41 @@ public sealed partial class ConverterViewModel : ObservableObject
         OnPropertyChanged(nameof(IsCustomSizeSelected));
         OnPropertyChanged(nameof(IsExtractAudioSelected));
         OnPropertyChanged(nameof(IsAnimatedSelected));
+        ResetCompletedItemsForReconversion();
+    }
+
+    partial void OnSelectedAudioFormatChanged(AudioFormat value) => ResetCompletedItemsForReconversion();
+    partial void OnSelectedAudioBitrateChanged(AudioBitrate value) => ResetCompletedItemsForReconversion();
+    partial void OnCustomTargetMbTextChanged(string value) => ResetCompletedItemsForReconversion();
+
+    partial void OnAnimatedFpsTextChanged(string value)
+    {
+        if (int.TryParse(value?.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) && parsed > 0)
+            AnimatedFps = Math.Clamp(parsed, 5, 30);
+    }
+
+    partial void OnAnimatedMaxWidthTextChanged(string value)
+    {
+        if (int.TryParse(value?.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) && parsed > 0)
+            AnimatedMaxWidth = Math.Clamp(parsed, 160, 1280);
+    }
+
+    private void ResetCompletedItemsForReconversion()
+    {
+        if (IsConverting) return;
+        var changed = false;
+        foreach (var item in Items)
+        {
+            if (item.IsCompleted)
+            {
+                item.IsCompleted = false;
+                item.ProgressPercent = 0;
+                item.StatusText = LocalizationService.Instance["Converter_Ready"];
+                changed = true;
+            }
+        }
+        if (changed)
+            NotifyQueueMetricsChanged();
     }
 
     [RelayCommand]
@@ -242,6 +279,16 @@ public sealed partial class ConverterViewModel : ObservableObject
 
         if (!double.TryParse(CustomTargetMbText.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out var customMb) || customMb <= 0)
             customMb = 10.0;
+        var effectiveFps = int.TryParse(AnimatedFpsText?.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedFps) && parsedFps > 0
+            ? Math.Clamp(parsedFps, 5, 30)
+            : Math.Clamp(AnimatedFps, 5, 30);
+        var effectiveWidth = int.TryParse(AnimatedMaxWidthText?.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedW) && parsedW > 0
+            ? Math.Clamp(parsedW, 160, 1280)
+            : Math.Clamp(AnimatedMaxWidth, 160, 1280);
+        AnimatedFps = effectiveFps;
+        AnimatedMaxWidth = effectiveWidth;
+        AnimatedFpsText = effectiveFps.ToString(CultureInfo.InvariantCulture);
+        AnimatedMaxWidthText = effectiveWidth.ToString(CultureInfo.InvariantCulture);
 
         int completedCount = 0;
         string? firstOutputPath = null;
@@ -345,6 +392,18 @@ public sealed partial class ConverterViewModel : ObservableObject
                     item.StatusText = loc["Status_Cancelled"];
                     break;
                 }
+                catch (Exception ex)
+                {
+                    item.IsProcessing = false;
+                    item.IsIndeterminate = false;
+                    item.HasFailed = true;
+                    item.StatusText = loc["Status_Failed"];
+                    var classified = ErrorClassifier.Classify(ex.Message, ex);
+                    item.ErrorMessage = classified.Kind != DownloadErrorKind.Unknown
+                        ? loc[classified.ResourceKey]
+                        : loc["Error_ConversionFailure"];
+                    NotifyQueueMetricsChanged();
+                }
             }
 
             if (!ct.IsCancellationRequested && completedCount > 0)
@@ -366,6 +425,14 @@ public sealed partial class ConverterViewModel : ObservableObject
 
     [RelayCommand]
     private void CancelConversion()
+    {
+        try { _cts?.Cancel(); } catch { }
+    }
+
+    /// <summary>
+    /// Non-blocking cancellation for App.OnExit so UI thread never deadlocks awaiting a UI continuation (P1-14).
+    /// </summary>
+    public void CancelForShutdown()
     {
         try { _cts?.Cancel(); } catch { }
     }

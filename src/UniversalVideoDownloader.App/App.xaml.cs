@@ -1,6 +1,9 @@
+using System.IO;
+using System.IO.Pipes;
 using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
+using System.Text;
 using System.Windows;
 using Microsoft.Extensions.DependencyInjection;
 using UniversalVideoDownloader.App.Services;
@@ -23,6 +26,7 @@ public partial class App : Application
 {
     private const string SingleInstanceMutexName = @"Local\down2u_SingleInstance_Mutex_v1";
     private const string BringToFrontEventName = @"Local\down2u_BringToFront_Event_v1";
+    private const string SingleInstancePipeName = "down2u_SingleInstance_Pipe_v1";
 
     private Mutex? _instanceMutex;
     private EventWaitHandle? _bringToFrontEvent;
@@ -43,18 +47,22 @@ public partial class App : Application
         _instanceMutex = new Mutex(initiallyOwned: true, effectiveMutexName, out var isFirstInstance);
         if (!isFirstInstance)
         {
-            // Signal a genuinely running instance to pop to foreground; if an old instance is
-            // mid-shutdown (e.g., right after an auto-update), wait briefly to take over cleanly.
-            var signaledRunningInstance = false;
-            try
+            // Forward any CLI / down2u:// launch URL to the running instance via user-scoped Named Pipe (P1-16)
+            var forwardUrl = ExtractLaunchUrl(e.Args);
+            var signaledRunningInstance = TrySendToRunningInstance(forwardUrl);
+
+            if (!signaledRunningInstance)
             {
-                using var existingEvent = EventWaitHandle.OpenExisting(BringToFrontEventName);
-                existingEvent.Set();
-                signaledRunningInstance = true;
-            }
-            catch
-            {
-                // Previous instance may already be closing and releasing the mutex
+                try
+                {
+                    using var existingEvent = EventWaitHandle.OpenExisting(BringToFrontEventName);
+                    existingEvent.Set();
+                    signaledRunningInstance = true;
+                }
+                catch
+                {
+                    // Previous instance may already be closing and releasing the mutex
+                }
             }
 
             if (signaledRunningInstance)
@@ -97,6 +105,19 @@ public partial class App : Application
             logger.Error("UnhandledUI", "Unhandled WPF dispatcher exception", exArgs.Exception);
             exArgs.Handled = true;
         };
+        AppDomain.CurrentDomain.UnhandledException += (_, exArgs) =>
+        {
+            if (exArgs.ExceptionObject is Exception ex)
+                logger.Error("UnhandledDomain", $"Unhandled AppDomain exception (terminating={exArgs.IsTerminating})", ex);
+        };
+        TaskScheduler.UnobservedTaskException += (_, exArgs) =>
+        {
+            logger.Warn("UnobservedTask", $"Unobserved task exception: {exArgs.Exception.GetBaseException().Message}");
+            exArgs.SetObserved();
+        };
+
+        // Best-effort cleanup of old installer temp folders from previous updates (P2-19)
+        _ = Task.Run(AppUpdateService.CleanupStaleUpdateDirectories);
 
         var settingsService = _serviceProvider.GetRequiredService<ISettingsService>();
         var settings = settingsService.LoadAsync().GetAwaiter().GetResult();
@@ -121,6 +142,10 @@ public partial class App : Application
         MainWindow = mainWindow;
 
         StartBringToFrontListener(mainWindow);
+        if (!isVisualQaMode)
+        {
+            StartSingleInstancePipeListener(mainWindow);
+        }
 
         var startMinimized = e.Args.Any(a => a.Equals("--minimized", StringComparison.OrdinalIgnoreCase)) &&
                              !e.Args.Any(a => a.Equals("--show", StringComparison.OrdinalIgnoreCase));
@@ -291,6 +316,79 @@ public partial class App : Application
     }
 #endif
 
+    private static bool TrySendToRunningInstance(string? launchUrl)
+    {
+        try
+        {
+            using var client = new NamedPipeClientStream(".", SingleInstancePipeName, PipeDirection.Out, PipeOptions.CurrentUserOnly);
+            client.Connect(timeout: 800);
+            using var writer = new StreamWriter(client, new UTF8Encoding(false), leaveOpen: true);
+            writer.WriteLine(string.IsNullOrWhiteSpace(launchUrl) ? "SHOW" : launchUrl);
+            writer.Flush();
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private void StartSingleInstancePipeListener(MainWindow window)
+    {
+        var token = _ipcCts!.Token;
+        _ = Task.Run(async () =>
+        {
+            while (!token.IsCancellationRequested)
+            {
+                try
+                {
+                    using var server = new NamedPipeServerStream(
+                        SingleInstancePipeName,
+                        PipeDirection.In,
+                        NamedPipeServerStream.MaxAllowedServerInstances,
+                        PipeTransmissionMode.Byte,
+                        PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+
+                    await server.WaitForConnectionAsync(token).ConfigureAwait(false);
+                    using var reader = new StreamReader(server, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, bufferSize: 2048, leaveOpen: true);
+                    var payload = await reader.ReadLineAsync(token).ConfigureAwait(false);
+
+                    _ = Dispatcher.BeginInvoke(async () =>
+                    {
+                        try
+                        {
+                            window.BringToForeground();
+                            if (!string.IsNullOrWhiteSpace(payload) &&
+                                !payload.Equals("SHOW", StringComparison.OrdinalIgnoreCase) &&
+                                UrlValidator.Validate(payload).IsValid &&
+                                _serviceProvider is not null)
+                            {
+                                var vm = _serviceProvider.GetRequiredService<MainViewModel>();
+                                vm.SelectedTabIndex = 0;
+                                await vm.Home.AnalyzeUrlExternalAsync(payload);
+                            }
+                        }
+                        catch
+                        {
+                            // Non-fatal IPC activation error
+                        }
+                    });
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+                catch
+                {
+                    if (!token.IsCancellationRequested)
+                    {
+                        try { await Task.Delay(250, token).ConfigureAwait(false); } catch { break; }
+                    }
+                }
+            }
+        }, token);
+    }
+
     private void StartBringToFrontListener(MainWindow window)
     {
         var token = _ipcCts!.Token;
@@ -326,10 +424,14 @@ public partial class App : Application
             if (_serviceProvider is not null)
             {
                 var converter = _serviceProvider.GetService<ConverterViewModel>();
-                converter?.ShutdownAndCleanupAsync().GetAwaiter().GetResult();
+                // Cancel conversion without deadlocking UI thread awaiting a UI-bound continuation (P1-14)
+                converter?.CancelForShutdown();
 
                 var dm = _serviceProvider.GetService<IDownloadManager>();
-                dm?.ShutdownAsync().GetAwaiter().GetResult();
+                if (dm is not null)
+                {
+                    Task.Run(() => dm.ShutdownAsync()).Wait(TimeSpan.FromSeconds(3));
+                }
 
                 var thumbs = _serviceProvider.GetService<IThumbnailCache>();
                 thumbs?.PruneOldEntries();
@@ -370,6 +472,7 @@ public partial class App : Application
                 MaxAutomaticRedirections = 5,
                 UseProxy = false,
                 UseCookies = false,
+                ConnectTimeout = TimeSpan.FromSeconds(15),
                 AutomaticDecompression = DecompressionMethods.All,
                 ConnectCallback = async (context, cancellationToken) =>
                 {
@@ -403,7 +506,9 @@ public partial class App : Application
                     throw new HttpRequestException("Public endpoint connection failed.", lastError);
                 }
             };
-            return new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(45) };
+            // Use InfiniteTimeSpan so large transfers (FFmpeg ~170 MB, App Update, direct videos)
+            // are governed by per-request / per-chunk inactivity timeouts instead of a 45s total cap (P1-01).
+            return new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
         });
 
         services.AddSingleton<DependencyManager>();

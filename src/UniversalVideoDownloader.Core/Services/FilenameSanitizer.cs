@@ -46,11 +46,20 @@ public static partial class FilenameSanitizer
         if (string.IsNullOrWhiteSpace(cleaned))
             cleaned = fallback;
 
-        if (WindowsReservedNames.Contains(cleaned))
+        // Windows forbids reserved DOS device names even with extensions (e.g. CON.test, NUL.mp4) (P1-17)
+        var firstDot = cleaned.IndexOf('.');
+        var stemBeforeDot = firstDot >= 0 ? cleaned[..firstDot].TrimEnd(' ') : cleaned;
+        if (WindowsReservedNames.Contains(stemBeforeDot))
             cleaned = "_" + cleaned;
 
         if (cleaned.Length > maxLength)
-            cleaned = cleaned[..maxLength].TrimEnd('.', ' ');
+        {
+            var cut = maxLength;
+            // Never split a UTF-16 surrogate pair (e.g. emojis) in half (P1-17)
+            if (cut > 0 && char.IsHighSurrogate(cleaned[cut - 1]))
+                cut--;
+            cleaned = cut > 0 ? cleaned[..cut].TrimEnd('.', ' ') : fallback;
+        }
 
         return string.IsNullOrWhiteSpace(cleaned) ? fallback : cleaned;
     }
@@ -112,12 +121,11 @@ public static partial class FilenameSanitizer
         Func<string, bool>? fileExistsPredicate = null)
     {
         var exists = fileExistsPredicate ?? File.Exists;
-        var cleanExt = extension.Trim().TrimStart('.').ToLowerInvariant();
-        if (string.IsNullOrWhiteSpace(cleanExt))
-            cleanExt = "mp4";
+        var cleanExt = SanitizeExtension(extension);
 
-        // Keep total path within safe Windows bounds even without long paths enabled in Explorer
-        var maxBaseLen = Math.Clamp(235 - directory.Length - cleanExt.Length - 10, 24, 150);
+        // Keep total path within safe Windows MAX_PATH bounds even without long paths enabled in Explorer (P1-17)
+        var available = 248 - directory.Length - cleanExt.Length - 10;
+        var maxBaseLen = available >= 8 ? Math.Min(available, 150) : 8;
         var safeBase = SanitizeSegment(baseName, "media", maxBaseLen);
 
         var candidate = Path.Combine(directory, $"{safeBase}.{cleanExt}");
@@ -139,5 +147,29 @@ public static partial class FilenameSanitizer
 
         var stamped = Path.Combine(directory, $"{safeBase}_{DateTime.Now:yyyyMMddHHmmssfff}.{cleanExt}");
         return (stamped, false);
+    }
+
+    public static string SanitizeExtension(string? extension, string fallback = "mp4")
+    {
+        if (string.IsNullOrWhiteSpace(extension))
+            return fallback;
+
+        var raw = extension.Trim().TrimStart('.');
+        var queryIdx = raw.IndexOfAny(['?', '#', '/', '\\']);
+        if (queryIdx >= 0)
+            raw = raw[..queryIdx];
+
+        var sb = new StringBuilder(Math.Min(raw.Length, 8));
+        foreach (var ch in raw)
+        {
+            if (char.IsAsciiLetterOrDigit(ch))
+            {
+                sb.Append(char.ToLowerInvariant(ch));
+                if (sb.Length == 8)
+                    break;
+            }
+        }
+
+        return sb.Length > 0 ? sb.ToString() : fallback;
     }
 }

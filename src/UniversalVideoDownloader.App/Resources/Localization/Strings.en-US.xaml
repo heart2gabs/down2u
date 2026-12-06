@@ -328,5 +328,12 @@
     <sys:String x:Key="Error_QualityUnavailable">The selected quality or format is not available for this media.</sys:String>
     <sys:String x:Key="Error_NoSubtitlesAvailable">No subtitles or automatic captions were found for the configured languages.</sys:String>
     <sys:String x:Key="Error_Interrupted">The download was interrupted before completing.</sys:String>
+    <sys:String x:Key="Error_PermissionDenied">Destination folder is inaccessible or lacks write permission. Choose another folder.</sys:String>
     <sys:String x:Key="Error_Unknown">Unable to complete the operation. Inspect technical details for more information.</sys:String>
+    <sys:String x:Key="Preview_ItemsCount">{0} items</sys:String>
+    <sys:String x:Key="Preview_ClipEndWord">end</sys:String>
+    <sys:String x:Key="Window_Move">Move</sys:String>
+    <sys:String x:Key="Settings_CustomBinsUnverified">Note: binaries in this folder without a valid .sha256 sidecar are ignored for security.</sys:String>
+    <sys:String x:Key="Deps_DownloadFailedNotice">Could not download required tools automatically. Check your network or install them in Settings &gt; Advanced.</sys:String>
+    <sys:String x:Key="Notif_ClipboardAutoStarted">Automatic download started ({0})</sys:String>
 </ResourceDictionary>

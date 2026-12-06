@@ -7,6 +7,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Media3D;
 using System.Windows.Threading;
 using Microsoft.Win32;
 using UniversalVideoDownloader.App.Services;
@@ -62,6 +63,7 @@ public partial class MainWindow : Window
     private bool _shownTrayHintThisSession;
     private bool _isExitingForUpdate;
     private bool _isSessionEnding;
+    private DropPayloadKind? _cachedDragKind;
 
     [DllImport("user32.dll")]
     private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
@@ -143,11 +145,18 @@ public partial class MainWindow : Window
         _themeManager.ApplyTheme(s.Theme, s.AccentColorHex, this);
         _clipboardMonitor.Attach(this);
         _clipboardMonitor.SetEnabled(s.EnableClipboardMonitor);
-        _clipboardMonitor.CompatibleUrlDetected += async (_, payload) =>
+        _clipboardMonitor.CompatibleUrlDetected += (_, payload) =>
         {
-            await Dispatcher.InvokeAsync(async () =>
+            _ = Dispatcher.BeginInvoke(async () =>
             {
-                await _viewModel.HandleClipboardDetectedAsync(payload.Url, payload.Platform);
+                try
+                {
+                    await _viewModel.HandleClipboardDetectedAsync(payload.Url, payload.Platform);
+                }
+                catch
+                {
+                    // Non-fatal clipboard handler failure
+                }
             });
         };
     }
@@ -169,35 +178,49 @@ public partial class MainWindow : Window
         _trayIcon.Initialize();
         _notifications.Initialize();
 
-        _trayIcon.OpenRequested += (_, _) => Dispatcher.Invoke(BringToForeground);
-        _trayIcon.PasteAnalyzeRequested += (_, _) => Dispatcher.Invoke(async () =>
+        _trayIcon.OpenRequested += (_, _) => Dispatcher.BeginInvoke(BringToForeground);
+        _trayIcon.PasteAnalyzeRequested += (_, _) => _ = Dispatcher.BeginInvoke(async () =>
         {
-            BringToForeground();
-            _viewModel.SelectedTabIndex = 0;
-            await _viewModel.Home.PasteAndOptionallyAnalyzeCommand.ExecuteAsync(null);
+            try
+            {
+                BringToForeground();
+                _viewModel.SelectedTabIndex = 0;
+                await _viewModel.Home.PasteAndOptionallyAnalyzeCommand.ExecuteAsync(null);
+            }
+            catch
+            {
+                // Non-fatal tray paste action failure
+            }
         });
-        _trayIcon.PauseAllRequested += (_, _) => Dispatcher.Invoke(() => _viewModel.Downloads.PauseAllCommand.Execute(null));
-        _trayIcon.ResumeAllRequested += (_, _) => Dispatcher.Invoke(() => _viewModel.Downloads.ResumeAllCommand.Execute(null));
-        _trayIcon.ExitRequested += (_, _) => Dispatcher.Invoke(() =>
+        _trayIcon.PauseAllRequested += (_, _) => Dispatcher.BeginInvoke(() => _viewModel.Downloads.PauseAllCommand.Execute(null));
+        _trayIcon.ResumeAllRequested += (_, _) => Dispatcher.BeginInvoke(() => _viewModel.Downloads.ResumeAllCommand.Execute(null));
+        _trayIcon.ExitRequested += (_, _) => Dispatcher.BeginInvoke(() =>
         {
             AllowTrueClose = true;
             Close();
         });
 
-        _viewModel.RequestAppExitForUpdate += (_, _) => Dispatcher.Invoke(() =>
+        _viewModel.RequestAppExitForUpdate += (_, _) => Dispatcher.BeginInvoke(() =>
         {
             _isExitingForUpdate = true;
             AllowTrueClose = true;
             Close();
         });
 
-        _viewModel.BringToForegroundRequested += (_, _) => Dispatcher.Invoke(BringToForeground);
+        _viewModel.BringToForegroundRequested += (_, _) => Dispatcher.BeginInvoke(BringToForeground);
 
-        _notifications.ToastActionInvoked += (_, eArgs) => Dispatcher.Invoke(async () =>
+        _notifications.ToastActionInvoked += (_, eArgs) => _ = Dispatcher.BeginInvoke(async () =>
         {
-            if (eArgs.Action is "analyze_url" or "quick_download_url")
-                BringToForeground();
-            await _viewModel.HandleToastActionAsync(eArgs.Action, eArgs.Payload);
+            try
+            {
+                if (eArgs.Action is "analyze_url" or "quick_download_url")
+                    BringToForeground();
+                await _viewModel.HandleToastActionAsync(eArgs.Action, eArgs.Payload);
+            }
+            catch
+            {
+                // Non-fatal toast action failure
+            }
         });
 
         if (!StartHiddenInTray)
@@ -491,8 +514,7 @@ public partial class MainWindow : Window
         var restoreItem = new MenuItem { Header = loc["Window_Restore"], IsEnabled = isMax };
         restoreItem.Click += (_, _) => WindowState = WindowState.Normal;
 
-        var moveItem = new MenuItem { Header = "Mover", IsEnabled = !isMax };
-        if (loc.CurrentLanguage == "en-US") moveItem.Header = "Move";
+        var moveItem = new MenuItem { Header = loc["Window_Move"], IsEnabled = !isMax };
         moveItem.Click += (_, _) =>
         {
             if (hwnd != IntPtr.Zero)
@@ -545,8 +567,6 @@ public partial class MainWindow : Window
 
     private void MainWindow_OnClosing(object? sender, CancelEventArgs e)
     {
-        SaveWindowPlacement();
-
         // Safety first: never allow a hidden countdown to silently sleep/shut down the PC after clicking X
         if (_viewModel.IsPowerCountdownVisible)
         {
@@ -555,6 +575,7 @@ public partial class MainWindow : Window
 
         if (!AllowTrueClose && _settingsService.Current.MinimizeToTray)
         {
+            SaveWindowPlacement(waitForCompletion: false);
             e.Cancel = true;
             Hide();
             if (!_shownTrayHintThisSession)
@@ -567,6 +588,12 @@ public partial class MainWindow : Window
 
         if (!_isSessionEnding && !_isExitingForUpdate && _viewModel.HasActiveOperations)
         {
+            // Ensure window is visible before passing 'this' as MessageBox owner when exiting from tray (P2-13)
+            if (!IsVisible)
+            {
+                BringToForeground();
+            }
+
             var loc = LocalizationService.Instance;
             var result = MessageBox.Show(
                 this,
@@ -583,6 +610,7 @@ public partial class MainWindow : Window
             }
         }
 
+        SaveWindowPlacement(waitForCompletion: true);
         SystemEvents.UserPreferenceChanged -= OnSystemPreferenceChanged;
     }
 
@@ -740,17 +768,24 @@ public partial class MainWindow : Window
         return DropPayloadKind.None;
     }
 
-    private void HandlePreviewDrag(DragEventArgs e)
+    private void HandlePreviewDrag(DragEventArgs e, bool isDragEnter)
     {
         if (FileDragOutHelper.IsInternalDragActive || _viewModel.HasAnyModalOpen)
         {
+            _cachedDragKind = null;
             e.Effects = DragDropEffects.None;
             DropOverlay.Visibility = Visibility.Collapsed;
             e.Handled = true;
             return;
         }
 
-        var kind = ClassifyDropData(e.Data);
+        // Compute filesystem-aware ClassifyDropData ONCE on DragEnter and cache for DragOver (P2-03)
+        if (isDragEnter || !_cachedDragKind.HasValue)
+        {
+            _cachedDragKind = ClassifyDropData(e.Data);
+        }
+
+        var kind = _cachedDragKind.Value;
         if (kind == DropPayloadKind.MediaFiles)
         {
             e.Effects = DragDropEffects.Copy;
@@ -773,21 +808,23 @@ public partial class MainWindow : Window
         }
     }
 
-    private void MainWindow_OnPreviewDragEnter(object sender, DragEventArgs e) => HandlePreviewDrag(e);
+    private void MainWindow_OnPreviewDragEnter(object sender, DragEventArgs e) => HandlePreviewDrag(e, isDragEnter: true);
 
-    private void MainWindow_OnPreviewDragOver(object sender, DragEventArgs e) => HandlePreviewDrag(e);
+    private void MainWindow_OnPreviewDragOver(object sender, DragEventArgs e) => HandlePreviewDrag(e, isDragEnter: false);
 
     private void MainWindow_OnPreviewDragLeave(object sender, DragEventArgs e)
     {
         var pt = e.GetPosition(this);
         if (pt.X <= 2 || pt.Y <= 2 || pt.X >= ActualWidth - 2 || pt.Y >= ActualHeight - 2)
         {
+            _cachedDragKind = null;
             DropOverlay.Visibility = Visibility.Collapsed;
         }
     }
 
     private async void MainWindow_OnPreviewDrop(object sender, DragEventArgs e)
     {
+        _cachedDragKind = null;
         DropOverlay.Visibility = Visibility.Collapsed;
         if (FileDragOutHelper.IsInternalDragActive || _viewModel.HasAnyModalOpen)
         {
@@ -888,7 +925,9 @@ public partial class MainWindow : Window
         {
             if (current is TextBoxBase)
                 return true;
-            current = VisualTreeHelper.GetParent(current);
+            current = current is Visual or Visual3D
+                ? VisualTreeHelper.GetParent(current)
+                : LogicalTreeHelper.GetParent(current);
         }
         return false;
     }
@@ -907,13 +946,22 @@ public partial class MainWindow : Window
 
         if (s.WindowLeft.HasValue && s.WindowTop.HasValue)
         {
-            // Verify saved center intersects at least one currently connected monitor (handles mixed DPI & disconnected displays)
-            var physCenterX = (int)Math.Round((s.WindowLeft.Value + Width * 0.5) * primaryScaleX);
-            var physCenterY = (int)Math.Round((s.WindowTop.Value + Math.Min(Height, 80) * 0.5) * primaryScaleY);
-            var targetScreen = Forms.Screen.AllScreens.FirstOrDefault(scr =>
+            // Validate against both WPF logical virtual screen bounds (safe across mixed-DPI monitors)
+            // and physical monitor working areas to guard against disconnected secondary monitors (P2-13).
+            var logicalCenterX = s.WindowLeft.Value + Width * 0.5;
+            var logicalCenterY = s.WindowTop.Value + Math.Min(Height, 80) * 0.5;
+            var insideVirtualLogical =
+                logicalCenterX >= SystemParameters.VirtualScreenLeft &&
+                logicalCenterX <= SystemParameters.VirtualScreenLeft + SystemParameters.VirtualScreenWidth &&
+                logicalCenterY >= SystemParameters.VirtualScreenTop &&
+                logicalCenterY <= SystemParameters.VirtualScreenTop + SystemParameters.VirtualScreenHeight;
+
+            var physCenterX = (int)Math.Round(logicalCenterX * primaryScaleX);
+            var physCenterY = (int)Math.Round(logicalCenterY * primaryScaleY);
+            var insideAnyMonitor = Forms.Screen.AllScreens.Any(scr =>
                 scr.WorkingArea.Contains(physCenterX, physCenterY));
 
-            if (targetScreen is not null)
+            if (insideAnyMonitor || (insideVirtualLogical && Forms.Screen.AllScreens.Length > 1))
             {
                 Left = s.WindowLeft.Value;
                 Top = s.WindowTop.Value;
@@ -935,7 +983,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private void SaveWindowPlacement()
+    private void SaveWindowPlacement(bool waitForCompletion = false)
     {
         var s = _settingsService.Current;
         var bounds = WindowState == WindowState.Normal ? new Rect(Left, Top, Width, Height) : RestoreBounds;
@@ -947,6 +995,21 @@ public partial class MainWindow : Window
             s.WindowTop = bounds.Top;
         }
         s.WindowMaximized = WindowState == WindowState.Maximized;
-        _ = _settingsService.SaveAsync(s);
+
+        if (waitForCompletion)
+        {
+            try
+            {
+                Task.Run(() => _settingsService.SaveSilentAsync(s)).Wait(TimeSpan.FromMilliseconds(800));
+            }
+            catch
+            {
+                // Best-effort flush on exit
+            }
+        }
+        else
+        {
+            _ = _settingsService.SaveSilentAsync(s);
+        }
     }
 }

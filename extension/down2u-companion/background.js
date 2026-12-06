@@ -5,6 +5,7 @@ const CLIENT_HEADERS = {
   "X-Down2u-Client": "extension"
 };
 
+const BADGE_ALARM_NAME = "down2u-badge-poll";
 let queuePollTimer = null;
 let lastActiveCount = 0;
 
@@ -14,6 +15,7 @@ async function bridgePing() {
   try {
     const res = await fetch(`${BRIDGE_BASE}/api/ping`, {
       method: "GET",
+      headers: { "X-Down2u-Client": "extension" },
       signal: controller.signal
     });
     if (!res.ok) return { online: false };
@@ -148,8 +150,26 @@ function scheduleNextPoll() {
     if (!res.ok) {
       lastActiveCount = 0;
       setBadge("", null);
+      clearBadgeAlarm();
     }
   }, 2200);
+  try {
+    if (ext.alarms) {
+      ext.alarms.create(BADGE_ALARM_NAME, { delayInMinutes: 0.5 });
+    }
+  } catch {
+    // Ignore alarm unavailability
+  }
+}
+
+function clearBadgeAlarm() {
+  try {
+    if (ext.alarms) {
+      ext.alarms.clear(BADGE_ALARM_NAME);
+    }
+  } catch {
+    // Ignore alarm unavailability
+  }
 }
 
 function stopBadgePolling() {
@@ -157,6 +177,20 @@ function stopBadgePolling() {
     clearTimeout(queuePollTimer);
     queuePollTimer = null;
   }
+  clearBadgeAlarm();
+}
+
+if (ext.alarms && ext.alarms.onAlarm) {
+  ext.alarms.onAlarm.addListener(async (alarm) => {
+    if (alarm && alarm.name === BADGE_ALARM_NAME) {
+      const res = await bridgeQueue();
+      if (!res.ok) {
+        lastActiveCount = 0;
+        setBadge("", null);
+        clearBadgeAlarm();
+      }
+    }
+  });
 }
 
 ext.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
@@ -186,7 +220,9 @@ ext.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     return task;
   }
 
-  task.then(sendResponse);
+  task
+    .then(sendResponse)
+    .catch((err) => sendResponse({ ok: false, offline: false, error: err?.message || "Bridge error" }));
   return true;
 });
 

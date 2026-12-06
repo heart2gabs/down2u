@@ -13,10 +13,10 @@ public sealed record ClassifiedError(
 
 public static partial class ErrorClassifier
 {
-    [GeneratedRegex(@"C:\\Users\\[^\\/\s]+", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    [GeneratedRegex(@"([A-Za-z]):\\Users\\[^\\/\s]+", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
     private static partial Regex UserPathRegex();
 
-    [GeneratedRegex(@"(token|auth|cookie|key|password|secret)=[^&\s]+", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    [GeneratedRegex(@"(token|auth|cookie|key|password|secret|signature|sig)=[^&\s]+", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
     private static partial Regex SecretParamRegex();
 
     public static ClassifiedError Classify(string? rawError, Exception? exception = null)
@@ -26,7 +26,9 @@ public static partial class ErrorClassifier
         var lower = combined.ToLowerInvariant();
 
         var httpEx = FindException<HttpRequestException>(exception);
-        if (httpEx?.StatusCode is HttpStatusCode.Forbidden)
+        if (httpEx?.StatusCode is HttpStatusCode.Unauthorized)
+            return new(DownloadErrorKind.PrivateOrProtected, "Error_PrivateOrProtected", sanitized);
+        if (httpEx?.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.UnavailableForLegalReasons)
             return new(DownloadErrorKind.AccessRestricted, "Error_AccessRestricted", sanitized);
         if (httpEx?.StatusCode is HttpStatusCode.TooManyRequests)
             return new(DownloadErrorKind.RateLimited, "Error_RateLimited", sanitized);
@@ -39,9 +41,16 @@ public static partial class ErrorClassifier
         if (exception is OperationCanceledException)
             return new(DownloadErrorKind.Interrupted, "Error_Interrupted", sanitized);
 
-        if (exception is IOException ioEx &&
-            (ioEx.HResult == unchecked((int)0x80070070) || lower.Contains("not enough space") || lower.Contains("no space left")))
+        var ioEx = FindException<IOException>(exception);
+        if (ioEx is not null &&
+            (ioEx.HResult == unchecked((int)0x80070070) ||
+             ioEx.HResult == unchecked((int)0x80070027) ||
+             lower.Contains("not enough space") ||
+             lower.Contains("no space left")))
             return new(DownloadErrorKind.InsufficientDiskSpace, "Error_InsufficientDiskSpace", sanitized);
+
+        if (FindException<UnauthorizedAccessException>(exception) is not null)
+            return new(DownloadErrorKind.AccessRestricted, "Error_AccessRestricted", sanitized);
 
         if (lower.Contains("no space left") || lower.Contains("disk full") || lower.Contains("not enough space"))
             return new(DownloadErrorKind.InsufficientDiskSpace, "Error_InsufficientDiskSpace", sanitized);
@@ -65,6 +74,9 @@ public static partial class ErrorClassifier
             lower.Contains("only works when logged-in") ||
             lower.Contains("sent an empty media response") ||
             lower.Contains("only available to members") ||
+            lower.Contains("members-only") ||
+            lower.Contains("members only") ||
+            lower.Contains("http error 401") ||
             lower.Contains("registered users only") ||
             lower.Contains("account is private"))
             return new(DownloadErrorKind.PrivateOrProtected, "Error_PrivateOrProtected", sanitized);
@@ -72,6 +84,7 @@ public static partial class ErrorClassifier
         if (lower.Contains("geo-restricted") ||
             lower.Contains("not available in your country") ||
             lower.Contains("http error 403") ||
+            lower.Contains("http error 451") ||
             lower.Contains("forbidden") ||
             lower.Contains("age-restricted") ||
             lower.Contains("blocked it in your country"))
@@ -84,7 +97,12 @@ public static partial class ErrorClassifier
             return new(DownloadErrorKind.RateLimited, "Error_RateLimited", sanitized);
 
         if (lower.Contains("video unavailable") ||
+            lower.Contains("video is unavailable") ||
+            lower.Contains("video isn't available") ||
+            lower.Contains("this video is not available") ||
+            lower.Contains("premiere will begin") ||
             lower.Contains("http error 404") ||
+            lower.Contains("http error 410") ||
             lower.Contains("has been removed") ||
             lower.Contains("does not exist") ||
             lower.Contains("no longer available") ||
@@ -221,7 +239,7 @@ public static partial class ErrorClassifier
         if (string.IsNullOrWhiteSpace(details))
             return string.Empty;
 
-        var scrubbed = UserPathRegex().Replace(details, @"C:\Users\<user>");
+        var scrubbed = UserPathRegex().Replace(details, @"$1:\Users\<user>");
         scrubbed = SecretParamRegex().Replace(scrubbed, "$1=<redacted>");
         return scrubbed.Length > 4000 ? scrubbed[..4000] + "\n..." : scrubbed;
     }

@@ -620,13 +620,9 @@
     const toast = popoverEl ? popoverEl.querySelector(".d2u-toast") : null;
 
     if (resp && resp.ok) {
-      if (payload.mode !== "ThumbnailOnly" && payload.mode !== "SubtitlesOnly") {
-        historyState = { url: location.href, downloaded: true, formattedDate: new Date().toLocaleDateString("pt-BR") };
-        updateDownloadedBadgeUi();
-      }
       const msg = payload.startSec !== undefined || payload.endSec !== undefined
-        ? `Trecho ${formatTime(payload.startSec ?? 0)}–${payload.endSec !== undefined ? formatTime(payload.endSec) : "fim"} enviado ✓`
-        : "Enviado para o down2u ✓";
+        ? `Trecho ${formatTime(payload.startSec ?? 0)}–${payload.endSec !== undefined ? formatTime(payload.endSec) : "fim"} na fila ✓`
+        : "Enviado para a fila do down2u ✓";
 
       if (showFloatingFeedback || !panelOpen) {
         showFabToast(msg, "ok");
@@ -1151,15 +1147,19 @@
 
   let evalTimer = null;
   const observer = new MutationObserver(() => {
-    clearTimeout(evalTimer);
+    if (document.hidden || document.fullscreenElement) return;
+    if (evalTimer) return;
     evalTimer = setTimeout(() => {
+      evalTimer = null;
       handleUrlChange();
       evaluateVisibility();
-    }, 500);
+    }, 800);
   });
-  observer.observe(document.documentElement, { childList: true, subtree: true });
+  observer.observe(document.body || document.documentElement, { childList: true, subtree: true });
 
-  setInterval(handleUrlChange, 1200);
+  setInterval(() => {
+    if (!document.hidden) handleUrlChange();
+  }, 2000);
   loadPreferences();
   setTimeout(evaluateVisibility, 650);
 })();

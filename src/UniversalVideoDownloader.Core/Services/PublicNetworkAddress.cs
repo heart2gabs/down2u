@@ -109,6 +109,15 @@ public static class PublicNetworkAddress
             if (b[0] == 0xFF) return false;
             // 2001:db8::/32 (Documentation)
             if (b[0] == 0x20 && b[1] == 0x01 && b[2] == 0x0D && b[3] == 0xB8) return false;
+            // 2001:0000::/32 (Teredo IPv4 tunneling) (P2-12)
+            if (b[0] == 0x20 && b[1] == 0x01 && b[2] == 0x00 && b[3] == 0x00) return false;
+            // 2002::/16 (6to4 IPv4 embedding, e.g. 2002:7f00:0001::1) (P2-12)
+            if (b[0] == 0x20 && b[1] == 0x02) return false;
+            // 64:ff9b::/96 (NAT64 well-known) and 64:ff9b:1::/48 (NAT64 local-use) (P2-12)
+            if (b[0] == 0x00 && b[1] == 0x64 && b[2] == 0xFF && b[3] == 0x9B) return false;
+            // 100::/64 (Discard-Only RFC 6666)
+            if (b[0] == 0x01 && b[1] == 0x00 && b[2] == 0x00 && b[3] == 0x00 &&
+                b[4] == 0x00 && b[5] == 0x00 && b[6] == 0x00 && b[7] == 0x00) return false;
             // ::/96 and ::ffff:0:0/96 (IPv4-compatible / reserved)
             var allFirst12Zero = true;
             for (var i = 0; i < 12; i++)

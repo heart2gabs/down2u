@@ -110,7 +110,9 @@ public static class ByteFormatter
         {
             if (parts.Length == 1)
             {
-                if (!double.TryParse(parts[0], NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var s) || s < 0)
+                var secPart = parts[0].Replace(',', '.');
+                if (!double.TryParse(secPart, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var s) ||
+                    !double.IsFinite(s) || s < 0)
                     return false;
                 seconds = s;
                 return true;
@@ -118,18 +120,20 @@ public static class ByteFormatter
 
             if (parts.Length == 2)
             {
+                var secPart = parts[1].Replace(',', '.');
                 if (!int.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out var m) ||
-                    !double.TryParse(parts[1], NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var s) ||
-                    m < 0 || s < 0 || s >= 60)
+                    !double.TryParse(secPart, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var s) ||
+                    !double.IsFinite(s) || m < 0 || s < 0 || s >= 60)
                     return false;
                 seconds = m * 60.0 + s;
                 return true;
             }
 
+            var hSecPart = parts[2].Replace(',', '.');
             if (!int.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out var h) ||
                 !int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out var min) ||
-                !double.TryParse(parts[2], NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var sec) ||
-                h < 0 || min < 0 || min >= 60 || sec < 0 || sec >= 60)
+                !double.TryParse(hSecPart, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var sec) ||
+                !double.IsFinite(sec) || h < 0 || min < 0 || min >= 60 || sec < 0 || sec >= 60)
                 return false;
 
             seconds = h * 3600.0 + min * 60.0 + sec;

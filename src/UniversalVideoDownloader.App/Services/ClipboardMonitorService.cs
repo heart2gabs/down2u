@@ -54,7 +54,10 @@ public sealed class ClipboardMonitorService : IDisposable
 
     public void SuppressNextCopy(string url)
     {
-        _suppressedOwnUrl = url;
+        var validation = UrlValidator.Validate(url);
+        _suppressedOwnUrl = validation.IsValid && validation.NormalizedUri is not null
+            ? validation.NormalizedUri.AbsoluteUri
+            : url.Trim();
     }
 
     private void StartListening()

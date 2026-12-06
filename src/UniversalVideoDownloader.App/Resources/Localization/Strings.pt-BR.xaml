@@ -341,5 +341,12 @@
     <sys:String x:Key="Error_QualityUnavailable">A qualidade ou formato selecionado não está disponível para esta mídia.</sys:String>
     <sys:String x:Key="Error_NoSubtitlesAvailable">Nenhuma legenda ou legenda automática foi encontrada para os idiomas configurados.</sys:String>
     <sys:String x:Key="Error_Interrupted">O download foi interrompido antes da conclusão.</sys:String>
+    <sys:String x:Key="Error_PermissionDenied">Sem permissão de escrita ou pasta de destino inacessível. Escolha outra pasta.</sys:String>
     <sys:String x:Key="Error_Unknown">Não foi possível concluir a operação. Consulte os detalhes técnicos para mais informações.</sys:String>
+    <sys:String x:Key="Preview_ItemsCount">{0} itens</sys:String>
+    <sys:String x:Key="Preview_ClipEndWord">fim</sys:String>
+    <sys:String x:Key="Window_Move">Mover</sys:String>
+    <sys:String x:Key="Settings_CustomBinsUnverified">Atenção: binários nesta pasta sem arquivo .sha256 válido são ignorados por segurança.</sys:String>
+    <sys:String x:Key="Deps_DownloadFailedNotice">Não foi possível baixar as dependências automáticas. Verifique sua internet ou atualize em Configurações &gt; Avançado.</sys:String>
+    <sys:String x:Key="Notif_ClipboardAutoStarted">Download automático iniciado ({0})</sys:String>
 </ResourceDictionary>

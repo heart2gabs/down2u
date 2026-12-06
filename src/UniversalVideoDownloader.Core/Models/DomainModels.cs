@@ -132,6 +132,7 @@ public sealed class DownloadRequest
     public string CodecLabel { get; init; } = string.Empty;
     public long? EstimatedBytes { get; init; }
     public string? ExtractorHint { get; init; }
+    public bool NeedsPreAnalysis { get; init; }
 }
 
 public sealed class DownloadJob
@@ -164,6 +165,38 @@ public sealed class DownloadJob
     public DateTime UpdatedAtUtc { get; set; } = DateTime.UtcNow;
     public DateTime? CompletedAtUtc { get; set; }
     public string RequestJson { get; set; } = string.Empty;
+
+    public DownloadJob CloneSnapshot() => new()
+    {
+        Id = Id,
+        Url = Url,
+        Title = Title,
+        Author = Author,
+        PlatformId = PlatformId,
+        PlatformName = PlatformName,
+        ThumbnailUrl = ThumbnailUrl,
+        LocalThumbnailPath = LocalThumbnailPath,
+        FileName = FileName,
+        OutputFilePath = OutputFilePath,
+        QualityLabel = QualityLabel,
+        FormatLabel = FormatLabel,
+        CodecLabel = CodecLabel,
+        Status = Status,
+        ProgressPercent = ProgressPercent,
+        SpeedBytesPerSecond = SpeedBytesPerSecond,
+        EtaSeconds = EtaSeconds,
+        DownloadedBytes = DownloadedBytes,
+        TotalBytes = TotalBytes,
+        RequiresConversion = RequiresConversion,
+        ErrorKind = ErrorKind,
+        ErrorMessage = ErrorMessage,
+        ErrorTechnicalDetails = ErrorTechnicalDetails,
+        RetryCount = RetryCount,
+        CreatedAtUtc = CreatedAtUtc,
+        UpdatedAtUtc = UpdatedAtUtc,
+        CompletedAtUtc = CompletedAtUtc,
+        RequestJson = RequestJson
+    };
 }
 
 public sealed class HistoryEntry
@@ -222,7 +255,10 @@ public sealed record HardwareEncoderCapabilities(
     bool HasAmdAmf,
     bool HasIntelQsv,
     IReadOnlyList<string> DetectedGpus,
-    HardwareAccelerationMode RecommendedMode);
+    HardwareAccelerationMode RecommendedMode,
+    bool HasHevcNvidiaNvenc = false,
+    bool HasHevcAmdAmf = false,
+    bool HasHevcIntelQsv = false);
 
 public sealed record LocalMediaProbeResult(
     string FilePath,
@@ -234,7 +270,8 @@ public sealed record LocalMediaProbeResult(
     string VideoCodec,
     string AudioCodec,
     bool HasVideo,
-    bool HasAudio);
+    bool HasAudio,
+    bool IsValid = true);
 
 public sealed record LocalConversionRequest
 {

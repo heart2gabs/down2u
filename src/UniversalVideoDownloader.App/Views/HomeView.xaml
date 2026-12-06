@@ -148,7 +148,7 @@
 
                 <!-- Analysis Progress Bar with Cancel Action -->
                 <StackPanel Margin="2,12,2,0" Visibility="{Binding IsAnalyzing, Converter={StaticResource BoolToVis}}">
-                    <ProgressBar IsIndeterminate="True" Height="3" />
+                    <ProgressBar IsIndeterminate="{Binding IsAnalyzing}" Height="3" />
                     <Grid Margin="0,6,0,0">
                         <TextBlock Text="{DynamicResource Home_Analyzing}" Style="{StaticResource CaptionText}" VerticalAlignment="Center" />
                         <Button Style="{StaticResource GhostButton}" HorizontalAlignment="Right" Padding="8,2" MinHeight="22"
@@ -660,10 +660,10 @@
                                       Visibility="{Binding ShowWatermarkFreeOption, Converter={StaticResource BoolToVis}}" />
                             <CheckBox IsChecked="{Binding DownloadSubtitles}" Margin="0,0,16,6"
                                       Content="{DynamicResource Preview_Subtitles}"
-                                      Visibility="{Binding IsImageMode, Converter={StaticResource InverseBoolToVis}}" />
+                                      Visibility="{Binding ShowSubtitlesCheckbox, Converter={StaticResource BoolToVis}}" />
                             <CheckBox IsChecked="{Binding EmbedSubtitles}" Margin="0,0,16,6"
                                       Content="{DynamicResource Preview_EmbedSubtitles}"
-                                      Visibility="{Binding DownloadSubtitles, Converter={StaticResource BoolToVis}}" />
+                                      Visibility="{Binding ShowEmbedSubtitlesCheckbox, Converter={StaticResource BoolToVis}}" />
                             <CheckBox IsChecked="{Binding DownloadThumbnail}" Margin="0,0,16,6"
                                       Content="{DynamicResource Preview_Thumbnail}" />
                             <CheckBox IsChecked="{Binding PreserveMetadata}" Margin="0,0,16,6"
@@ -845,9 +845,8 @@
                                                 BorderBrush="{DynamicResource HairlineBorderBrush}" BorderThickness="1"
                                                 HorizontalAlignment="Left" ClipToBounds="True">
                                             <Grid>
-                                                <Border Width="18" Height="13" CornerRadius="3" Background="#EF4444" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                                    <Path Data="M 0,0 L 5,3 L 0,6 Z" Fill="White" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="1,0,0,0" />
-                                                </Border>
+                                                <TextBlock Text="&#xE714;" Style="{StaticResource GlyphIcon}" FontSize="14"
+                                                           Foreground="{DynamicResource TextTertiaryBrush}" />
                                                 <Image Source="{Binding ThumbnailPath, Converter={StaticResource FilePathToImg}}"
                                                        Stretch="UniformToFill" />
                                             </Grid>

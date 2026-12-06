@@ -16,6 +16,7 @@ public sealed partial class DownloadItemViewModel : ObservableObject
 {
     private readonly IDownloadManager _manager;
     private readonly ShellService _shell;
+    private string? _errorResourceKey;
 
     public string Id { get; }
     public string Url { get; }
@@ -46,7 +47,8 @@ public sealed partial class DownloadItemViewModel : ObservableObject
     public bool CanRetry => !IsTransitioning && Status is DownloadStatus.Failed or DownloadStatus.Cancelled;
     public bool CanOpenFile => Status == DownloadStatus.Completed && !string.IsNullOrWhiteSpace(OutputFilePath) && File.Exists(OutputFilePath);
     public bool CanDragOut => CanOpenFile;
-    public bool IsIndeterminate => Status is DownloadStatus.Analyzing or DownloadStatus.Merging or DownloadStatus.Converting;
+    public bool IsIndeterminate => Status is DownloadStatus.Analyzing or DownloadStatus.Merging or DownloadStatus.Converting ||
+                                   (Status == DownloadStatus.Downloading && ProgressPercent < 0);
     public bool HasError => Status == DownloadStatus.Failed && !string.IsNullOrWhiteSpace(ErrorMessage);
 
     public DownloadItemViewModel(DownloadJob job, IDownloadManager manager, ShellService shell)
@@ -70,7 +72,7 @@ public sealed partial class DownloadItemViewModel : ObservableObject
         Status = job.Status;
         IsTransitioning = false;
         ProgressPercent = job.ProgressPercent;
-        PercentageText = $"{job.ProgressPercent:F0}%";
+        PercentageText = job.ProgressPercent < 0 ? "—" : $"{job.ProgressPercent:F0}%";
         SpeedText = job.SpeedBytesPerSecond > 0 ? ByteFormatter.FormatSpeed(job.SpeedBytesPerSecond) : "—";
         EtaText = job.EtaSeconds.HasValue && job.Status == DownloadStatus.Downloading
             ? ByteFormatter.FormatEta(job.EtaSeconds)
@@ -80,6 +82,7 @@ public sealed partial class DownloadItemViewModel : ObservableObject
             ? $"{ByteFormatter.FormatBytes(job.DownloadedBytes)} / {ByteFormatter.FormatBytes(job.TotalBytes)}"
             : job.DownloadedBytes > 0 ? ByteFormatter.FormatBytes(job.DownloadedBytes) : "—";
 
+        _errorResourceKey = job.ErrorMessage;
         RefreshLocalizedStatus(job.ErrorMessage);
         ErrorTechnicalDetails = job.ErrorTechnicalDetails;
 
@@ -107,12 +110,14 @@ public sealed partial class DownloadItemViewModel : ObservableObject
     {
         var loc = LocalizationService.Instance;
         StatusText = loc[$"Status_{Status}"];
-        if (!string.IsNullOrWhiteSpace(errorKey))
+        var effectiveKey = errorKey ?? _errorResourceKey;
+        if (Status == DownloadStatus.Failed && !string.IsNullOrWhiteSpace(effectiveKey))
         {
-            ErrorMessage = loc[errorKey];
+            ErrorMessage = loc[effectiveKey];
         }
         else if (Status != DownloadStatus.Failed)
         {
+            _errorResourceKey = null;
             ErrorMessage = null;
         }
     }
@@ -124,6 +129,7 @@ public sealed partial class DownloadItemViewModel : ObservableObject
         IsTransitioning = true;
         StatusText = LocalizationService.Instance["Action_Pausing"];
         await _manager.PauseAsync(Id);
+        _ = EnsureTransitionResolvedAsync();
     }
 
     [RelayCommand]
@@ -132,6 +138,7 @@ public sealed partial class DownloadItemViewModel : ObservableObject
         if (!CanResume) return;
         IsTransitioning = true;
         await _manager.ResumeAsync(Id);
+        _ = EnsureTransitionResolvedAsync();
     }
 
     [RelayCommand]
@@ -141,6 +148,26 @@ public sealed partial class DownloadItemViewModel : ObservableObject
         IsTransitioning = true;
         StatusText = LocalizationService.Instance["Action_Cancelling"];
         await _manager.CancelAsync(Id);
+        _ = EnsureTransitionResolvedAsync();
+    }
+
+    private async Task EnsureTransitionResolvedAsync()
+    {
+        // Safety guard: never allow IsTransitioning to lock row buttons permanently if state changed concurrently (P1-13)
+        await Task.Delay(1500);
+        if (!IsTransitioning)
+            return;
+
+        var latest = _manager.GetSnapshot().FirstOrDefault(j => j.Id == Id);
+        if (latest is not null)
+        {
+            UpdateFromModel(latest);
+        }
+        else
+        {
+            IsTransitioning = false;
+            RefreshLocalizedStatus();
+        }
     }
 
     [RelayCommand] private Task RetryAsync() => _manager.RetryAsync(Id);
@@ -244,9 +271,10 @@ public sealed partial class DownloadsViewModel : ObservableObject
         if (SelectedPostQueueAction == PostQueueAction.None)
             return;
 
-        if (ActiveCount > 0)
+        if (ActiveCount > 0 || PausedCount > 0)
         {
-            _sawActiveSincePostActionArmed = true;
+            if (ActiveCount > 0)
+                _sawActiveSincePostActionArmed = true;
             return;
         }
 
@@ -271,7 +299,14 @@ public sealed partial class DownloadsViewModel : ObservableObject
     {
         if (_index.TryGetValue(job.Id, out var existing))
         {
+            var statusChanged = existing.Status != job.Status;
             existing.UpdateFromModel(job);
+            if (!statusChanged)
+            {
+                // Fast path for high-frequency progress ticks: update taskbar without O(N) filter rebuild (P2-11)
+                UpdateTaskbarProgress();
+                return;
+            }
         }
         else
         {
@@ -294,39 +329,60 @@ public sealed partial class DownloadsViewModel : ObservableObject
 
     private void RebuildFilterAndMetrics()
     {
-        TotalCount = AllItems.Count;
-        ActiveCount = AllItems.Count(i => i.Status is DownloadStatus.Queued or DownloadStatus.Analyzing or DownloadStatus.Downloading or DownloadStatus.Merging or DownloadStatus.Converting);
-        CompletedCount = AllItems.Count(i => i.Status == DownloadStatus.Completed);
-        PausedCount = AllItems.Count(i => i.Status == DownloadStatus.Paused);
-        FailedCount = AllItems.Count(i => i.Status == DownloadStatus.Failed);
-        HasPausableItems = AllItems.Any(i => i.CanPause);
-        HasResumableItems = PausedCount > 0;
-        HasClearableItems = AllItems.Any(i => i.Status is DownloadStatus.Completed or DownloadStatus.Cancelled);
-
+        int activeCount = 0, completedCount = 0, pausedCount = 0, failedCount = 0;
+        bool hasPausable = false, hasClearable = false;
         var query = SearchQuery.Trim();
-        var matching = AllItems.Where(item =>
+        var matching = new List<DownloadItemViewModel>(AllItems.Count);
+        var matchingSet = new HashSet<DownloadItemViewModel>();
+
+        foreach (var item in AllItems)
         {
+            var st = item.Status;
+            if (st is DownloadStatus.Queued or DownloadStatus.Analyzing or DownloadStatus.Downloading or DownloadStatus.Merging or DownloadStatus.Converting)
+                activeCount++;
+            else if (st == DownloadStatus.Completed)
+                completedCount++;
+            else if (st == DownloadStatus.Paused)
+                pausedCount++;
+            else if (st == DownloadStatus.Failed)
+                failedCount++;
+
+            if (item.CanPause) hasPausable = true;
+            if (st is DownloadStatus.Completed or DownloadStatus.Cancelled) hasClearable = true;
+
             var matchesFilter = ActiveFilter switch
             {
-                "active" => item.Status is DownloadStatus.Queued or DownloadStatus.Analyzing or DownloadStatus.Downloading or DownloadStatus.Merging or DownloadStatus.Converting,
-                "completed" => item.Status == DownloadStatus.Completed,
-                "paused" => item.Status == DownloadStatus.Paused,
-                "failed" => item.Status == DownloadStatus.Failed,
+                "active" => st is DownloadStatus.Queued or DownloadStatus.Analyzing or DownloadStatus.Downloading or DownloadStatus.Merging or DownloadStatus.Converting,
+                "completed" => st == DownloadStatus.Completed,
+                "paused" => st == DownloadStatus.Paused,
+                "failed" => st == DownloadStatus.Failed,
                 _ => true
             };
 
-            if (!matchesFilter) return false;
-            if (string.IsNullOrEmpty(query)) return true;
+            if (matchesFilter &&
+                (string.IsNullOrEmpty(query) ||
+                 item.FileName.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                 item.PlatformName.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                 item.Url.Contains(query, StringComparison.OrdinalIgnoreCase)))
+            {
+                matching.Add(item);
+                matchingSet.Add(item);
+            }
+        }
 
-            return item.FileName.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-                   item.PlatformName.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-                   item.Url.Contains(query, StringComparison.OrdinalIgnoreCase);
-        }).ToList();
+        TotalCount = AllItems.Count;
+        ActiveCount = activeCount;
+        CompletedCount = completedCount;
+        PausedCount = pausedCount;
+        FailedCount = failedCount;
+        HasPausableItems = hasPausable;
+        HasResumableItems = pausedCount > 0;
+        HasClearableItems = hasClearable;
 
-        // Sync FilteredItems cleanly without jarring scroll jumps
+        // Sync FilteredItems cleanly in O(N) without jarring scroll jumps
         for (var i = FilteredItems.Count - 1; i >= 0; i--)
         {
-            if (!matching.Contains(FilteredItems[i]))
+            if (!matchingSet.Contains(FilteredItems[i]))
                 FilteredItems.RemoveAt(i);
         }
 

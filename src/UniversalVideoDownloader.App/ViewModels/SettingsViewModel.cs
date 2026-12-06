@@ -8,6 +8,7 @@ using UniversalVideoDownloader.Core.Interfaces;
 using UniversalVideoDownloader.Core.Models;
 using UniversalVideoDownloader.Core.Services;
 using UniversalVideoDownloader.Infrastructure.Companion;
+using UniversalVideoDownloader.Infrastructure.Dependencies;
 
 namespace UniversalVideoDownloader.App.ViewModels;
 
@@ -27,6 +28,8 @@ public sealed partial class SettingsViewModel : ObservableObject
     private readonly ShellService _shell;
     private readonly IDiagnosticsLogger _logger;
     private bool _suppressSave;
+    private DependencyStatus? _lastDepStatus;
+    private HardwareEncoderCapabilities? _lastHwCaps;
 
     public event EventHandler<AppUpdateInfo>? AppUpdateAvailable;
 
@@ -149,37 +152,44 @@ public sealed partial class SettingsViewModel : ObservableObject
         LocalizationService.Instance.LanguageChanged += (_, _) =>
         {
             RefreshCompanionStatus();
-            _ = InitializeDiagnosticsAsync();
+            RefreshLocalizedDiagnosticsDisplay();
         };
     }
 
     public async Task InitializeDiagnosticsAsync()
     {
-        var loc = LocalizationService.Instance;
         var status = await _dependencyManager.GetStatusAsync();
-        await Application.Current.Dispatcher.InvokeAsync(() =>
+        _lastDepStatus = status;
+        _lastHwCaps = await _hwDetector.DetectAsync(status.FfmpegPath);
+        await Application.Current.Dispatcher.InvokeAsync(RefreshLocalizedDiagnosticsDisplay);
+        await RefreshLogsAsync();
+    }
+
+    private void RefreshLocalizedDiagnosticsDisplay()
+    {
+        var loc = LocalizationService.Instance;
+        if (_lastDepStatus is { } status)
         {
             YtDlpVersionText = status.IsYtDlpReady ? status.YtDlpVersion! : loc["Settings_NotInstalled"];
             FfmpegVersionText = status.IsFfmpegReady
                 ? $"FFmpeg {status.FfmpegVersion} / FFprobe {status.FfprobeVersion}"
                 : loc["Settings_NotInstalled"];
-            ToolsLocationDisplay = _dependencyManager.ResolveToolsDirectory();
-        });
+            var dir = _dependencyManager.ResolveToolsDirectory();
+            ToolsLocationDisplay = DependencyManager.HasUnverifiedBinariesInDirectory(CustomDependenciesDirectory)
+                ? $"{dir} — {loc["Settings_CustomBinsUnverified"]}"
+                : dir;
+        }
 
-        var hw = await _hwDetector.DetectAsync(status.FfmpegPath);
-        var gpuList = hw.DetectedGpus.Count > 0 ? string.Join(", ", hw.DetectedGpus) : "CPU";
-        var encoders = new List<string>();
-        if (hw.HasNvidiaNvenc) encoders.Add("NVENC");
-        if (hw.HasAmdAmf) encoders.Add("AMF");
-        if (hw.HasIntelQsv) encoders.Add("QSV");
-        var encSummary = encoders.Count > 0 ? string.Join(", ", encoders) : loc["Settings_CpuOnly"];
-
-        await Application.Current.Dispatcher.InvokeAsync(() =>
+        if (_lastHwCaps is { } hw)
         {
+            var gpuList = hw.DetectedGpus.Count > 0 ? string.Join(", ", hw.DetectedGpus) : "CPU";
+            var encoders = new List<string>();
+            if (hw.HasNvidiaNvenc) encoders.Add("NVENC");
+            if (hw.HasAmdAmf) encoders.Add("AMF");
+            if (hw.HasIntelQsv) encoders.Add("QSV");
+            var encSummary = encoders.Count > 0 ? string.Join(", ", encoders) : loc["Settings_CpuOnly"];
             HardwareInfoText = $"{gpuList} ({encSummary})";
-        });
-
-        await RefreshLogsAsync();
+        }
     }
 
     private void LoadFromModel(AppSettings s)
@@ -190,7 +200,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             Language = s.Language;
             Theme = s.Theme;
             AccentColorHex = s.AccentColorHex;
-            StartWithWindows = _startupService.IsEnabled() || s.StartWithWindows;
+            StartWithWindows = _startupService.IsEnabled();
             MinimizeToTray = s.MinimizeToTray;
             EnableNotifications = s.EnableNotifications;
             EnableClipboardMonitor = s.EnableClipboardMonitor;
@@ -477,6 +487,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     [RelayCommand]
     private async Task CheckDependencyUpdatesAsync()
     {
+        if (IsUpdatingDependency) return;
         var loc = LocalizationService.Instance;
         IsUpdatingDependency = true;
         DependencyUpdatePercent = 20;
@@ -484,8 +495,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         try
         {
             var status = await _dependencyManager.CheckForUpdatesAsync();
-            YtDlpVersionText = status.IsYtDlpReady ? status.YtDlpVersion! : loc["Settings_NotInstalled"];
-            FfmpegVersionText = status.IsFfmpegReady ? $"FFmpeg {status.FfmpegVersion}" : loc["Settings_NotInstalled"];
+            _lastDepStatus = status;
+            RefreshLocalizedDiagnosticsDisplay();
             DependencyUpdatePercent = 100;
             DependencyUpdateMessage = status.IsUpdateAvailable
                 ? loc.Format("Settings_DepAvailable", status.LatestYtDlpVersion ?? "", status.YtDlpVersion ?? loc["Settings_None"])
@@ -500,6 +511,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     [RelayCommand]
     private async Task UpdateYtDlpAsync()
     {
+        if (IsUpdatingDependency) return;
         var loc = LocalizationService.Instance;
         IsUpdatingDependency = true;
         var progress = new Progress<(double Percent, string Message)>(p =>
@@ -523,6 +535,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     [RelayCommand]
     private async Task UpdateFfmpegAsync()
     {
+        if (IsUpdatingDependency) return;
         var loc = LocalizationService.Instance;
         IsUpdatingDependency = true;
         var progress = new Progress<(double Percent, string Message)>(p =>
@@ -632,6 +645,11 @@ public sealed partial class SettingsViewModel : ObservableObject
         _themeManager.ApplyTheme(defaults.Theme, defaults.AccentColorHex, Application.Current.MainWindow);
         _startupService.SetEnabled(defaults.StartWithWindows);
         _clipboardMonitor.SetEnabled(defaults.EnableClipboardMonitor);
+        if (defaults.EnableBrowserCompanion)
+            _companionBridge.Start(defaults.BrowserCompanionPort);
+        else
+            _companionBridge.Stop();
+        RefreshCompanionStatus();
         _downloadManager.ApplySettings(defaults);
     }
 }

@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
+using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
@@ -21,6 +22,10 @@ public sealed class DownloadManager : IDownloadManager
         Converters = { new JsonStringEnumConverter() }
     };
 
+    private static readonly TimeSpan HttpHeadersTimeout = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan HttpChunkReadTimeout = TimeSpan.FromSeconds(45);
+    private const long MaxThumbnailDownloadBytes = 25L * 1024 * 1024;
+
     private readonly IDownloadQueueRepository _queueRepo;
     private readonly IHistoryRepository _historyRepo;
     private readonly ISettingsService _settingsService;
@@ -30,11 +35,14 @@ public sealed class DownloadManager : IDownloadManager
     private readonly ProcessRunner _runner;
     private readonly HttpClient _http;
     private readonly IDiagnosticsLogger _logger;
+    private readonly IMediaAnalysisService? _analysisService;
 
     private readonly ConcurrentDictionary<string, DownloadJob> _jobs = new();
     private readonly ConcurrentDictionary<string, JobControl> _activeControls = new();
     private readonly ConcurrentDictionary<string, byte> _reservedOutputPaths = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _schedulerLock = new();
+    private readonly object _pathReservationLock = new();
+    private readonly object _jobStateLock = new();
 
     private int _activeCount;
     private int _maxConcurrent = 3;
@@ -56,7 +64,8 @@ public sealed class DownloadManager : IDownloadManager
         IThumbnailCache thumbnailCache,
         ProcessRunner runner,
         HttpClient httpClient,
-        IDiagnosticsLogger logger)
+        IDiagnosticsLogger logger,
+        IMediaAnalysisService? analysisService = null)
     {
         _queueRepo = queueRepo;
         _historyRepo = historyRepo;
@@ -67,6 +76,7 @@ public sealed class DownloadManager : IDownloadManager
         _runner = runner;
         _http = httpClient;
         _logger = logger;
+        _analysisService = analysisService;
 
         ApplySettings(settingsService.Current);
     }
@@ -78,8 +88,16 @@ public sealed class DownloadManager : IDownloadManager
         SchedulePendingJobs();
     }
 
-    public IReadOnlyList<DownloadJob> GetSnapshot() =>
-        _jobs.Values.OrderByDescending(j => j.CreatedAtUtc).ToList();
+    public IReadOnlyList<DownloadJob> GetSnapshot()
+    {
+        lock (_jobStateLock)
+        {
+            return _jobs.Values
+                .OrderByDescending(j => j.CreatedAtUtc)
+                .Select(j => j.CloneSnapshot())
+                .ToList();
+        }
+    }
 
     public async Task InitializeAndRestoreQueueAsync(CancellationToken cancellationToken = default)
     {
@@ -168,7 +186,7 @@ public sealed class DownloadManager : IDownloadManager
 
         _jobs[job.Id] = job;
         await _queueRepo.UpsertAsync(job, cancellationToken).ConfigureAwait(false);
-        JobAdded?.Invoke(this, job);
+        JobAdded?.Invoke(this, SnapshotJob(job));
 
         if (!thumbTask.IsCompleted && !string.IsNullOrWhiteSpace(request.ThumbnailUrl))
         {
@@ -179,7 +197,7 @@ public sealed class DownloadManager : IDownloadManager
                     var fetched = await thumbTask.ConfigureAwait(false);
                     if (!string.IsNullOrWhiteSpace(fetched) && _jobs.ContainsKey(job.Id))
                     {
-                        job.LocalThumbnailPath = fetched;
+                        lock (_jobStateLock) { job.LocalThumbnailPath = fetched; }
                         await PersistAndNotifyAsync(job).ConfigureAwait(false);
                     }
                 }
@@ -191,7 +209,7 @@ public sealed class DownloadManager : IDownloadManager
         }
 
         SchedulePendingJobs();
-        return job;
+        return SnapshotJob(job);
     }
 
     public async Task<IReadOnlyList<DownloadJob>> EnqueueBatchAsync(
@@ -208,94 +226,151 @@ public sealed class DownloadManager : IDownloadManager
 
     public async Task PauseAsync(string jobId)
     {
-        if (!_jobs.TryGetValue(jobId, out var job))
-            return;
-
-        if (_activeControls.TryGetValue(jobId, out var ctrl))
+        DownloadJob? jobToPersist = null;
+        lock (_schedulerLock)
         {
-            ctrl.PauseRequested = true;
-            ctrl.Cts.Cancel();
-            return;
+            if (!_jobs.TryGetValue(jobId, out var job))
+                return;
+
+            if (_activeControls.TryGetValue(jobId, out var ctrl))
+            {
+                ctrl.PauseRequested = true;
+                ctrl.SafeCancel();
+                return;
+            }
+
+            lock (_jobStateLock)
+            {
+                if (job.Status == DownloadStatus.Queued)
+                {
+                    job.Status = DownloadStatus.Paused;
+                    job.SpeedBytesPerSecond = 0;
+                    job.EtaSeconds = null;
+                    job.UpdatedAtUtc = DateTime.UtcNow;
+                    jobToPersist = job;
+                }
+            }
         }
 
-        if (job.Status == DownloadStatus.Queued)
+        if (jobToPersist is not null)
         {
-            job.Status = DownloadStatus.Paused;
-            job.SpeedBytesPerSecond = 0;
-            job.EtaSeconds = null;
-            job.UpdatedAtUtc = DateTime.UtcNow;
-            await PersistAndNotifyAsync(job).ConfigureAwait(false);
+            await PersistAndNotifyAsync(jobToPersist).ConfigureAwait(false);
         }
     }
 
     public async Task ResumeAsync(string jobId)
     {
-        if (!_jobs.TryGetValue(jobId, out var job))
-            return;
-
-        if (job.Status is DownloadStatus.Paused or DownloadStatus.Failed or DownloadStatus.Cancelled)
+        DownloadJob? jobToPersist = null;
+        lock (_schedulerLock)
         {
-            job.Status = DownloadStatus.Queued;
-            job.ErrorKind = DownloadErrorKind.None;
-            job.ErrorMessage = null;
-            job.ErrorTechnicalDetails = null;
-            job.UpdatedAtUtc = DateTime.UtcNow;
-            await PersistAndNotifyAsync(job).ConfigureAwait(false);
+            if (!_jobs.TryGetValue(jobId, out var job))
+                return;
+
+            if (_activeControls.ContainsKey(jobId))
+                return;
+
+            lock (_jobStateLock)
+            {
+                if (job.Status is DownloadStatus.Paused or DownloadStatus.Failed or DownloadStatus.Cancelled)
+                {
+                    job.Status = DownloadStatus.Queued;
+                    job.ErrorKind = DownloadErrorKind.None;
+                    job.ErrorMessage = null;
+                    job.ErrorTechnicalDetails = null;
+                    job.UpdatedAtUtc = DateTime.UtcNow;
+                    jobToPersist = job;
+                }
+            }
+        }
+
+        if (jobToPersist is not null)
+        {
+            await PersistAndNotifyAsync(jobToPersist).ConfigureAwait(false);
             SchedulePendingJobs();
         }
     }
 
     public async Task CancelAsync(string jobId)
     {
-        if (!_jobs.TryGetValue(jobId, out var job))
-            return;
-
-        if (_activeControls.TryGetValue(jobId, out var ctrl))
+        DownloadJob? jobToPersist = null;
+        string? outputToClean = null;
+        lock (_schedulerLock)
         {
-            ctrl.CancelRequested = true;
-            ctrl.Cts.Cancel();
-            return;
+            if (!_jobs.TryGetValue(jobId, out var job))
+                return;
+
+            if (_activeControls.TryGetValue(jobId, out var ctrl))
+            {
+                ctrl.CancelRequested = true;
+                ctrl.SafeCancel();
+                return;
+            }
+
+            lock (_jobStateLock)
+            {
+                if (job.Status is DownloadStatus.Queued or DownloadStatus.Paused)
+                {
+                    outputToClean = job.OutputFilePath;
+                    job.Status = DownloadStatus.Cancelled;
+                    job.SpeedBytesPerSecond = 0;
+                    job.EtaSeconds = null;
+                    job.UpdatedAtUtc = DateTime.UtcNow;
+                    jobToPersist = job;
+                }
+            }
         }
 
-        if (job.Status is DownloadStatus.Queued or DownloadStatus.Paused)
+        if (jobToPersist is not null)
         {
-            CleanupPartialFiles(job.OutputFilePath);
-            job.Status = DownloadStatus.Cancelled;
-            job.SpeedBytesPerSecond = 0;
-            job.EtaSeconds = null;
-            job.UpdatedAtUtc = DateTime.UtcNow;
-            await PersistAndNotifyAsync(job).ConfigureAwait(false);
+            CleanupPartialFiles(outputToClean);
+            await PersistAndNotifyAsync(jobToPersist).ConfigureAwait(false);
         }
     }
 
     public async Task RetryAsync(string jobId)
     {
-        if (!_jobs.TryGetValue(jobId, out var job))
-            return;
+        DownloadJob? jobToPersist = null;
+        lock (_schedulerLock)
+        {
+            if (!_jobs.TryGetValue(jobId, out var job))
+                return;
 
-        if (_activeControls.ContainsKey(jobId))
-            return;
+            if (_activeControls.ContainsKey(jobId))
+                return;
 
-        job.Status = DownloadStatus.Queued;
-        job.ProgressPercent = 0;
-        job.DownloadedBytes = 0;
-        job.SpeedBytesPerSecond = 0;
-        job.EtaSeconds = null;
-        job.RetryCount = 0;
-        job.ErrorKind = DownloadErrorKind.None;
-        job.ErrorMessage = null;
-        job.ErrorTechnicalDetails = null;
-        job.UpdatedAtUtc = DateTime.UtcNow;
-        await PersistAndNotifyAsync(job).ConfigureAwait(false);
-        SchedulePendingJobs();
+            lock (_jobStateLock)
+            {
+                job.Status = DownloadStatus.Queued;
+                job.ProgressPercent = 0;
+                job.DownloadedBytes = 0;
+                job.SpeedBytesPerSecond = 0;
+                job.EtaSeconds = null;
+                job.RetryCount = 0;
+                job.ErrorKind = DownloadErrorKind.None;
+                job.ErrorMessage = null;
+                job.ErrorTechnicalDetails = null;
+                job.UpdatedAtUtc = DateTime.UtcNow;
+                jobToPersist = job;
+            }
+        }
+
+        if (jobToPersist is not null)
+        {
+            await PersistAndNotifyAsync(jobToPersist).ConfigureAwait(false);
+            SchedulePendingJobs();
+        }
     }
 
     public async Task PauseAllAsync()
     {
-        var targets = _jobs.Values
-            .Where(j => j.Status is DownloadStatus.Queued or DownloadStatus.Downloading or DownloadStatus.Analyzing)
-            .Select(j => j.Id)
-            .ToList();
+        List<string> targets;
+        lock (_jobStateLock)
+        {
+            targets = _jobs.Values
+                .Where(j => j.Status is DownloadStatus.Queued or DownloadStatus.Downloading or DownloadStatus.Analyzing)
+                .Select(j => j.Id)
+                .ToList();
+        }
 
         foreach (var id in targets)
             await PauseAsync(id).ConfigureAwait(false);
@@ -303,10 +378,14 @@ public sealed class DownloadManager : IDownloadManager
 
     public async Task ResumeAllAsync()
     {
-        var targets = _jobs.Values
-            .Where(j => j.Status == DownloadStatus.Paused)
-            .Select(j => j.Id)
-            .ToList();
+        List<string> targets;
+        lock (_jobStateLock)
+        {
+            targets = _jobs.Values
+                .Where(j => j.Status == DownloadStatus.Paused)
+                .Select(j => j.Id)
+                .ToList();
+        }
 
         foreach (var id in targets)
             await ResumeAsync(id).ConfigureAwait(false);
@@ -314,28 +393,39 @@ public sealed class DownloadManager : IDownloadManager
 
     public async Task RemoveAsync(string jobId)
     {
-        if (_activeControls.TryGetValue(jobId, out var ctrl))
+        DownloadJob? removedJob;
+        lock (_schedulerLock)
         {
-            ctrl.CancelRequested = true;
-            ctrl.Cts.Cancel();
+            _jobs.TryRemove(jobId, out removedJob);
+            if (_activeControls.TryGetValue(jobId, out var ctrl))
+            {
+                ctrl.RemoveRequested = true;
+                ctrl.CancelRequested = true;
+                ctrl.SafeCancel();
+            }
         }
 
-        if (_jobs.TryRemove(jobId, out var job))
+        if (removedJob is not null)
         {
             await _queueRepo.DeleteAsync(jobId).ConfigureAwait(false);
-            JobRemoved?.Invoke(this, job);
+            JobRemoved?.Invoke(this, SnapshotJob(removedJob));
         }
     }
 
     public async Task ClearCompletedAsync()
     {
-        var completed = _jobs.Values.Where(j => j.Status is DownloadStatus.Completed or DownloadStatus.Cancelled).ToList();
+        List<DownloadJob> completed;
+        lock (_jobStateLock)
+        {
+            completed = _jobs.Values.Where(j => j.Status is DownloadStatus.Completed or DownloadStatus.Cancelled).ToList();
+        }
+
         foreach (var job in completed)
         {
             if (_jobs.TryRemove(job.Id, out _))
             {
                 await _queueRepo.DeleteAsync(job.Id).ConfigureAwait(false);
-                JobRemoved?.Invoke(this, job);
+                JobRemoved?.Invoke(this, SnapshotJob(job));
             }
         }
     }
@@ -343,10 +433,13 @@ public sealed class DownloadManager : IDownloadManager
     public async Task ShutdownAsync()
     {
         _shuttingDown = true;
-        foreach (var kv in _activeControls)
+        lock (_schedulerLock)
         {
-            kv.Value.PauseRequested = true;
-            kv.Value.Cts.Cancel();
+            foreach (var kv in _activeControls)
+            {
+                kv.Value.PauseRequested = true;
+                kv.Value.SafeCancel();
+            }
         }
 
         // Wait briefly for processes to terminate & persist Paused state
@@ -358,7 +451,7 @@ public sealed class DownloadManager : IDownloadManager
 
         foreach (var job in _jobs.Values)
         {
-            try { await _queueRepo.UpsertAsync(job).ConfigureAwait(false); } catch { }
+            try { await _queueRepo.UpsertAsync(SnapshotJob(job)).ConfigureAwait(false); } catch { }
         }
     }
 
@@ -366,15 +459,19 @@ public sealed class DownloadManager : IDownloadManager
     {
         if (_shuttingDown) return;
 
-        List<DownloadJob> toStart = [];
+        List<(DownloadJob Job, JobControl Control)> toStart = [];
         lock (_schedulerLock)
         {
             while (_activeCount < _maxConcurrent)
             {
-                var next = _jobs.Values
-                    .Where(j => j.Status == DownloadStatus.Queued && !_activeControls.ContainsKey(j.Id))
-                    .OrderBy(j => j.CreatedAtUtc)
-                    .FirstOrDefault();
+                DownloadJob? next;
+                lock (_jobStateLock)
+                {
+                    next = _jobs.Values
+                        .Where(j => j.Status == DownloadStatus.Queued && !_activeControls.ContainsKey(j.Id))
+                        .OrderBy(j => j.CreatedAtUtc)
+                        .FirstOrDefault();
+                }
 
                 if (next is null)
                     break;
@@ -384,15 +481,18 @@ public sealed class DownloadManager : IDownloadManager
                     break;
 
                 _activeCount++;
-                next.Status = DownloadStatus.Downloading;
-                next.UpdatedAtUtc = DateTime.UtcNow;
-                toStart.Add(next);
+                lock (_jobStateLock)
+                {
+                    next.Status = DownloadStatus.Downloading;
+                    next.UpdatedAtUtc = DateTime.UtcNow;
+                }
+                toStart.Add((next, control));
             }
         }
 
-        foreach (var job in toStart)
+        foreach (var (job, control) in toStart)
         {
-            _ = Task.Run(() => ExecuteJobAsync(job, _activeControls[job.Id]));
+            _ = Task.Run(() => ExecuteJobAsync(job, control));
         }
     }
 
@@ -402,18 +502,25 @@ public sealed class DownloadManager : IDownloadManager
         try
         {
             var request = DeserializeRequest(job);
+
+            // Resolve real metadata, formats, and custom extractors for batch-enqueued URLs (P1-09)
+            if (request.NeedsPreAnalysis && _analysisService is not null)
+            {
+                request = await PreAnalyzeBatchJobAsync(job, request, control.Token).ConfigureAwait(false);
+            }
+
             var targetDir = FilenameSanitizer.ResolveTargetDirectory(
                 request.OutputDirectory,
                 request.OrganizeByPlatform,
                 request.PlatformName);
             Directory.CreateDirectory(targetDir);
 
-            // Pre-flight disk space check
-            CheckDiskSpaceOrThrow(targetDir, request.EstimatedBytes);
+            // Pre-flight disk space check (accounting for merge/conversion 2x factor + concurrent active jobs)
+            CheckDiskSpaceOrThrow(targetDir, request, job.Id);
 
             var expectedExt = ResolveExpectedExtension(request);
             var baseName = Path.GetFileNameWithoutExtension(job.FileName);
-            if (string.IsNullOrWhiteSpace(baseName))
+            if (string.IsNullOrWhiteSpace(baseName) || request.NeedsPreAnalysis)
             {
                 baseName = FilenameSanitizer.BuildBaseFileName(
                     request.FilenameTemplate,
@@ -423,141 +530,225 @@ public sealed class DownloadManager : IDownloadManager
                     request.QualityLabel,
                     request.MediaId,
                     request.UploadDate);
+                if (request.HasClipRange && request.Mode is DownloadMode.QuickMp4 or DownloadMode.Video or DownloadMode.AudioOnly)
+                {
+                    var clipTag = ByteFormatter.FormatClipFilenameTag(request.ClipStartSeconds, request.ClipEndSeconds);
+                    baseName = FilenameSanitizer.SanitizeSegment($"{baseName} [{clipTag}]", baseName, 150);
+                }
             }
 
-            var (resolvedPath, skipped) = FilenameSanitizer.ResolveUniqueFilePath(
-                targetDir,
-                baseName,
-                expectedExt,
-                request.DuplicatePolicy,
-                path => File.Exists(path) || _reservedOutputPaths.ContainsKey(path));
+            string resolvedPath;
+            bool skipped;
+            lock (_pathReservationLock)
+            {
+                (resolvedPath, skipped) = FilenameSanitizer.ResolveUniqueFilePath(
+                    targetDir,
+                    baseName,
+                    expectedExt,
+                    request.DuplicatePolicy,
+                    path => File.Exists(path) || _reservedOutputPaths.ContainsKey(path));
+
+                if (!skipped)
+                {
+                    reservedPath = resolvedPath;
+                    _reservedOutputPaths[reservedPath] = 0;
+                }
+            }
 
             if (skipped)
             {
-                job.Status = DownloadStatus.Failed;
-                job.ErrorKind = DownloadErrorKind.DuplicateFile;
-                job.ErrorMessage = "Error_DuplicateFile";
-                job.ErrorTechnicalDetails = $"Skipped because file already exists: {Path.GetFileName(resolvedPath)}";
+                lock (_jobStateLock)
+                {
+                    job.Status = DownloadStatus.Failed;
+                    job.ErrorKind = DownloadErrorKind.DuplicateFile;
+                    job.ErrorMessage = "Error_DuplicateFile";
+                    job.ErrorTechnicalDetails = $"Skipped because file already exists: {Path.GetFileName(resolvedPath)}";
+                    job.UpdatedAtUtc = DateTime.UtcNow;
+                }
                 await PersistAndNotifyAsync(job).ConfigureAwait(false);
-                JobFailed?.Invoke(this, job);
+                if (_jobs.ContainsKey(job.Id))
+                    JobFailed?.Invoke(this, SnapshotJob(job));
                 return;
             }
 
-            reservedPath = resolvedPath;
-            _reservedOutputPaths[reservedPath] = 0;
-
-            job.OutputFilePath = resolvedPath;
-            job.FileName = Path.GetFileName(resolvedPath);
+            lock (_jobStateLock)
+            {
+                job.OutputFilePath = resolvedPath;
+                job.FileName = Path.GetFileName(resolvedPath);
+                job.UpdatedAtUtc = DateTime.UtcNow;
+            }
             await PersistAndNotifyAsync(job).ConfigureAwait(false);
 
             string finalFilePath;
             if (request.Mode == DownloadMode.ThumbnailOnly)
             {
-                finalFilePath = await ExecuteThumbnailOnlyDownloadAsync(job, request, resolvedPath, control.Cts.Token).ConfigureAwait(false);
+                finalFilePath = await ExecuteThumbnailOnlyDownloadAsync(job, request, resolvedPath, control.Token).ConfigureAwait(false);
             }
             else if (request.Mode == DownloadMode.SubtitlesOnly)
             {
-                finalFilePath = await ExecuteSubtitlesOnlyDownloadAsync(job, request, resolvedPath, control.Cts.Token).ConfigureAwait(false);
+                finalFilePath = await ExecuteSubtitlesOnlyDownloadAsync(job, request, resolvedPath, control.Token).ConfigureAwait(false);
             }
             else if (!string.IsNullOrWhiteSpace(request.DirectMediaUrl))
             {
-                finalFilePath = await ExecuteDirectHttpDownloadAsync(job, request, resolvedPath, control.Cts.Token).ConfigureAwait(false);
+                finalFilePath = await ExecuteDirectHttpDownloadAsync(job, request, resolvedPath, control.Token).ConfigureAwait(false);
             }
             else
             {
-                finalFilePath = await ExecuteYtDlpDownloadAsync(job, request, resolvedPath, control.Cts.Token).ConfigureAwait(false);
+                finalFilePath = await ExecuteYtDlpDownloadAsync(job, request, resolvedPath, control.Token).ConfigureAwait(false);
             }
 
             long finalSize = File.Exists(finalFilePath) ? new FileInfo(finalFilePath).Length : job.DownloadedBytes;
-            job.OutputFilePath = finalFilePath;
-            job.FileName = Path.GetFileName(finalFilePath);
-            job.ProgressPercent = 100;
-            job.DownloadedBytes = finalSize;
-            job.TotalBytes = finalSize;
-            job.SpeedBytesPerSecond = 0;
-            job.EtaSeconds = 0;
-            job.Status = DownloadStatus.Completed;
-            job.CompletedAtUtc = DateTime.UtcNow;
-            job.UpdatedAtUtc = DateTime.UtcNow;
-            job.ErrorKind = DownloadErrorKind.None;
-            job.ErrorMessage = null;
-            job.ErrorTechnicalDetails = null;
+            DownloadJob completedSnapshot;
+            lock (_jobStateLock)
+            {
+                job.OutputFilePath = finalFilePath;
+                job.FileName = Path.GetFileName(finalFilePath);
+                job.ProgressPercent = 100;
+                job.DownloadedBytes = finalSize;
+                job.TotalBytes = finalSize;
+                job.SpeedBytesPerSecond = 0;
+                job.EtaSeconds = 0;
+                job.Status = DownloadStatus.Completed;
+                job.CompletedAtUtc = DateTime.UtcNow;
+                job.UpdatedAtUtc = DateTime.UtcNow;
+                job.ErrorKind = DownloadErrorKind.None;
+                job.ErrorMessage = null;
+                job.ErrorTechnicalDetails = null;
+                completedSnapshot = job.CloneSnapshot();
+            }
+
+            if (!_jobs.ContainsKey(job.Id))
+                return;
 
             await PersistAndNotifyAsync(job).ConfigureAwait(false);
 
             await _historyRepo.AddAsync(new HistoryEntry
             {
-                Url = job.Url,
+                Url = completedSnapshot.Url,
                 MediaId = request.MediaId,
-                Title = job.Title,
-                Author = job.Author,
-                PlatformId = job.PlatformId,
-                PlatformName = job.PlatformName,
-                ThumbnailPath = job.LocalThumbnailPath,
+                Title = completedSnapshot.Title,
+                Author = completedSnapshot.Author,
+                PlatformId = completedSnapshot.PlatformId,
+                PlatformName = completedSnapshot.PlatformName,
+                ThumbnailPath = completedSnapshot.LocalThumbnailPath,
                 FilePath = finalFilePath,
                 FileSizeBytes = finalSize,
                 Format = Path.GetExtension(finalFilePath).TrimStart('.').ToUpperInvariant(),
-                Resolution = job.QualityLabel,
+                Resolution = completedSnapshot.QualityLabel,
                 DurationSeconds = request.Duration.HasValue ? (int)Math.Round(request.Duration.Value.TotalSeconds) : null,
                 DownloadedAtUtc = DateTime.UtcNow
             }).ConfigureAwait(false);
 
-            _logger.Info("DownloadManager", $"Completed download: {job.FileName} ({ByteFormatter.FormatBytes(finalSize)})");
-            JobCompleted?.Invoke(this, job);
+            _logger.Info("DownloadManager", $"Completed download: {completedSnapshot.FileName} ({ByteFormatter.FormatBytes(finalSize)})");
+            JobCompleted?.Invoke(this, completedSnapshot);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (control.IsCancellationRequested)
         {
+            if (control.RemoveRequested || !_jobs.ContainsKey(job.Id))
+            {
+                // Job was deleted by the user; clean partial files and NEVER re-insert into SQLite (P1-11)
+                CleanupPartialFiles(job.OutputFilePath);
+                return;
+            }
+
             if (control.CancelRequested)
             {
                 CleanupPartialFiles(job.OutputFilePath);
-                job.Status = DownloadStatus.Cancelled;
-                job.SpeedBytesPerSecond = 0;
-                job.EtaSeconds = null;
-                job.UpdatedAtUtc = DateTime.UtcNow;
+                lock (_jobStateLock)
+                {
+                    job.Status = DownloadStatus.Cancelled;
+                    job.SpeedBytesPerSecond = 0;
+                    job.EtaSeconds = null;
+                    job.UpdatedAtUtc = DateTime.UtcNow;
+                }
                 await PersistAndNotifyAsync(job).ConfigureAwait(false);
             }
             else
             {
                 // Pause requested (or app shutting down): keep .part file intact for resume
-                job.Status = DownloadStatus.Paused;
-                job.SpeedBytesPerSecond = 0;
-                job.EtaSeconds = null;
-                job.UpdatedAtUtc = DateTime.UtcNow;
+                lock (_jobStateLock)
+                {
+                    job.Status = DownloadStatus.Paused;
+                    job.SpeedBytesPerSecond = 0;
+                    job.EtaSeconds = null;
+                    job.UpdatedAtUtc = DateTime.UtcNow;
+                }
                 await PersistAndNotifyAsync(job).ConfigureAwait(false);
             }
         }
         catch (Exception ex)
         {
+            if (control.RemoveRequested || !_jobs.ContainsKey(job.Id))
+            {
+                CleanupPartialFiles(job.OutputFilePath);
+                return;
+            }
+
             var classified = ex is DownloadFailureException dfe
                 ? dfe.ClassifiedError
                 : ErrorClassifier.Classify(ex.Message, ex);
 
             // Auto-retry transient network failures up to configured limit
             if (!_shuttingDown &&
+                !control.IsCancellationRequested &&
                 classified.Kind is DownloadErrorKind.NetworkFailure or DownloadErrorKind.Interrupted &&
                 job.RetryCount < _autoRetries)
             {
-                job.RetryCount++;
-                job.Status = DownloadStatus.Queued;
-                job.SpeedBytesPerSecond = 0;
-                job.EtaSeconds = null;
-                job.UpdatedAtUtc = DateTime.UtcNow;
-                _logger.Warn("DownloadManager", $"Auto-retrying {job.Title} (attempt {job.RetryCount}/{_autoRetries})");
+                int retryAttempt;
+                lock (_jobStateLock)
+                {
+                    job.RetryCount++;
+                    retryAttempt = job.RetryCount;
+                    job.Status = DownloadStatus.Queued;
+                    job.SpeedBytesPerSecond = 0;
+                    job.EtaSeconds = null;
+                    job.UpdatedAtUtc = DateTime.UtcNow;
+                }
+                _logger.Warn("DownloadManager", $"Auto-retrying {job.Title} (attempt {retryAttempt}/{_autoRetries})");
                 await PersistAndNotifyAsync(job).ConfigureAwait(false);
-                await Task.Delay(TimeSpan.FromSeconds(2 * job.RetryCount)).ConfigureAwait(false);
+
+                try
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(2 * retryAttempt), control.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    if (control.RemoveRequested || !_jobs.ContainsKey(job.Id))
+                    {
+                        CleanupPartialFiles(job.OutputFilePath);
+                        return;
+                    }
+
+                    lock (_jobStateLock)
+                    {
+                        job.Status = control.CancelRequested ? DownloadStatus.Cancelled : DownloadStatus.Paused;
+                        job.SpeedBytesPerSecond = 0;
+                        job.EtaSeconds = null;
+                        job.UpdatedAtUtc = DateTime.UtcNow;
+                    }
+                    if (control.CancelRequested)
+                        CleanupPartialFiles(job.OutputFilePath);
+                    await PersistAndNotifyAsync(job).ConfigureAwait(false);
+                }
             }
             else
             {
-                job.Status = DownloadStatus.Failed;
-                job.SpeedBytesPerSecond = 0;
-                job.EtaSeconds = null;
-                job.ErrorKind = classified.Kind;
-                job.ErrorMessage = classified.ResourceKey;
-                job.ErrorTechnicalDetails = classified.SanitizedTechnicalDetails;
-                job.UpdatedAtUtc = DateTime.UtcNow;
-                _logger.Error("DownloadManager", $"Job failed ({classified.Kind}): {job.Title} | {classified.SanitizedTechnicalDetails}");
+                DownloadJob failedSnapshot;
+                lock (_jobStateLock)
+                {
+                    job.Status = DownloadStatus.Failed;
+                    job.SpeedBytesPerSecond = 0;
+                    job.EtaSeconds = null;
+                    job.ErrorKind = classified.Kind;
+                    job.ErrorMessage = classified.ResourceKey;
+                    job.ErrorTechnicalDetails = classified.SanitizedTechnicalDetails;
+                    job.UpdatedAtUtc = DateTime.UtcNow;
+                    failedSnapshot = job.CloneSnapshot();
+                }
+                _logger.Error("DownloadManager", $"Job failed ({classified.Kind}): {failedSnapshot.Title} | {classified.SanitizedTechnicalDetails}");
                 await PersistAndNotifyAsync(job).ConfigureAwait(false);
-                JobFailed?.Invoke(this, job);
+                if (_jobs.ContainsKey(job.Id))
+                    JobFailed?.Invoke(this, failedSnapshot);
             }
         }
         finally
@@ -565,17 +756,149 @@ public sealed class DownloadManager : IDownloadManager
             if (!string.IsNullOrWhiteSpace(reservedPath))
                 _reservedOutputPaths.TryRemove(reservedPath, out _);
 
-            _activeControls.TryRemove(job.Id, out _);
-            control.Cts.Dispose();
-
             lock (_schedulerLock)
             {
+                _activeControls.TryRemove(job.Id, out _);
                 _activeCount = Math.Max(0, _activeCount - 1);
             }
+
+            control.SafeDispose();
 
             if (!_shuttingDown)
                 SchedulePendingJobs();
         }
+    }
+
+    private async Task<DownloadRequest> PreAnalyzeBatchJobAsync(
+        DownloadJob job,
+        DownloadRequest request,
+        CancellationToken cancellationToken)
+    {
+        lock (_jobStateLock)
+        {
+            job.Status = DownloadStatus.Analyzing;
+            job.UpdatedAtUtc = DateTime.UtcNow;
+        }
+        await PersistAndNotifyAsync(job).ConfigureAwait(false);
+
+        var analysis = await _analysisService!.AnalyzeAsync(request.Url, cancellationToken).ConfigureAwait(false);
+        var item = analysis.Items.FirstOrDefault();
+        if (item is null)
+            return request;
+
+        var effectiveContainer = request.Mode == DownloadMode.QuickMp4
+            ? VideoContainer.Mp4
+            : request.VideoContainer;
+
+        var eval = FormatSelectionEngine.Evaluate(
+            request.Mode,
+            request.VideoQuality,
+            effectiveContainer,
+            request.AudioFormat,
+            request.AudioBitrate,
+            request.CodecPreference,
+            request.PreferWatermarkFree,
+            _settingsService.Current.PreferRemuxOverRecode,
+            item.Formats);
+
+        var useDirect = request.Mode is not (DownloadMode.ThumbnailOnly or DownloadMode.SubtitlesOnly) &&
+                        !string.IsNullOrWhiteSpace(item.DirectMediaUrl);
+
+        var enriched = new DownloadRequest
+        {
+            Url = item.SourceUrl,
+            Title = string.IsNullOrWhiteSpace(item.Title) ? request.Title : item.Title,
+            Author = string.IsNullOrWhiteSpace(item.Author) ? request.Author : item.Author,
+            PlatformId = string.IsNullOrWhiteSpace(item.PlatformId) ? request.PlatformId : item.PlatformId,
+            PlatformName = string.IsNullOrWhiteSpace(item.PlatformName) ? request.PlatformName : item.PlatformName,
+            ThumbnailUrl = item.ThumbnailUrl ?? request.ThumbnailUrl,
+            MediaId = item.Id,
+            UploadDate = item.UploadDate,
+            Duration = item.Duration,
+            MediaKind = item.MediaKind,
+            DirectMediaUrl = useDirect ? item.DirectMediaUrl : null,
+            DirectMediaExtension = useDirect ? item.DirectMediaExtension : null,
+            Mode = request.Mode,
+            VideoQuality = request.VideoQuality,
+            VideoContainer = effectiveContainer,
+            AudioFormat = request.AudioFormat,
+            AudioBitrate = request.AudioBitrate,
+            CodecPreference = request.CodecPreference,
+            PreferWatermarkFree = request.PreferWatermarkFree,
+            DownloadSubtitles = request.DownloadSubtitles,
+            SubtitleLanguages = request.SubtitleLanguages,
+            EmbedSubtitles = request.EmbedSubtitles,
+            SubtitleFormat = request.SubtitleFormat,
+            DownloadThumbnail = request.DownloadThumbnail,
+            ThumbnailFormat = request.ThumbnailFormat,
+            PreserveMetadata = request.PreserveMetadata,
+            ClipStartSeconds = request.ClipStartSeconds,
+            ClipEndSeconds = request.ClipEndSeconds,
+            OutputDirectory = request.OutputDirectory,
+            OrganizeByPlatform = request.OrganizeByPlatform,
+            FilenameTemplate = request.FilenameTemplate,
+            DuplicatePolicy = request.DuplicatePolicy,
+            SpeedLimitKbps = request.SpeedLimitKbps,
+            HardwareAcceleration = request.HardwareAcceleration,
+            FormatSelectorOverride = eval.FormatSelector,
+            RequiresConversion = eval.RequiresReencode,
+            QualityLabel = eval.EffectiveQualityLabel,
+            FormatLabel = request.FormatLabel,
+            CodecLabel = eval.EffectiveCodecLabel,
+            EstimatedBytes = eval.EstimatedBytes,
+            ExtractorHint = analysis.ExtractorUsed,
+            NeedsPreAnalysis = false
+        };
+
+        var ext = ResolveExpectedExtension(enriched);
+        var baseName = FilenameSanitizer.BuildBaseFileName(
+            enriched.FilenameTemplate,
+            enriched.Title,
+            enriched.Author,
+            enriched.PlatformName,
+            enriched.QualityLabel,
+            enriched.MediaId,
+            enriched.UploadDate);
+
+        string? localThumb = item.LocalThumbnailPath;
+        if (string.IsNullOrWhiteSpace(localThumb) && !string.IsNullOrWhiteSpace(enriched.ThumbnailUrl))
+        {
+            try
+            {
+                localThumb = await _thumbnailCache.GetOrDownloadAsync(enriched.ThumbnailUrl, cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch
+            {
+                // Non-fatal thumbnail prefetch
+            }
+        }
+
+        lock (_jobStateLock)
+        {
+            job.Url = enriched.Url;
+            job.Title = enriched.Title;
+            job.Author = enriched.Author;
+            job.PlatformId = enriched.PlatformId;
+            job.PlatformName = enriched.PlatformName;
+            job.ThumbnailUrl = enriched.ThumbnailUrl;
+            if (!string.IsNullOrWhiteSpace(localThumb))
+                job.LocalThumbnailPath = localThumb;
+            job.FileName = $"{baseName}.{ext}";
+            job.QualityLabel = string.IsNullOrWhiteSpace(enriched.QualityLabel) ? job.QualityLabel : enriched.QualityLabel;
+            job.CodecLabel = enriched.CodecLabel;
+            job.TotalBytes = enriched.EstimatedBytes;
+            job.RequiresConversion = enriched.RequiresConversion;
+            job.Status = DownloadStatus.Downloading;
+            job.RequestJson = JsonSerializer.Serialize(enriched, JsonOptions);
+            job.UpdatedAtUtc = DateTime.UtcNow;
+        }
+        await PersistAndNotifyAsync(job).ConfigureAwait(false);
+
+        return enriched;
     }
 
     private async Task<string> ExecuteYtDlpDownloadAsync(
@@ -635,39 +958,52 @@ public sealed class DownloadManager : IDownloadManager
             settings.PreferRemuxOverRecode);
 
         var stderr = new StringBuilder();
-        string? detectedFinalPath = null;
-        var lastUiNotify = Stopwatch.StartNew();
+        var tracker = new YtDlpProgressTracker();
+
+        if (request.HasClipRange)
+        {
+            // --download-sections delegates to FFmpeg and emits sparse progress; show indeterminate activity until data arrives
+            lock (_jobStateLock)
+            {
+                job.ProgressPercent = -1;
+                job.UpdatedAtUtc = DateTime.UtcNow;
+            }
+            JobUpdated?.Invoke(this, SnapshotJob(job));
+        }
+
+        void HandleLine(string line) => HandleYtDlpOutputLine(job, line, tracker);
 
         var exitCode = await _runner.RunStreamingAsync(
             ytDlpPath,
             args,
-            onStdoutLine: line =>
-            {
-                HandleYtDlpOutputLine(job, line, lastUiNotify, ref detectedFinalPath);
-            },
+            onStdoutLine: HandleLine,
             onStderrLine: line =>
             {
                 // yt-dlp writes progress lines to stderr when --print is active, so parse both streams!
                 if (line.StartsWith(YtDlpArgumentBuilder.ProgressPrefix, StringComparison.Ordinal) ||
                     line.StartsWith(YtDlpArgumentBuilder.PostProcessPrefix, StringComparison.Ordinal))
                 {
-                    HandleYtDlpOutputLine(job, line, lastUiNotify, ref detectedFinalPath);
+                    HandleLine(line);
                     return;
                 }
 
-                if (stderr.Length < 8000)
-                    stderr.AppendLine(line);
+                lock (stderr)
+                {
+                    if (stderr.Length < 8000)
+                        stderr.AppendLine(line);
+                }
             },
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
         if (exitCode != 0)
         {
             // If hardware encoder failed during conversion, gracefully fall back to CPU encoding once
+            var stderrText = stderr.ToString();
             if (request.RequiresConversion &&
                 request.HardwareAcceleration != HardwareAccelerationMode.CpuOnly &&
-                (stderr.ToString().Contains("nvenc", StringComparison.OrdinalIgnoreCase) ||
-                 stderr.ToString().Contains("amf", StringComparison.OrdinalIgnoreCase) ||
-                 stderr.ToString().Contains("qsv", StringComparison.OrdinalIgnoreCase)))
+                (stderrText.Contains("nvenc", StringComparison.OrdinalIgnoreCase) ||
+                 stderrText.Contains("amf", StringComparison.OrdinalIgnoreCase) ||
+                 stderrText.Contains("qsv", StringComparison.OrdinalIgnoreCase)))
             {
                 _logger.Warn("DownloadManager", "Hardware encoder failed; retrying with CPU software encoder.");
                 var cpuArgs = YtDlpArgumentBuilder.BuildArguments(
@@ -679,15 +1015,26 @@ public sealed class DownloadManager : IDownloadManager
                     settings.PreferRemuxOverRecode);
 
                 stderr.Clear();
+                tracker = new YtDlpProgressTracker();
                 exitCode = await _runner.RunStreamingAsync(
                     ytDlpPath,
                     cpuArgs,
-                    onStdoutLine: line =>
+                    onStdoutLine: line => HandleYtDlpOutputLine(job, line, tracker),
+                    onStderrLine: line =>
                     {
-                        if (line.StartsWith(YtDlpArgumentBuilder.FinalFilePrefix, StringComparison.Ordinal))
-                            detectedFinalPath = line[YtDlpArgumentBuilder.FinalFilePrefix.Length..].Trim();
+                        if (line.StartsWith(YtDlpArgumentBuilder.ProgressPrefix, StringComparison.Ordinal) ||
+                            line.StartsWith(YtDlpArgumentBuilder.PostProcessPrefix, StringComparison.Ordinal))
+                        {
+                            HandleYtDlpOutputLine(job, line, tracker);
+                            return;
+                        }
+
+                        lock (stderr)
+                        {
+                            if (stderr.Length < 8000)
+                                stderr.AppendLine(line);
+                        }
                     },
-                    onStderrLine: line => { if (stderr.Length < 8000) stderr.AppendLine(line); },
                     cancellationToken: cancellationToken).ConfigureAwait(false);
             }
 
@@ -697,26 +1044,297 @@ public sealed class DownloadManager : IDownloadManager
             }
         }
 
-        if (!string.IsNullOrWhiteSpace(detectedFinalPath) && File.Exists(detectedFinalPath))
-            return detectedFinalPath;
+        string resolvedOutput;
+        if (!string.IsNullOrWhiteSpace(tracker.DetectedFinalPath) && File.Exists(tracker.DetectedFinalPath))
+        {
+            resolvedOutput = tracker.DetectedFinalPath;
+        }
+        else if (File.Exists(plannedOutputPath))
+        {
+            resolvedOutput = plannedOutputPath;
+        }
+        else
+        {
+            // Locate output file matching base name if extension changed slightly during remux
+            var dir = Path.GetDirectoryName(plannedOutputPath)!;
+            var baseOnly = Path.GetFileNameWithoutExtension(plannedOutputPath);
+            var matched = Directory.GetFiles(dir, baseOnly + ".*")
+                .Where(f => Path.GetFileName(f).StartsWith(baseOnly + ".", StringComparison.OrdinalIgnoreCase) &&
+                            !f.EndsWith(".part", StringComparison.OrdinalIgnoreCase) &&
+                            !f.EndsWith(".ytdl", StringComparison.OrdinalIgnoreCase) &&
+                            !f.EndsWith(".vtt", StringComparison.OrdinalIgnoreCase) &&
+                            !f.EndsWith(".srt", StringComparison.OrdinalIgnoreCase) &&
+                            !f.EndsWith(".webp", StringComparison.OrdinalIgnoreCase) &&
+                            !f.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(f => new FileInfo(f).LastWriteTimeUtc)
+                .FirstOrDefault();
 
-        if (File.Exists(plannedOutputPath))
-            return plannedOutputPath;
+            resolvedOutput = matched ?? plannedOutputPath;
+        }
 
-        // Locate output file matching base name if extension changed slightly during remux
-        var dir = Path.GetDirectoryName(plannedOutputPath)!;
-        var baseOnly = Path.GetFileNameWithoutExtension(plannedOutputPath);
-        var matched = Directory.GetFiles(dir, baseOnly + ".*")
-            .Where(f => !f.EndsWith(".part", StringComparison.OrdinalIgnoreCase) &&
-                        !f.EndsWith(".ytdl", StringComparison.OrdinalIgnoreCase) &&
-                        !f.EndsWith(".vtt", StringComparison.OrdinalIgnoreCase) &&
-                        !f.EndsWith(".srt", StringComparison.OrdinalIgnoreCase) &&
-                        !f.EndsWith(".webp", StringComparison.OrdinalIgnoreCase) &&
-                        !f.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase))
-            .OrderByDescending(f => new FileInfo(f).LastWriteTimeUtc)
-            .FirstOrDefault();
+        // Verify actual output codecs when RequiresConversion == true (covers single-stream same-container sources
+        // like progressive MP4 or MKV->MKV where yt-dlp's FFmpegVideoConvertorPP skips recoding - P1-02).
+        if (request.RequiresConversion &&
+            request.Mode is DownloadMode.QuickMp4 or DownloadMode.Video &&
+            File.Exists(resolvedOutput) &&
+            ffmpegDir is not null)
+        {
+            resolvedOutput = await EnsureRequestedCodecsAsync(
+                job,
+                request,
+                resolvedOutput,
+                ffmpegPath,
+                ffprobePath,
+                hwCaps,
+                settings.ConversionPreset,
+                cancellationToken).ConfigureAwait(false);
+        }
 
-        return matched ?? plannedOutputPath;
+        return resolvedOutput;
+    }
+
+    private async Task<string> EnsureRequestedCodecsAsync(
+        DownloadJob job,
+        DownloadRequest request,
+        string filePath,
+        string ffmpegPath,
+        string ffprobePath,
+        HardwareEncoderCapabilities? hwCaps,
+        string conversionPreset,
+        CancellationToken cancellationToken)
+    {
+        var (vcodec, acodec, hasAudio, durationSec) = await ProbeCodecsAsync(ffprobePath, filePath, cancellationToken).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(vcodec))
+            return filePath;
+
+        var targetContainer = request.Mode == DownloadMode.QuickMp4 ? VideoContainer.Mp4 : request.VideoContainer;
+        var desiredVideoCodec = request.Mode == DownloadMode.QuickMp4
+            ? VideoCodecPreference.H264
+            : request.CodecPreference != VideoCodecPreference.Auto
+                ? request.CodecPreference
+                : targetContainer == VideoContainer.WebM ? VideoCodecPreference.Vp9 : VideoCodecPreference.H264;
+
+        var videoMatches = FormatSelectionEngine.MatchesCodec(vcodec, desiredVideoCodec);
+        var audioMatches = !hasAudio || targetContainer switch
+        {
+            VideoContainer.WebM => acodec.Contains("opus", StringComparison.OrdinalIgnoreCase) || acodec.Contains("vorbis", StringComparison.OrdinalIgnoreCase),
+            _ => acodec.Contains("aac", StringComparison.OrdinalIgnoreCase) || acodec.Contains("mp4a", StringComparison.OrdinalIgnoreCase) || acodec.Contains("mp3", StringComparison.OrdinalIgnoreCase)
+        };
+
+        if (videoMatches && audioMatches)
+            return filePath;
+
+        _logger.Info("DownloadManager", $"Post-download FFmpeg transcode required ({vcodec}/{acodec} -> {desiredVideoCodec}/{targetContainer}).");
+        lock (_jobStateLock)
+        {
+            job.Status = DownloadStatus.Converting;
+            job.SpeedBytesPerSecond = 0;
+            job.EtaSeconds = null;
+            job.ProgressPercent = durationSec > 0 ? 1 : -1;
+            job.UpdatedAtUtc = DateTime.UtcNow;
+        }
+        JobUpdated?.Invoke(this, SnapshotJob(job));
+
+        var dir = Path.GetDirectoryName(filePath)!;
+        var targetExt = targetContainer.ToString().ToLowerInvariant();
+        var tempOut = Path.Combine(dir, $".d2u_recode_{Guid.NewGuid():N}.{targetExt}");
+
+        List<string> BuildPostArgs(HardwareEncoderCapabilities? caps)
+        {
+            var ffArgs = new List<string>
+            {
+                "-y", "-hide_banner", "-loglevel", "error",
+                "-progress", "pipe:1", "-nostats",
+                "-protocol_whitelist", "file,pipe",
+                "-i", filePath,
+                "-map", "0:v:0",
+                "-map", "0:a?"
+            };
+
+            if (targetContainer is VideoContainer.Mp4 or VideoContainer.Mkv or VideoContainer.WebM)
+            {
+                ffArgs.AddRange(["-map", "0:s?", "-c:s", "copy"]);
+            }
+
+            if (videoMatches)
+            {
+                ffArgs.AddRange(["-c:v", "copy"]);
+            }
+            else
+            {
+                if (desiredVideoCodec is VideoCodecPreference.H264 or VideoCodecPreference.H265)
+                {
+                    ffArgs.AddRange(["-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2"]);
+                }
+                var encTokens = YtDlpArgumentBuilder.BuildFfmpegVideoEncoderArgs(
+                    desiredVideoCodec,
+                    request.HardwareAcceleration,
+                    caps,
+                    conversionPreset,
+                    targetContainer).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                ffArgs.AddRange(encTokens);
+            }
+
+            if (hasAudio)
+            {
+                if (audioMatches)
+                {
+                    ffArgs.AddRange(["-c:a", "copy"]);
+                }
+                else if (targetContainer == VideoContainer.WebM)
+                {
+                    ffArgs.AddRange(["-c:a", "libopus", "-b:a", "160k"]);
+                }
+                else
+                {
+                    ffArgs.AddRange(["-c:a", "aac", "-b:a", "192k"]);
+                }
+            }
+
+            if (targetContainer is VideoContainer.Mp4 or VideoContainer.Mov)
+            {
+                ffArgs.AddRange(["-movflags", "+faststart"]);
+            }
+
+            ffArgs.Add(tempOut);
+            return ffArgs;
+        }
+
+        var stderr = new StringBuilder();
+        var uiTimer = Stopwatch.StartNew();
+
+        Task<int> RunRecodeAsync(HardwareEncoderCapabilities? caps) =>
+            _runner.RunStreamingAsync(
+                ffmpegPath,
+                BuildPostArgs(caps),
+                onStdoutLine: line =>
+                {
+                    if (durationSec > 0 && line.StartsWith("out_time_us=", StringComparison.Ordinal))
+                    {
+                        var raw = line["out_time_us=".Length..].Trim();
+                        if (long.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var us) && us >= 0)
+                        {
+                            var pct = Math.Clamp((us / 1_000_000.0) / durationSec * 100.0, 1, 99);
+                            if (uiTimer.ElapsedMilliseconds >= 150)
+                            {
+                                uiTimer.Restart();
+                                lock (_jobStateLock)
+                                {
+                                    job.ProgressPercent = pct;
+                                    job.UpdatedAtUtc = DateTime.UtcNow;
+                                }
+                                JobUpdated?.Invoke(this, SnapshotJob(job));
+                            }
+                        }
+                    }
+                },
+                onStderrLine: line => { if (stderr.Length < 6000) stderr.AppendLine(line); },
+                cancellationToken: cancellationToken);
+
+        try
+        {
+            var rc = await RunRecodeAsync(hwCaps).ConfigureAwait(false);
+            if (rc != 0 && hwCaps is not null &&
+                (stderr.ToString().Contains("nvenc", StringComparison.OrdinalIgnoreCase) ||
+                 stderr.ToString().Contains("amf", StringComparison.OrdinalIgnoreCase) ||
+                 stderr.ToString().Contains("qsv", StringComparison.OrdinalIgnoreCase)))
+            {
+                _logger.Warn("DownloadManager", "Post-download hardware transcode failed; retrying on CPU.");
+                try { if (File.Exists(tempOut)) File.Delete(tempOut); } catch { }
+                stderr.Clear();
+                rc = await RunRecodeAsync(null).ConfigureAwait(false);
+            }
+
+            if (rc != 0 || !File.Exists(tempOut) || new FileInfo(tempOut).Length <= 0)
+            {
+                try { if (File.Exists(tempOut)) File.Delete(tempOut); } catch { }
+                throw new DownloadFailureException(ErrorClassifier.Classify(stderr.ToString()));
+            }
+
+            var finalPath = Path.ChangeExtension(filePath, "." + targetExt);
+            File.Move(tempOut, finalPath, overwrite: true);
+            if (!string.Equals(filePath, finalPath, StringComparison.OrdinalIgnoreCase) && File.Exists(filePath))
+            {
+                try { File.Delete(filePath); } catch { }
+            }
+            return finalPath;
+        }
+        catch
+        {
+            try { if (File.Exists(tempOut)) File.Delete(tempOut); } catch { }
+            throw;
+        }
+    }
+
+    private async Task<(string VideoCodec, string AudioCodec, bool HasAudio, double DurationSeconds)> ProbeCodecsAsync(
+        string ffprobePath,
+        string filePath,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var res = await _runner.RunBufferedAsync(
+                ffprobePath,
+                [
+                    "-v", "quiet",
+                    "-protocol_whitelist", "file,pipe",
+                    "-print_format", "json",
+                    "-show_format",
+                    "-show_streams",
+                    filePath
+                ],
+                timeout: TimeSpan.FromSeconds(15),
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+
+            if (res.ExitCode != 0 || string.IsNullOrWhiteSpace(res.StandardOutput))
+                return (string.Empty, string.Empty, false, 0);
+
+            using var doc = JsonDocument.Parse(res.StandardOutput);
+            var root = doc.RootElement;
+            double duration = 0;
+            if (root.TryGetProperty("format", out var fmt) &&
+                fmt.TryGetProperty("duration", out var durEl) &&
+                double.TryParse(durEl.GetString(), NumberStyles.Any, CultureInfo.InvariantCulture, out var parsedDur) &&
+                parsedDur > 0)
+            {
+                duration = parsedDur;
+            }
+
+            var vcodec = string.Empty;
+            var acodec = string.Empty;
+            var hasAudio = false;
+            if (root.TryGetProperty("streams", out var streams) && streams.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var s in streams.EnumerateArray())
+                {
+                    var type = s.TryGetProperty("codec_type", out var ct) ? ct.GetString() : null;
+                    var name = s.TryGetProperty("codec_name", out var cn) ? cn.GetString() ?? string.Empty : string.Empty;
+                    if (type == "video" && string.IsNullOrEmpty(vcodec))
+                    {
+                        var isAttachedPic = s.TryGetProperty("disposition", out var disp) &&
+                                            disp.TryGetProperty("attached_pic", out var ap) &&
+                                            ap.ValueKind == JsonValueKind.Number &&
+                                            ap.GetInt32() == 1;
+                        if (!isAttachedPic)
+                            vcodec = name;
+                    }
+                    else if (type == "audio" && !hasAudio)
+                    {
+                        hasAudio = true;
+                        acodec = name;
+                    }
+                }
+            }
+            return (vcodec, acodec, hasAudio, duration);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            return (string.Empty, string.Empty, false, 0);
+        }
     }
 
     private async Task<string> ExecuteDirectHttpDownloadAsync(
@@ -728,150 +1346,262 @@ public sealed class DownloadManager : IDownloadManager
         var partPath = plannedOutputPath + ".part";
         long existingBytes = File.Exists(partPath) ? new FileInfo(partPath).Length : 0;
 
-        using var req = new HttpRequestMessage(HttpMethod.Get, request.DirectMediaUrl);
-        req.Headers.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36");
-        if (existingBytes > 0)
+        async Task<HttpResponseMessage> SendDirectRequestAsync(long rangeStart)
         {
-            req.Headers.Range = new RangeHeaderValue(existingBytes, null);
-        }
-
-        using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
-
-        var resumed = resp.StatusCode == System.Net.HttpStatusCode.PartialContent && existingBytes > 0;
-        if (!resumed)
-        {
-            existingBytes = 0;
-            resp.EnsureSuccessStatusCode();
-        }
-
-        var contentLength = resp.Content.Headers.ContentLength;
-        long? totalBytes = contentLength.HasValue ? existingBytes + contentLength.Value : null;
-        job.TotalBytes = totalBytes;
-        job.DownloadedBytes = existingBytes;
-
-        await using var input = await resp.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-        await using var output = new FileStream(
-            partPath,
-            resumed ? FileMode.Append : FileMode.Create,
-            FileAccess.Write,
-            FileShare.None,
-            81920,
-            useAsync: true);
-
-        var buffer = new byte[65536];
-        var sw = Stopwatch.StartNew();
-        var uiTimer = Stopwatch.StartNew();
-        long sessionBytes = 0;
-        var speedLimitBps = request.SpeedLimitKbps > 0 ? request.SpeedLimitKbps * 1024.0 : 0;
-
-        int read;
-        while ((read = await input.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
-        {
-            await output.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
-            sessionBytes += read;
-            job.DownloadedBytes = existingBytes + sessionBytes;
-
-            // Optional rate limiting
-            if (speedLimitBps > 0)
+            using var req = new HttpRequestMessage(HttpMethod.Get, request.DirectMediaUrl);
+            req.Headers.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36");
+            if (rangeStart > 0)
             {
-                var expectedSeconds = sessionBytes / speedLimitBps;
-                var actualSeconds = sw.Elapsed.TotalSeconds;
-                if (expectedSeconds > actualSeconds)
-                {
-                    var delayMs = (int)Math.Min(1000, (expectedSeconds - actualSeconds) * 1000);
-                    if (delayMs > 10)
-                        await Task.Delay(delayMs, cancellationToken).ConfigureAwait(false);
-                }
+                req.Headers.Range = new RangeHeaderValue(rangeStart, null);
             }
 
-            if (uiTimer.ElapsedMilliseconds >= 150)
+            using var headersCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            headersCts.CancelAfter(HttpHeadersTimeout);
+            try
             {
-                uiTimer.Restart();
-                var elapsed = Math.Max(0.1, sw.Elapsed.TotalSeconds);
-                job.SpeedBytesPerSecond = sessionBytes / elapsed;
-                if (totalBytes is > 0)
-                {
-                    job.ProgressPercent = Math.Clamp(job.DownloadedBytes * 100.0 / totalBytes.Value, 0, 99.9);
-                    var remaining = Math.Max(0, totalBytes.Value - job.DownloadedBytes);
-                    job.EtaSeconds = job.SpeedBytesPerSecond > 0 ? (int)(remaining / job.SpeedBytesPerSecond) : null;
-                }
-                job.UpdatedAtUtc = DateTime.UtcNow;
-                JobUpdated?.Invoke(this, job);
+                return await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, headersCts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                throw new TimeoutException("Timed out waiting for direct media response headers.");
             }
         }
 
-        await output.FlushAsync(cancellationToken).ConfigureAwait(false);
-        output.Close();
+        var resp = await SendDirectRequestAsync(existingBytes).ConfigureAwait(false);
+        try
+        {
+            // HTTP 416 means stale/oversized .part file — delete it and restart cleanly from byte 0 (P1-15)
+            if (resp.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable && existingBytes > 0)
+            {
+                resp.Dispose();
+                try { if (File.Exists(partPath)) File.Delete(partPath); } catch { }
+                existingBytes = 0;
+                resp = await SendDirectRequestAsync(0).ConfigureAwait(false);
+            }
+
+            var resumed = resp.StatusCode == HttpStatusCode.PartialContent && existingBytes > 0;
+            if (!resumed)
+            {
+                existingBytes = 0;
+                resp.EnsureSuccessStatusCode();
+            }
+
+            var contentLength = resp.Content.Headers.ContentLength;
+            long? totalBytes = contentLength.HasValue ? existingBytes + contentLength.Value : null;
+            lock (_jobStateLock)
+            {
+                job.TotalBytes = totalBytes;
+                job.DownloadedBytes = existingBytes;
+            }
+
+            await using var input = await resp.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+            await using var output = new FileStream(
+                partPath,
+                resumed ? FileMode.Append : FileMode.Create,
+                FileAccess.Write,
+                FileShare.None,
+                81920,
+                useAsync: true);
+
+            var buffer = new byte[65536];
+            var sw = Stopwatch.StartNew();
+            var uiTimer = Stopwatch.StartNew();
+            long sessionBytes = 0;
+            var speedLimitBps = request.SpeedLimitKbps > 0 ? request.SpeedLimitKbps * 1024.0 : 0;
+
+            while (true)
+            {
+                using var readCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                readCts.CancelAfter(HttpChunkReadTimeout);
+                int read;
+                try
+                {
+                    read = await input.ReadAsync(buffer, readCts.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                {
+                    throw new TimeoutException("Direct download timed out due to network inactivity.");
+                }
+
+                if (read <= 0)
+                    break;
+
+                await output.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+                sessionBytes += read;
+                var currentDownloaded = existingBytes + sessionBytes;
+
+                // Optional rate limiting
+                if (speedLimitBps > 0)
+                {
+                    var expectedSeconds = sessionBytes / speedLimitBps;
+                    var actualSeconds = sw.Elapsed.TotalSeconds;
+                    if (expectedSeconds > actualSeconds)
+                    {
+                        var delayMs = (int)Math.Min(1000, (expectedSeconds - actualSeconds) * 1000);
+                        if (delayMs > 10)
+                            await Task.Delay(delayMs, cancellationToken).ConfigureAwait(false);
+                    }
+                }
+
+                if (uiTimer.ElapsedMilliseconds >= 150)
+                {
+                    uiTimer.Restart();
+                    var elapsed = Math.Max(0.1, sw.Elapsed.TotalSeconds);
+                    var speed = sessionBytes / elapsed;
+                    DownloadJob snapshot;
+                    lock (_jobStateLock)
+                    {
+                        job.DownloadedBytes = currentDownloaded;
+                        job.SpeedBytesPerSecond = speed;
+                        if (totalBytes is > 0)
+                        {
+                            job.ProgressPercent = Math.Clamp(currentDownloaded * 100.0 / totalBytes.Value, 0, 99.9);
+                            var remaining = Math.Max(0, totalBytes.Value - currentDownloaded);
+                            job.EtaSeconds = speed > 0 ? (int)(remaining / speed) : null;
+                        }
+                        job.UpdatedAtUtc = DateTime.UtcNow;
+                        snapshot = job.CloneSnapshot();
+                    }
+                    JobUpdated?.Invoke(this, snapshot);
+                }
+            }
+
+            await output.FlushAsync(cancellationToken).ConfigureAwait(false);
+            output.Close();
+        }
+        finally
+        {
+            resp.Dispose();
+        }
 
         // If user requested Audio extraction, format conversion, or clip trim on a direct video, run FFmpeg locally
         var sourceExt = (request.DirectMediaExtension ?? "mp4").TrimStart('.').ToLowerInvariant();
         var targetExt = Path.GetExtension(plannedOutputPath).TrimStart('.').ToLowerInvariant();
-
-        if (request.Mode == DownloadMode.AudioOnly ||
+        var needsFfmpegPostProcess =
+            request.Mode == DownloadMode.AudioOnly ||
             request.HasClipRange ||
-            (request.Mode == DownloadMode.Video && !string.Equals(sourceExt, targetExt, StringComparison.OrdinalIgnoreCase)))
+            (request.Mode == DownloadMode.Video && !string.Equals(sourceExt, targetExt, StringComparison.OrdinalIgnoreCase)) ||
+            (request.Mode == DownloadMode.QuickMp4 && !string.Equals(sourceExt, "mp4", StringComparison.OrdinalIgnoreCase));
+
+        if (needsFfmpegPostProcess)
         {
             var ffmpegPath = _dependencies.ResolveToolPath("ffmpeg.exe");
-            if (File.Exists(ffmpegPath))
+            if (!File.Exists(ffmpegPath))
+            {
+                try { File.Delete(partPath); } catch { }
+                throw new DownloadFailureException(new ClassifiedError(
+                    DownloadErrorKind.OutdatedDependencies,
+                    "Error_MissingFfmpeg",
+                    "Verified FFmpeg binary is required for audio extraction, trimming, or container conversion."));
+            }
+
+            lock (_jobStateLock)
             {
                 job.Status = DownloadStatus.Converting;
                 job.SpeedBytesPerSecond = 0;
                 job.EtaSeconds = null;
-                JobUpdated?.Invoke(this, job);
+                job.UpdatedAtUtc = DateTime.UtcNow;
+            }
+            JobUpdated?.Invoke(this, SnapshotJob(job));
 
-                var ffArgs = new List<string>
-                {
-                    "-y", "-hide_banner", "-loglevel", "error",
-                    "-protocol_whitelist", "file,pipe"
-                };
+            var tempOut = Path.Combine(
+                Path.GetDirectoryName(plannedOutputPath)!,
+                $".d2u_dir_{Guid.NewGuid():N}.{targetExt}");
 
-                if (request.ClipStartSeconds is > 0)
+            var ffArgs = new List<string>
+            {
+                "-y", "-hide_banner", "-loglevel", "error",
+                "-protocol_whitelist", "file,pipe"
+            };
+
+            if (request.ClipStartSeconds is > 0)
+            {
+                ffArgs.Add("-ss");
+                ffArgs.Add(ByteFormatter.FormatYtDlpSectionTime(request.ClipStartSeconds.Value));
+            }
+
+            ffArgs.Add("-i");
+            ffArgs.Add(partPath);
+
+            if (request.ClipEndSeconds.HasValue)
+            {
+                var dur = request.ClipEndSeconds.Value - Math.Max(0, request.ClipStartSeconds ?? 0);
+                if (dur > 0)
                 {
-                    ffArgs.Add("-ss");
-                    ffArgs.Add(ByteFormatter.FormatYtDlpSectionTime(request.ClipStartSeconds.Value));
+                    ffArgs.Add("-t");
+                    ffArgs.Add(dur.ToString("0.###", CultureInfo.InvariantCulture));
                 }
+            }
 
-                ffArgs.Add("-i");
-                ffArgs.Add(partPath);
-
-                if (request.ClipEndSeconds.HasValue)
+            if (request.Mode == DownloadMode.AudioOnly)
+            {
+                ffArgs.Add("-vn");
+                var isOriginal = request.AudioBitrate == AudioBitrate.Original;
+                var bitrateArg = isOriginal ? "320k" : $"{(int)request.AudioBitrate}k";
+                switch (request.AudioFormat)
                 {
-                    var dur = request.ClipEndSeconds.Value - Math.Max(0, request.ClipStartSeconds ?? 0);
-                    if (dur > 0)
-                    {
-                        ffArgs.Add("-t");
-                        ffArgs.Add(dur.ToString("0.###", CultureInfo.InvariantCulture));
-                    }
+                    case AudioFormat.Mp3:
+                        if (isOriginal) ffArgs.AddRange(["-c:a", "libmp3lame", "-q:a", "0"]);
+                        else ffArgs.AddRange(["-c:a", "libmp3lame", "-b:a", bitrateArg]);
+                        break;
+                    case AudioFormat.M4a:
+                    case AudioFormat.Aac:
+                        ffArgs.AddRange(["-c:a", "aac", "-b:a", isOriginal ? "256k" : bitrateArg]);
+                        break;
+                    case AudioFormat.Wav:
+                        ffArgs.AddRange(["-c:a", "pcm_s16le"]);
+                        break;
+                    case AudioFormat.Flac:
+                        ffArgs.AddRange(["-c:a", "flac"]);
+                        break;
+                    case AudioFormat.Ogg:
+                        if (isOriginal) ffArgs.AddRange(["-c:a", "libvorbis", "-q:a", "8"]);
+                        else ffArgs.AddRange(["-c:a", "libvorbis", "-b:a", bitrateArg]);
+                        break;
+                    case AudioFormat.Opus:
+                        ffArgs.AddRange(["-c:a", "libopus", "-b:a", isOriginal ? "256k" : bitrateArg]);
+                        break;
                 }
-
-                if (request.Mode == DownloadMode.AudioOnly)
+            }
+            else if (request.HasClipRange || targetExt is "webm" or "avi")
+            {
+                if (targetExt == "webm")
                 {
-                    ffArgs.Add("-vn");
-                    if (request.AudioBitrate != AudioBitrate.Original && request.AudioFormat is not (AudioFormat.Wav or AudioFormat.Flac))
-                    {
-                        ffArgs.Add("-b:a");
-                        ffArgs.Add($"{(int)request.AudioBitrate}k");
-                    }
-                }
-                else if (request.HasClipRange)
-                {
-                    ffArgs.AddRange(["-c:v", "libx264", "-preset", "fast", "-crf", "20", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"]);
+                    ffArgs.AddRange(["-c:v", "libvpx-vp9", "-crf", "30", "-b:v", "0", "-row-mt", "1", "-c:a", "libopus", "-b:a", "160k"]);
                 }
                 else
                 {
-                    ffArgs.Add("-c:v");
-                    ffArgs.Add("copy");
-                    ffArgs.Add("-c:a");
-                    ffArgs.Add("copy");
+                    ffArgs.AddRange(["-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:v", "libx264", "-preset", "fast", "-crf", "20", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k"]);
+                    if (targetExt is "mp4" or "mov")
+                        ffArgs.AddRange(["-movflags", "+faststart"]);
                 }
-                ffArgs.Add(plannedOutputPath);
+            }
+            else
+            {
+                ffArgs.AddRange(["-c:v", "copy", "-c:a", "copy"]);
+                if (targetExt is "mp4" or "mov")
+                    ffArgs.AddRange(["-movflags", "+faststart"]);
+            }
+            ffArgs.Add(tempOut);
 
-                var res = await _runner.RunBufferedAsync(ffmpegPath, ffArgs, cancellationToken: cancellationToken).ConfigureAwait(false);
-                if (res.ExitCode == 0 && File.Exists(plannedOutputPath))
+            try
+            {
+                var res = await _runner.RunBufferedAsync(ffmpegPath, ffArgs, timeout: TimeSpan.FromMinutes(30), cancellationToken: cancellationToken).ConfigureAwait(false);
+                if (res.ExitCode != 0 || !File.Exists(tempOut) || new FileInfo(tempOut).Length <= 0)
                 {
-                    try { File.Delete(partPath); } catch { }
-                    return plannedOutputPath;
+                    try { if (File.Exists(tempOut)) File.Delete(tempOut); } catch { }
+                    try { if (File.Exists(partPath)) File.Delete(partPath); } catch { }
+                    throw new DownloadFailureException(ErrorClassifier.Classify(res.StandardError));
                 }
+
+                File.Move(tempOut, plannedOutputPath, overwrite: true);
+                try { File.Delete(partPath); } catch { }
+                return plannedOutputPath;
+            }
+            catch
+            {
+                try { if (File.Exists(tempOut)) File.Delete(tempOut); } catch { }
+                throw;
             }
         }
 
@@ -893,12 +1623,26 @@ public sealed class DownloadManager : IDownloadManager
         {
             try
             {
+                using var thumbCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                thumbCts.CancelAfter(HttpHeadersTimeout);
                 using var req = new HttpRequestMessage(HttpMethod.Get, request.ThumbnailUrl);
                 req.Headers.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36");
-                using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
-                if (resp.IsSuccessStatusCode)
+                using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, thumbCts.Token).ConfigureAwait(false);
+                if (resp.IsSuccessStatusCode && (resp.Content.Headers.ContentLength is null || resp.Content.Headers.ContentLength <= MaxThumbnailDownloadBytes))
                 {
-                    var bytes = await resp.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
+                    await using var rawStream = await resp.Content.ReadAsStreamAsync(thumbCts.Token).ConfigureAwait(false);
+                    using var ms = new MemoryStream();
+                    var buf = new byte[16384];
+                    int r;
+                    long total = 0;
+                    while ((r = await rawStream.ReadAsync(buf, thumbCts.Token).ConfigureAwait(false)) > 0)
+                    {
+                        total += r;
+                        if (total > MaxThumbnailDownloadBytes)
+                            throw new InvalidOperationException("Thumbnail exceeded maximum allowed size.");
+                        ms.Write(buf, 0, r);
+                    }
+                    var bytes = ms.ToArray();
                     if (bytes.Length >= 32)
                     {
                         await File.WriteAllBytesAsync(partPath, bytes, cancellationToken).ConfigureAwait(false);
@@ -1113,82 +1857,160 @@ public sealed class DownloadManager : IDownloadManager
         }
     }
 
-    private void HandleYtDlpOutputLine(DownloadJob job, string line, Stopwatch lastUiNotify, ref string? detectedFinalPath)
+    private void HandleYtDlpOutputLine(DownloadJob job, string line, YtDlpProgressTracker tracker)
     {
         if (line.StartsWith(YtDlpArgumentBuilder.ProgressPrefix, StringComparison.Ordinal))
         {
-            ParseYtDlpProgress(job, line[YtDlpArgumentBuilder.ProgressPrefix.Length..]);
-            if (lastUiNotify.ElapsedMilliseconds >= 120)
+            DownloadJob? snapshotToEmit = null;
+            lock (tracker.SyncRoot)
             {
-                lastUiNotify.Restart();
-                job.UpdatedAtUtc = DateTime.UtcNow;
-                JobUpdated?.Invoke(this, job);
+                lock (_jobStateLock)
+                {
+                    ParseYtDlpProgress(job, line[YtDlpArgumentBuilder.ProgressPrefix.Length..], tracker);
+                    if (tracker.LastUiNotify.ElapsedMilliseconds >= 120)
+                    {
+                        tracker.LastUiNotify.Restart();
+                        job.UpdatedAtUtc = DateTime.UtcNow;
+                        snapshotToEmit = job.CloneSnapshot();
+                    }
+                }
             }
+
+            if (snapshotToEmit is not null)
+                JobUpdated?.Invoke(this, snapshotToEmit);
         }
         else if (line.StartsWith(YtDlpArgumentBuilder.PostProcessPrefix, StringComparison.Ordinal))
         {
             var ppInfo = line[YtDlpArgumentBuilder.PostProcessPrefix.Length..];
-            job.Status = ppInfo.Contains("Merger", StringComparison.OrdinalIgnoreCase)
-                ? DownloadStatus.Merging
-                : DownloadStatus.Converting;
-            job.SpeedBytesPerSecond = 0;
-            job.EtaSeconds = null;
-            job.UpdatedAtUtc = DateTime.UtcNow;
-            JobUpdated?.Invoke(this, job);
+            DownloadJob snapshot;
+            lock (tracker.SyncRoot)
+            {
+                lock (_jobStateLock)
+                {
+                    job.Status = ppInfo.Contains("Merger", StringComparison.OrdinalIgnoreCase)
+                        ? DownloadStatus.Merging
+                        : DownloadStatus.Converting;
+                    job.SpeedBytesPerSecond = 0;
+                    job.EtaSeconds = null;
+                    job.UpdatedAtUtc = DateTime.UtcNow;
+                    snapshot = job.CloneSnapshot();
+                }
+            }
+            JobUpdated?.Invoke(this, snapshot);
         }
         else if (line.StartsWith(YtDlpArgumentBuilder.FinalFilePrefix, StringComparison.Ordinal))
         {
             var candidate = line[YtDlpArgumentBuilder.FinalFilePrefix.Length..].Trim();
             if (!string.IsNullOrWhiteSpace(candidate))
-                detectedFinalPath = candidate;
+            {
+                lock (tracker.SyncRoot)
+                {
+                    tracker.DetectedFinalPath = candidate;
+                }
+            }
         }
     }
 
-    private static void ParseYtDlpProgress(DownloadJob job, string payload)
+    private static void ParseYtDlpProgress(DownloadJob job, string payload, YtDlpProgressTracker tracker)
     {
         var parts = payload.Split('|');
         if (parts.Length < 6) return;
 
-        if (long.TryParse(parts[0], NumberStyles.Any, CultureInfo.InvariantCulture, out var dl))
-            job.DownloadedBytes = dl;
-
+        var hasDl = long.TryParse(parts[0], NumberStyles.Any, CultureInfo.InvariantCulture, out var dl) && dl >= 0;
+        long parsedTot = 0;
         if (long.TryParse(parts[1], NumberStyles.Any, CultureInfo.InvariantCulture, out var tot) && tot > 0)
-            job.TotalBytes = tot;
+            parsedTot = tot;
         else if (long.TryParse(parts[2], NumberStyles.Any, CultureInfo.InvariantCulture, out var est) && est > 0)
-            job.TotalBytes = est;
+            parsedTot = est;
 
+        // Detect transition from stream 1 (video) to stream 2 (audio) so progress stays monotonic instead of jumping 100% -> 0% (P2-06)
+        if (hasDl && tracker.CurrentStreamDownloaded > 16_384 && dl < tracker.CurrentStreamDownloaded * 0.5)
+        {
+            tracker.PreviousStreamsTotalBytes += Math.Max(tracker.CurrentStreamTotal, tracker.CurrentStreamDownloaded);
+            tracker.CurrentStreamDownloaded = 0;
+            tracker.CurrentStreamTotal = 0;
+        }
+
+        if (hasDl)
+            tracker.CurrentStreamDownloaded = dl;
+        if (parsedTot > 0)
+            tracker.CurrentStreamTotal = parsedTot;
+        else if (hasDl && tracker.CurrentStreamTotal > 0 && dl < tracker.CurrentStreamTotal * 0.25 && tracker.PreviousStreamsTotalBytes > 0)
+            tracker.CurrentStreamTotal = 0;
+
+        job.DownloadedBytes = tracker.PreviousStreamsTotalBytes + tracker.CurrentStreamDownloaded;
+        job.TotalBytes = tracker.CurrentStreamTotal > 0
+            ? tracker.PreviousStreamsTotalBytes + tracker.CurrentStreamTotal
+            : null;
+
+        // Clear stale speed / ETA whenever yt-dlp reports NA (P2-06)
         if (double.TryParse(parts[3], NumberStyles.Any, CultureInfo.InvariantCulture, out var spd) && spd >= 0)
             job.SpeedBytesPerSecond = spd;
+        else
+            job.SpeedBytesPerSecond = 0;
 
         if (double.TryParse(parts[4], NumberStyles.Any, CultureInfo.InvariantCulture, out var eta) && eta >= 0)
             job.EtaSeconds = (int)Math.Round(eta);
+        else
+            job.EtaSeconds = null;
 
+        double? computedPct = null;
         if (job.TotalBytes is > 0 && job.DownloadedBytes >= 0)
         {
-            job.ProgressPercent = Math.Clamp(job.DownloadedBytes * 100.0 / job.TotalBytes.Value, 0, 100);
+            computedPct = Math.Clamp(job.DownloadedBytes * 100.0 / job.TotalBytes.Value, 0, 99.5);
         }
         else
         {
             var pctRaw = parts[5].Replace("%", string.Empty, StringComparison.Ordinal).Trim();
             if (double.TryParse(pctRaw, NumberStyles.Any, CultureInfo.InvariantCulture, out var pct))
             {
-                job.ProgressPercent = Math.Clamp(pct, 0, 100);
+                computedPct = Math.Clamp(pct, 0, 99.5);
             }
+        }
+
+        if (computedPct.HasValue)
+        {
+            // Never regress progress within the same download run across split streams
+            job.ProgressPercent = job.ProgressPercent < 0
+                ? computedPct.Value
+                : Math.Max(job.ProgressPercent, computedPct.Value);
         }
 
         job.Status = DownloadStatus.Downloading;
     }
 
-    private static void CheckDiskSpaceOrThrow(string targetDir, long? estimatedBytes)
+    private void CheckDiskSpaceOrThrow(string targetDir, DownloadRequest request, string currentJobId)
     {
         try
         {
-            var root = Path.GetPathRoot(targetDir);
+            var root = Path.GetPathRoot(Path.GetFullPath(targetDir));
             if (string.IsNullOrWhiteSpace(root)) return;
             var drive = new DriveInfo(root);
             if (!drive.IsReady) return;
 
-            var required = (estimatedBytes ?? 25L * 1024 * 1024) + (50L * 1024 * 1024);
+            var baseEstimate = request.EstimatedBytes ?? 25L * 1024 * 1024;
+            // Merging separate video+audio or re-encoding requires roughly 2x file size temporarily (P2-16)
+            var multiplier = request.RequiresConversion || request.Mode is DownloadMode.QuickMp4 or DownloadMode.Video ? 2L : 1L;
+            var required = (baseEstimate * multiplier) + (50L * 1024 * 1024);
+
+            // Account for remaining bytes of other active downloads targeting the same volume
+            lock (_jobStateLock)
+            {
+                foreach (var activeId in _activeControls.Keys)
+                {
+                    if (activeId == currentJobId || !_jobs.TryGetValue(activeId, out var other))
+                        continue;
+                    if (string.IsNullOrWhiteSpace(other.OutputFilePath))
+                        continue;
+                    var otherRoot = Path.GetPathRoot(other.OutputFilePath);
+                    if (string.Equals(otherRoot, root, StringComparison.OrdinalIgnoreCase) && other.TotalBytes is > 0)
+                    {
+                        var remaining = Math.Max(0, other.TotalBytes.Value - other.DownloadedBytes);
+                        required += remaining;
+                    }
+                }
+            }
+
             if (drive.AvailableFreeSpace < required)
             {
                 throw new DownloadFailureException(new ClassifiedError(
@@ -1207,7 +2029,7 @@ public sealed class DownloadManager : IDownloadManager
         }
     }
 
-    private static void CleanupPartialFiles(string? plannedOutputPath)
+    public static void CleanupPartialFiles(string? plannedOutputPath)
     {
         if (string.IsNullOrWhiteSpace(plannedOutputPath)) return;
         try
@@ -1217,8 +2039,15 @@ public sealed class DownloadManager : IDownloadManager
             if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir) || string.IsNullOrWhiteSpace(baseName))
                 return;
 
-            foreach (var file in Directory.GetFiles(dir, baseName + "*"))
+            // Strictly match "<baseName>." prefix so cancelling "Video.mp4" NEVER deletes
+            // "Video (1).mp4.part" or "Video Tutorial.mp4.part" (P0-04).
+            var requiredPrefix = baseName + ".";
+            foreach (var file in Directory.GetFiles(dir, requiredPrefix + "*"))
             {
+                var fileName = Path.GetFileName(file);
+                if (!fileName.StartsWith(requiredPrefix, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
                 if (file.EndsWith(".part", StringComparison.OrdinalIgnoreCase) ||
                     file.EndsWith(".ytdl", StringComparison.OrdinalIgnoreCase) ||
                     file.Contains(".part-Frag", StringComparison.OrdinalIgnoreCase))
@@ -1240,7 +2069,7 @@ public sealed class DownloadManager : IDownloadManager
         if (request.Mode == DownloadMode.SubtitlesOnly)
             return request.SubtitleFormat.ToString().ToLowerInvariant();
         if (request.Mode == DownloadMode.AudioOnly)
-            return request.AudioFormat.ToString().ToLowerInvariant();
+            return request.AudioFormat == AudioFormat.Aac ? "m4a" : request.AudioFormat.ToString().ToLowerInvariant();
         if (request.Mode == DownloadMode.ImageOrCarousel)
             return string.IsNullOrWhiteSpace(request.DirectMediaExtension) ? "jpg" : request.DirectMediaExtension.TrimStart('.').ToLowerInvariant();
         if (request.Mode == DownloadMode.QuickMp4)
@@ -1268,25 +2097,73 @@ public sealed class DownloadManager : IDownloadManager
         };
     }
 
+    private DownloadJob SnapshotJob(DownloadJob job)
+    {
+        lock (_jobStateLock)
+        {
+            return job.CloneSnapshot();
+        }
+    }
+
     private async Task PersistAndNotifyAsync(DownloadJob job)
     {
+        if (!_jobs.ContainsKey(job.Id))
+            return;
+
+        var snapshot = SnapshotJob(job);
         try
         {
-            await _queueRepo.UpsertAsync(job).ConfigureAwait(false);
+            await _queueRepo.UpsertAsync(snapshot).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
             _logger.Warn("DownloadManager", $"Failed persisting job state: {ex.Message}");
         }
 
-        JobUpdated?.Invoke(this, job);
+        if (_jobs.ContainsKey(job.Id))
+            JobUpdated?.Invoke(this, snapshot);
+    }
+
+    private sealed class YtDlpProgressTracker
+    {
+        public object SyncRoot { get; } = new();
+        public Stopwatch LastUiNotify { get; } = Stopwatch.StartNew();
+        public string? DetectedFinalPath { get; set; }
+        public long PreviousStreamsTotalBytes { get; set; }
+        public long CurrentStreamDownloaded { get; set; }
+        public long CurrentStreamTotal { get; set; }
     }
 
     private sealed class JobControl
     {
-        public CancellationTokenSource Cts { get; } = new();
+        private readonly object _lock = new();
+        private readonly CancellationTokenSource _cts = new();
+        private bool _disposed;
+
+        public CancellationToken Token => _cts.Token;
+        public bool IsCancellationRequested => _cts.IsCancellationRequested;
         public bool PauseRequested { get; set; }
         public bool CancelRequested { get; set; }
+        public bool RemoveRequested { get; set; }
+
+        public void SafeCancel()
+        {
+            lock (_lock)
+            {
+                if (_disposed) return;
+                try { _cts.Cancel(); } catch (ObjectDisposedException) { }
+            }
+        }
+
+        public void SafeDispose()
+        {
+            lock (_lock)
+            {
+                if (_disposed) return;
+                _disposed = true;
+                try { _cts.Dispose(); } catch { }
+            }
+        }
     }
 
     private sealed class DownloadFailureException(ClassifiedError error) : Exception(error.ResourceKey)

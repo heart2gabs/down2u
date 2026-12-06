@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace UniversalVideoDownloader.Core.Services;
@@ -33,6 +35,9 @@ public static partial class MediaIdentityHelper
 
     [GeneratedRegex(@"^/(?:video/)?(\d+)", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
     private static partial Regex VimeoIdRegex();
+
+    [GeneratedRegex(@"/post/([A-Za-z0-9_-]+)", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    private static partial Regex PostShortcodeRegex();
 
     public static (string NormalizedUrl, string? CanonicalMediaId, string? PlatformId) ExtractIdentity(
         string? rawUrl,
@@ -110,12 +115,26 @@ public static partial class MediaIdentityHelper
             if (m.Success) return m.Groups[1].Value;
         }
 
+        if (platformId is "threads" or "bluesky")
+        {
+            var m = PostShortcodeRegex().Match(path);
+            if (m.Success) return m.Groups[1].Value;
+        }
+
         return null;
+    }
+
+    public static string ComputeDeterministicId(string prefix, string uniqueInput)
+    {
+        var hashBytes = SHA256.HashData(Encoding.UTF8.GetBytes(uniqueInput ?? string.Empty));
+        var shortHex = Convert.ToHexString(hashBytes.AsSpan(0, 8)).ToLowerInvariant();
+        return $"{prefix}_{shortHex}";
     }
 
     public static string NormalizeUrl(Uri uri, string? platformId = null, string? mediaId = null)
     {
-        if (platformId == "youtube" && !string.IsNullOrWhiteSpace(mediaId))
+        // Only rewrite to /watch?v=<id> when mediaId is a genuine 11-char YouTube video ID, never a playlist ID (P3-03)
+        if (platformId == "youtube" && !string.IsNullOrWhiteSpace(mediaId) && YouTubeIdRegex().IsMatch(mediaId))
             return $"https://www.youtube.com/watch?v={mediaId}";
 
         var host = uri.Host.ToLowerInvariant();

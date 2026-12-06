@@ -39,9 +39,9 @@ public static partial class SubtitleCleaner
         var inMetadataBlock = false;
         string? lastAdded = null;
 
-        foreach (var raw in lines)
+        for (var i = 0; i < lines.Length; i++)
         {
-            var trimmed = raw.Trim();
+            var trimmed = lines[i].Trim();
 
             if (string.IsNullOrEmpty(trimmed))
             {
@@ -69,8 +69,11 @@ public static partial class SubtitleCleaner
             if (inMetadataBlock)
                 continue;
 
-            // Skip SRT cue indices & timestamp ranges
-            if (CueIndexRegex().IsMatch(trimmed) || TimestampLineRegex().IsMatch(trimmed))
+            // Skip timestamp lines; only skip pure-digit SRT cue indices when immediately followed by a timestamp line (P3-02)
+            if (TimestampLineRegex().IsMatch(trimmed))
+                continue;
+
+            if (CueIndexRegex().IsMatch(trimmed) && IsFollowedByTimestamp(lines, i))
                 continue;
 
             // Strip inline VTT timestamps (<00:01:02.345>), HTML tags (<c>, <i>, <b>), ASS tags ({\an8})
@@ -114,5 +117,18 @@ public static partial class SubtitleCleaner
         }
 
         return sb.ToString().Trim();
+    }
+
+    private static bool IsFollowedByTimestamp(string[] lines, int currentIndex)
+    {
+        for (var j = currentIndex + 1; j < lines.Length; j++)
+        {
+            var next = lines[j].Trim();
+            if (string.IsNullOrEmpty(next))
+                continue;
+            return TimestampLineRegex().IsMatch(next);
+        }
+
+        return false;
     }
 }

@@ -9,6 +9,7 @@ public sealed class HardwareAccelerationDetector : IHardwareAccelerationDetector
 {
     private readonly ProcessRunner _runner;
     private readonly IDiagnosticsLogger _logger;
+    private readonly SemaphoreSlim _detectLock = new(1, 1);
     private HardwareEncoderCapabilities? _cached;
 
     public HardwareAccelerationDetector(ProcessRunner runner, IDiagnosticsLogger logger)
@@ -22,48 +23,80 @@ public sealed class HardwareAccelerationDetector : IHardwareAccelerationDetector
         if (_cached is not null)
             return _cached;
 
-        var gpus = DetectGpuNamesViaPowerShellOrFallback();
-
-        if (string.IsNullOrWhiteSpace(ffmpegPath) || !File.Exists(ffmpegPath))
-        {
-            return new HardwareEncoderCapabilities(false, false, false, gpus, HardwareAccelerationMode.CpuOnly);
-        }
-
-        string encodersOutput;
+        await _detectLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var res = await _runner.RunBufferedAsync(
-                ffmpegPath,
-                ["-hide_banner", "-encoders"],
-                timeout: TimeSpan.FromSeconds(8),
-                cancellationToken: cancellationToken).ConfigureAwait(false);
-            encodersOutput = res.StandardOutput;
+            if (_cached is not null)
+                return _cached;
+
+            var gpus = DetectGpuNamesViaPowerShellOrFallback();
+
+            if (string.IsNullOrWhiteSpace(ffmpegPath) || !File.Exists(ffmpegPath))
+            {
+                return new HardwareEncoderCapabilities(false, false, false, gpus, HardwareAccelerationMode.CpuOnly);
+            }
+
+            string encodersOutput;
+            try
+            {
+                var res = await _runner.RunBufferedAsync(
+                    ffmpegPath,
+                    ["-hide_banner", "-encoders"],
+                    timeout: TimeSpan.FromSeconds(8),
+                    cancellationToken: cancellationToken).ConfigureAwait(false);
+                encodersOutput = res.StandardOutput;
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logger.Warn("HWAccel", $"Failed listing FFmpeg encoders: {ex.Message}");
+                return new HardwareEncoderCapabilities(false, false, false, gpus, HardwareAccelerationMode.CpuOnly);
+            }
+
+            // Actually probe each compiled encoder with a 50ms synthetic black frame so we never
+            // report a hardware encoder as usable when the corresponding GPU/driver isn't present.
+            var hasNvenc = encodersOutput.Contains("h264_nvenc", StringComparison.OrdinalIgnoreCase) &&
+                           await ProbeEncoderAsync(ffmpegPath, "h264_nvenc", cancellationToken).ConfigureAwait(false);
+
+            var hasAmf = encodersOutput.Contains("h264_amf", StringComparison.OrdinalIgnoreCase) &&
+                         await ProbeEncoderAsync(ffmpegPath, "h264_amf", cancellationToken).ConfigureAwait(false);
+
+            var hasQsv = encodersOutput.Contains("h264_qsv", StringComparison.OrdinalIgnoreCase) &&
+                         await ProbeEncoderAsync(ffmpegPath, "h264_qsv", cancellationToken).ConfigureAwait(false);
+
+            // Probe HEVC hardware encoders independently (older GPUs may support H.264 but not HEVC)
+            var hasHevcNvenc = hasNvenc &&
+                               encodersOutput.Contains("hevc_nvenc", StringComparison.OrdinalIgnoreCase) &&
+                               await ProbeEncoderAsync(ffmpegPath, "hevc_nvenc", cancellationToken).ConfigureAwait(false);
+
+            var hasHevcAmf = hasAmf &&
+                             encodersOutput.Contains("hevc_amf", StringComparison.OrdinalIgnoreCase) &&
+                             await ProbeEncoderAsync(ffmpegPath, "hevc_amf", cancellationToken).ConfigureAwait(false);
+
+            var hasHevcQsv = hasQsv &&
+                             encodersOutput.Contains("hevc_qsv", StringComparison.OrdinalIgnoreCase) &&
+                             await ProbeEncoderAsync(ffmpegPath, "hevc_qsv", cancellationToken).ConfigureAwait(false);
+
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var recommended = hasNvenc ? HardwareAccelerationMode.NvidiaNvenc
+                : hasAmf ? HardwareAccelerationMode.AmdAmf
+                : hasQsv ? HardwareAccelerationMode.IntelQsv
+                : HardwareAccelerationMode.CpuOnly;
+
+            _cached = new HardwareEncoderCapabilities(
+                hasNvenc, hasAmf, hasQsv, gpus, recommended,
+                hasHevcNvenc, hasHevcAmf, hasHevcQsv);
+            _logger.Info("HWAccel", $"Detected encoders: NVENC={hasNvenc}(HEVC={hasHevcNvenc}), AMF={hasAmf}(HEVC={hasHevcAmf}), QSV={hasQsv}(HEVC={hasHevcQsv}), Recommended={recommended}");
+            return _cached;
         }
-        catch (Exception ex)
+        finally
         {
-            _logger.Warn("HWAccel", $"Failed listing FFmpeg encoders: {ex.Message}");
-            return new HardwareEncoderCapabilities(false, false, false, gpus, HardwareAccelerationMode.CpuOnly);
+            _detectLock.Release();
         }
-
-        // Actually probe each compiled encoder with a 50ms synthetic black frame so we never
-        // report a hardware encoder as usable when the corresponding GPU/driver isn't present.
-        var hasNvenc = encodersOutput.Contains("h264_nvenc", StringComparison.OrdinalIgnoreCase) &&
-                       await ProbeEncoderAsync(ffmpegPath, "h264_nvenc", cancellationToken).ConfigureAwait(false);
-
-        var hasAmf = encodersOutput.Contains("h264_amf", StringComparison.OrdinalIgnoreCase) &&
-                     await ProbeEncoderAsync(ffmpegPath, "h264_amf", cancellationToken).ConfigureAwait(false);
-
-        var hasQsv = encodersOutput.Contains("h264_qsv", StringComparison.OrdinalIgnoreCase) &&
-                     await ProbeEncoderAsync(ffmpegPath, "h264_qsv", cancellationToken).ConfigureAwait(false);
-
-        var recommended = hasNvenc ? HardwareAccelerationMode.NvidiaNvenc
-            : hasAmf ? HardwareAccelerationMode.AmdAmf
-            : hasQsv ? HardwareAccelerationMode.IntelQsv
-            : HardwareAccelerationMode.CpuOnly;
-
-        _cached = new HardwareEncoderCapabilities(hasNvenc, hasAmf, hasQsv, gpus, recommended);
-        _logger.Info("HWAccel", $"Detected encoders: NVENC={hasNvenc}, AMF={hasAmf}, QSV={hasQsv}, Recommended={recommended}");
-        return _cached;
     }
 
     private async Task<bool> ProbeEncoderAsync(string ffmpegPath, string encoder, CancellationToken cancellationToken)
@@ -83,6 +116,10 @@ public sealed class HardwareAccelerationDetector : IHardwareAccelerationDetector
                 cancellationToken: cancellationToken).ConfigureAwait(false);
 
             return res.ExitCode == 0;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
         }
         catch
         {

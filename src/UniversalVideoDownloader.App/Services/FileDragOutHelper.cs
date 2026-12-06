@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Media3D;
 
 namespace UniversalVideoDownloader.App.Services;
 
@@ -120,7 +121,9 @@ public static class FileDragOutHelper
             if (current is ButtonBase or TextBoxBase or ComboBox or MenuItem or ScrollBar)
                 return true;
 
-            current = VisualTreeHelper.GetParent(current);
+            current = current is Visual or Visual3D
+                ? VisualTreeHelper.GetParent(current)
+                : LogicalTreeHelper.GetParent(current);
         }
         return false;
     }

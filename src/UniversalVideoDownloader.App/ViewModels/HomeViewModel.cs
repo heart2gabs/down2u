@@ -12,19 +12,33 @@ using UniversalVideoDownloader.Infrastructure.Extractors;
 
 namespace UniversalVideoDownloader.App.ViewModels;
 
-public sealed class RecentDownloadItemViewModel
+public sealed partial class RecentDownloadItemViewModel : ObservableObject
 {
     public string Id { get; init; } = string.Empty;
-    public string Title { get; init; } = string.Empty;
-    public string MetadataLine { get; init; } = string.Empty;
-    public string? ThumbnailPath { get; init; }
-    public DownloadStatus Status { get; init; } = DownloadStatus.Completed;
-    public string StatusText { get; init; } = string.Empty;
-    public string? FilePath { get; init; }
-    public string Url { get; init; } = string.Empty;
-    public bool FileExists => !string.IsNullOrWhiteSpace(FilePath) && File.Exists(FilePath);
+
+    [ObservableProperty] private string _title = string.Empty;
+    [ObservableProperty] private string _metadataLine = string.Empty;
+    [ObservableProperty] private string? _thumbnailPath;
+    [ObservableProperty] private DownloadStatus _status = DownloadStatus.Completed;
+    [ObservableProperty] private string _statusText = string.Empty;
+    [ObservableProperty] private string? _filePath;
+    [ObservableProperty] private string _url = string.Empty;
+    [ObservableProperty] private bool _fileExists;
+
     public bool CanOpenFile => Status == DownloadStatus.Completed && FileExists;
     public bool CanDragOut => CanOpenFile;
+
+    partial void OnStatusChanged(DownloadStatus value)
+    {
+        OnPropertyChanged(nameof(CanOpenFile));
+        OnPropertyChanged(nameof(CanDragOut));
+    }
+
+    partial void OnFileExistsChanged(bool value)
+    {
+        OnPropertyChanged(nameof(CanOpenFile));
+        OnPropertyChanged(nameof(CanDragOut));
+    }
 }
 
 public sealed class ChapterChipViewModel
@@ -184,6 +198,8 @@ public sealed partial class HomeViewModel : ObservableObject
     public bool IsAudioMode => SelectedMode == DownloadMode.AudioOnly;
     public bool IsImageMode => SelectedMode == DownloadMode.ImageOrCarousel;
     public bool ShowVideoQualitySelector => SelectedMode is DownloadMode.QuickMp4 or DownloadMode.Video;
+    public bool ShowSubtitlesCheckbox => !IsImageMode && !IsAudioMode;
+    public bool ShowEmbedSubtitlesCheckbox => ShowSubtitlesCheckbox && DownloadSubtitles;
     public bool CanUseClip => HasAnalysisResult && !IsCollectionResult && !IsImageMode;
     public bool HasCollectionDuplicates => CollectionDuplicateCount > 0;
     public int SelectedCollectionCount => CollectionItems.Count(i => i.IsSelected);
@@ -223,10 +239,20 @@ public sealed partial class HomeViewModel : ObservableObject
         _logger = logger;
 
         SyncDefaultsFromSettings(settingsService.Current);
-        settingsService.SettingsChanged += (_, s) => SyncDefaultsFromSettings(s);
+        settingsService.SettingsChanged += (_, s) =>
+        {
+            var disp = Application.Current?.Dispatcher;
+            if (disp is null || disp.CheckAccess())
+                SyncDefaultsFromSettingsIfIdle(s);
+            else
+                disp.BeginInvoke(() => SyncDefaultsFromSettingsIfIdle(s));
+        };
         LocalizationService.Instance.LanguageChanged += (_, _) =>
         {
             RecalculateAssessment();
+            ValidateClipInputs();
+            if (AnalysisResult is not null && AnalysisResult.IsCollection)
+                PreviewDuration = LocalizationService.Instance.Format("Preview_ItemsCount", AnalysisResult.Items.Count);
             OnPropertyChanged(nameof(DownloadButtonText));
             _ = RefreshRecentDownloadsAsync();
         };
@@ -248,7 +274,7 @@ public sealed partial class HomeViewModel : ObservableObject
         try
         {
             var loc = LocalizationService.Instance;
-            var recent = _downloadManager.GetSnapshot()
+            var recentData = _downloadManager.GetSnapshot()
                 .Take(4)
                 .Select(job =>
                 {
@@ -260,41 +286,78 @@ public sealed partial class HomeViewModel : ObservableObject
                     }.Where(s => !string.IsNullOrWhiteSpace(s) && s != "—");
 
                     var statusText = job.Status == DownloadStatus.Downloading
-                        ? $"{loc["Status_Downloading"]} {job.ProgressPercent:F0}%"
+                        ? (job.ProgressPercent >= 0 ? $"{loc["Status_Downloading"]} {job.ProgressPercent:F0}%" : loc["Status_Downloading"])
                         : loc[$"Status_{job.Status}"];
 
-                    return new RecentDownloadItemViewModel
-                    {
-                        Id = job.Id,
-                        Title = string.IsNullOrWhiteSpace(job.Title) ? job.FileName : job.Title,
-                        MetadataLine = string.Join(" · ", metaParts),
-                        ThumbnailPath = job.LocalThumbnailPath,
-                        Status = job.Status,
-                        StatusText = statusText,
-                        FilePath = job.OutputFilePath,
-                        Url = job.Url
-                    };
+                    var exists = !string.IsNullOrWhiteSpace(job.OutputFilePath) && File.Exists(job.OutputFilePath);
+
+                    return (
+                        job.Id,
+                        Title: string.IsNullOrWhiteSpace(job.Title) ? job.FileName : job.Title,
+                        MetadataLine: string.Join(" · ", metaParts),
+                        ThumbnailPath: job.LocalThumbnailPath,
+                        job.Status,
+                        StatusText: statusText,
+                        FilePath: job.OutputFilePath,
+                        job.Url,
+                        FileExists: exists);
                 })
                 .ToList();
 
-            var disp = Application.Current?.Dispatcher;
-            if (disp is null || disp.CheckAccess())
+            void ApplyInPlace()
             {
-                RecentDownloads.Clear();
-                foreach (var item in recent)
-                    RecentDownloads.Add(item);
+                // Update RecentDownloads in-place by Id so UI controls, decoded thumbnails, and open ContextMenus stay intact (P2-02)
+                var validIds = new HashSet<string>(recentData.Select(r => r.Id), StringComparer.Ordinal);
+                for (var i = RecentDownloads.Count - 1; i >= 0; i--)
+                {
+                    if (!validIds.Contains(RecentDownloads[i].Id))
+                        RecentDownloads.RemoveAt(i);
+                }
+
+                for (var i = 0; i < recentData.Count; i++)
+                {
+                    var d = recentData[i];
+                    var existingIdx = -1;
+                    for (var j = 0; j < RecentDownloads.Count; j++)
+                    {
+                        if (RecentDownloads[j].Id == d.Id)
+                        {
+                            existingIdx = j;
+                            break;
+                        }
+                    }
+
+                    RecentDownloadItemViewModel vm;
+                    if (existingIdx >= 0)
+                    {
+                        vm = RecentDownloads[existingIdx];
+                        if (existingIdx != i)
+                            RecentDownloads.Move(existingIdx, i);
+                    }
+                    else
+                    {
+                        vm = new RecentDownloadItemViewModel { Id = d.Id };
+                        RecentDownloads.Insert(i, vm);
+                    }
+
+                    vm.Title = d.Title;
+                    vm.MetadataLine = d.MetadataLine;
+                    vm.ThumbnailPath = d.ThumbnailPath;
+                    vm.Status = d.Status;
+                    vm.StatusText = d.StatusText;
+                    vm.FilePath = d.FilePath;
+                    vm.Url = d.Url;
+                    vm.FileExists = d.FileExists;
+                }
+
                 HasRecentDownloads = RecentDownloads.Count > 0;
             }
+
+            var disp = Application.Current?.Dispatcher;
+            if (disp is null || disp.CheckAccess())
+                ApplyInPlace();
             else
-            {
-                disp.BeginInvoke(() =>
-                {
-                    RecentDownloads.Clear();
-                    foreach (var item in recent)
-                        RecentDownloads.Add(item);
-                    HasRecentDownloads = RecentDownloads.Count > 0;
-                });
-            }
+                disp.BeginInvoke(ApplyInPlace);
         }
         catch
         {
@@ -347,6 +410,20 @@ public sealed partial class HomeViewModel : ObservableObject
             ? _settingsService.Current.OutputDirectory
             : OutputDirectory;
         _shell.OpenDirectory(dir);
+    }
+
+    private void SyncDefaultsFromSettingsIfIdle(AppSettings s)
+    {
+        // Never wipe active analysis selections when settings are saved (P2-04)
+        if (!HasAnalysisResult)
+        {
+            SyncDefaultsFromSettings(s);
+        }
+        else
+        {
+            BatchMode = s.DefaultDownloadMode;
+            RecalculateAssessment();
+        }
     }
 
     private void SyncDefaultsFromSettings(AppSettings s)
@@ -407,9 +484,14 @@ public sealed partial class HomeViewModel : ObservableObject
         OnPropertyChanged(nameof(IsAudioMode));
         OnPropertyChanged(nameof(IsImageMode));
         OnPropertyChanged(nameof(ShowVideoQualitySelector));
+        OnPropertyChanged(nameof(ShowSubtitlesCheckbox));
+        OnPropertyChanged(nameof(ShowEmbedSubtitlesCheckbox));
         OnPropertyChanged(nameof(CanUseClip));
         RecalculateAssessment();
     }
+
+    partial void OnDownloadSubtitlesChanged(bool value) =>
+        OnPropertyChanged(nameof(ShowEmbedSubtitlesCheckbox));
 
     partial void OnHasAnalysisResultChanged(bool value)
     {
@@ -529,13 +611,14 @@ public sealed partial class HomeViewModel : ObservableObject
             return;
 
         var settings = _settingsService.Current;
+        var batchContainer = BatchMode == DownloadMode.QuickMp4 ? VideoContainer.Mp4 : settings.DefaultVideoContainer;
         var requests = urls.Select(u =>
         {
             var platform = PlatformRegistry.Detect(u);
             var eval = FormatSelectionEngine.Evaluate(
                 BatchMode,
                 settings.DefaultVideoQuality,
-                settings.DefaultVideoContainer,
+                batchContainer,
                 settings.DefaultAudioFormat,
                 settings.DefaultAudioBitrate,
                 settings.DefaultVideoCodec,
@@ -546,13 +629,13 @@ public sealed partial class HomeViewModel : ObservableObject
             return new DownloadRequest
             {
                 Url = u.AbsoluteUri,
-                Title = $"{platform.DisplayName} — {u.Segments.LastOrDefault()?.Trim('/') ?? u.Host}",
+                Title = $"{platform.DisplayName} — {u.Host}",
                 Author = platform.DisplayName,
                 PlatformId = platform.Id,
                 PlatformName = platform.DisplayName,
                 Mode = BatchMode,
                 VideoQuality = settings.DefaultVideoQuality,
-                VideoContainer = settings.DefaultVideoContainer,
+                VideoContainer = batchContainer,
                 AudioFormat = settings.DefaultAudioFormat,
                 AudioBitrate = settings.DefaultAudioBitrate,
                 CodecPreference = settings.DefaultVideoCodec,
@@ -572,7 +655,8 @@ public sealed partial class HomeViewModel : ObservableObject
                 RequiresConversion = eval.RequiresReencode,
                 QualityLabel = eval.EffectiveQualityLabel,
                 FormatLabel = eval.OutputExtension.ToUpperInvariant(),
-                CodecLabel = eval.EffectiveCodecLabel
+                CodecLabel = eval.EffectiveCodecLabel,
+                NeedsPreAnalysis = true
             };
         }).ToList();
 
@@ -654,9 +738,11 @@ public sealed partial class HomeViewModel : ObservableObject
         if (string.IsNullOrWhiteSpace(raw))
             return;
 
-        _analysisCts?.Cancel();
-        _analysisCts?.Dispose();
-        _analysisCts = new CancellationTokenSource();
+        var previousCts = _analysisCts;
+        var localCts = new CancellationTokenSource();
+        _analysisCts = localCts;
+        try { previousCts?.Cancel(); } catch { }
+        try { previousCts?.Dispose(); } catch { }
 
         ErrorMessage = string.Empty;
         ErrorTechnicalDetails = string.Empty;
@@ -665,23 +751,29 @@ public sealed partial class HomeViewModel : ObservableObject
 
         try
         {
-            var result = await _analysisService.AnalyzeAsync(raw, _analysisCts.Token);
+            var result = await _analysisService.AnalyzeAsync(raw, localCts.Token);
+            if (!ReferenceEquals(_analysisCts, localCts))
+                return;
             _lastAnalyzedUrl = raw;
             ApplyAnalysisResult(result);
-            await CheckDuplicatesAsync(result, _analysisCts.Token);
+            await CheckDuplicatesAsync(result, localCts.Token);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (localCts.IsCancellationRequested)
         {
-            // Replaced by a newer analysis request
+            // Cancelled by user or replaced by a newer analysis request
         }
         catch (MediaExtractionException ex)
         {
+            if (!ReferenceEquals(_analysisCts, localCts))
+                return;
             ClearAnalysis();
             ErrorMessage = LocalizationService.Instance[ex.ResourceKey];
             ErrorTechnicalDetails = ex.TechnicalDetails;
         }
         catch (Exception ex)
         {
+            if (!ReferenceEquals(_analysisCts, localCts))
+                return;
             ClearAnalysis();
             var classified = ErrorClassifier.Classify(ex.Message, ex);
             ErrorMessage = LocalizationService.Instance[classified.ResourceKey];
@@ -689,7 +781,8 @@ public sealed partial class HomeViewModel : ObservableObject
         }
         finally
         {
-            IsAnalyzing = false;
+            if (ReferenceEquals(_analysisCts, localCts))
+                IsAnalyzing = false;
         }
     }
 
@@ -735,7 +828,7 @@ public sealed partial class HomeViewModel : ObservableObject
         SkipDuplicatesText = string.Empty;
 
         PreviewDuration = result.IsCollection
-            ? $"{result.Items.Count} itens"
+            ? LocalizationService.Instance.Format("Preview_ItemsCount", result.Items.Count)
             : ByteFormatter.FormatDuration(first.Duration);
 
         if (result.AvailableResolutions.Count > 0)
@@ -874,76 +967,92 @@ public sealed partial class HomeViewModel : ObservableObject
     [RelayCommand]
     private async Task DownloadThumbnailOnlyAsync(string? formatName)
     {
-        if (AnalysisResult is null || AnalysisResult.Items.Count == 0) return;
-        var item = AnalysisResult.Items[0];
-        var fmt = Enum.TryParse<ThumbnailImageFormat>(formatName, ignoreCase: true, out var parsed)
-            ? parsed
-            : ThumbnailImageFormat.Jpg;
-
-        var settings = _settingsService.Current;
-        var req = new DownloadRequest
+        if (AnalysisResult is null || AnalysisResult.Items.Count == 0 || IsEnqueuing) return;
+        IsEnqueuing = true;
+        try
         {
-            Url = item.SourceUrl,
-            Title = item.Title,
-            Author = item.Author,
-            PlatformId = item.PlatformId,
-            PlatformName = item.PlatformName,
-            ThumbnailUrl = item.ThumbnailUrl ?? AnalysisResult.ThumbnailUrl,
-            MediaId = item.Id,
-            UploadDate = item.UploadDate,
-            Duration = item.Duration,
-            MediaKind = MediaKind.Image,
-            Mode = DownloadMode.ThumbnailOnly,
-            ThumbnailFormat = fmt,
-            OutputDirectory = string.IsNullOrWhiteSpace(OutputDirectory) ? settings.OutputDirectory : OutputDirectory,
-            OrganizeByPlatform = settings.OrganizeByPlatform,
-            FilenameTemplate = settings.FilenameTemplate,
-            DuplicatePolicy = settings.DuplicatePolicy,
-            QualityLabel = "Thumbnail",
-            FormatLabel = fmt.ToString().ToUpperInvariant(),
-            CodecLabel = "IMG"
-        };
+            var item = AnalysisResult.Items[0];
+            var fmt = Enum.TryParse<ThumbnailImageFormat>(formatName, ignoreCase: true, out var parsed)
+                ? parsed
+                : ThumbnailImageFormat.Jpg;
 
-        await _downloadManager.EnqueueAsync(req);
-        NavigateToDownloadsRequested?.Invoke(this, EventArgs.Empty);
+            var settings = _settingsService.Current;
+            var req = new DownloadRequest
+            {
+                Url = item.SourceUrl,
+                Title = item.Title,
+                Author = item.Author,
+                PlatformId = item.PlatformId,
+                PlatformName = item.PlatformName,
+                ThumbnailUrl = item.ThumbnailUrl ?? AnalysisResult.ThumbnailUrl,
+                MediaId = item.Id,
+                UploadDate = item.UploadDate,
+                Duration = item.Duration,
+                MediaKind = MediaKind.Image,
+                Mode = DownloadMode.ThumbnailOnly,
+                ThumbnailFormat = fmt,
+                OutputDirectory = string.IsNullOrWhiteSpace(OutputDirectory) ? settings.OutputDirectory : OutputDirectory,
+                OrganizeByPlatform = settings.OrganizeByPlatform,
+                FilenameTemplate = settings.FilenameTemplate,
+                DuplicatePolicy = settings.DuplicatePolicy,
+                QualityLabel = "Thumbnail",
+                FormatLabel = fmt.ToString().ToUpperInvariant(),
+                CodecLabel = "IMG"
+            };
+
+            await _downloadManager.EnqueueAsync(req);
+            NavigateToDownloadsRequested?.Invoke(this, EventArgs.Empty);
+        }
+        finally
+        {
+            IsEnqueuing = false;
+        }
     }
 
     [RelayCommand]
     private async Task DownloadSubtitlesOnlyAsync(string? formatName)
     {
-        if (AnalysisResult is null || AnalysisResult.Items.Count == 0) return;
-        var item = AnalysisResult.Items[0];
-        var fmt = Enum.TryParse<SubtitleExportFormat>(formatName, ignoreCase: true, out var parsed)
-            ? parsed
-            : SubtitleExportFormat.Srt;
-
-        var settings = _settingsService.Current;
-        var req = new DownloadRequest
+        if (AnalysisResult is null || AnalysisResult.Items.Count == 0 || IsEnqueuing) return;
+        IsEnqueuing = true;
+        try
         {
-            Url = item.SourceUrl,
-            Title = item.Title,
-            Author = item.Author,
-            PlatformId = item.PlatformId,
-            PlatformName = item.PlatformName,
-            ThumbnailUrl = item.ThumbnailUrl ?? AnalysisResult.ThumbnailUrl,
-            MediaId = item.Id,
-            UploadDate = item.UploadDate,
-            Duration = item.Duration,
-            MediaKind = item.MediaKind,
-            Mode = DownloadMode.SubtitlesOnly,
-            SubtitleFormat = fmt,
-            SubtitleLanguages = string.IsNullOrWhiteSpace(SubtitleLanguages) ? settings.SubtitleLanguages : SubtitleLanguages,
-            OutputDirectory = string.IsNullOrWhiteSpace(OutputDirectory) ? settings.OutputDirectory : OutputDirectory,
-            OrganizeByPlatform = settings.OrganizeByPlatform,
-            FilenameTemplate = settings.FilenameTemplate,
-            DuplicatePolicy = settings.DuplicatePolicy,
-            QualityLabel = "Subtitles",
-            FormatLabel = fmt.ToString().ToUpperInvariant(),
-            CodecLabel = "SUB"
-        };
+            var item = AnalysisResult.Items[0];
+            var fmt = Enum.TryParse<SubtitleExportFormat>(formatName, ignoreCase: true, out var parsed)
+                ? parsed
+                : SubtitleExportFormat.Srt;
 
-        await _downloadManager.EnqueueAsync(req);
-        NavigateToDownloadsRequested?.Invoke(this, EventArgs.Empty);
+            var settings = _settingsService.Current;
+            var req = new DownloadRequest
+            {
+                Url = item.SourceUrl,
+                Title = item.Title,
+                Author = item.Author,
+                PlatformId = item.PlatformId,
+                PlatformName = item.PlatformName,
+                ThumbnailUrl = item.ThumbnailUrl ?? AnalysisResult.ThumbnailUrl,
+                MediaId = item.Id,
+                UploadDate = item.UploadDate,
+                Duration = item.Duration,
+                MediaKind = item.MediaKind,
+                Mode = DownloadMode.SubtitlesOnly,
+                SubtitleFormat = fmt,
+                SubtitleLanguages = string.IsNullOrWhiteSpace(SubtitleLanguages) ? settings.SubtitleLanguages : SubtitleLanguages,
+                OutputDirectory = string.IsNullOrWhiteSpace(OutputDirectory) ? settings.OutputDirectory : OutputDirectory,
+                OrganizeByPlatform = settings.OrganizeByPlatform,
+                FilenameTemplate = settings.FilenameTemplate,
+                DuplicatePolicy = settings.DuplicatePolicy,
+                QualityLabel = "Subtitles",
+                FormatLabel = fmt.ToString().ToUpperInvariant(),
+                CodecLabel = "SUB"
+            };
+
+            await _downloadManager.EnqueueAsync(req);
+            NavigateToDownloadsRequested?.Invoke(this, EventArgs.Empty);
+        }
+        finally
+        {
+            IsEnqueuing = false;
+        }
     }
 
     private async Task CheckDuplicatesAsync(MediaAnalysisResult result, CancellationToken ct)
@@ -1040,7 +1149,7 @@ public sealed partial class HomeViewModel : ObservableObject
         if (start.HasValue || end.HasValue)
         {
             var from = ByteFormatter.FormatTimestamp(start ?? 0);
-            var to = end.HasValue ? ByteFormatter.FormatTimestamp(end.Value) : "fim";
+            var to = end.HasValue ? ByteFormatter.FormatTimestamp(end.Value) : LocalizationService.Instance["Preview_ClipEndWord"];
             ClipRangeBadgeText = $"{from} – {to}";
         }
         else

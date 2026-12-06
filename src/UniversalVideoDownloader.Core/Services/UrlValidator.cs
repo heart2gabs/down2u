@@ -8,8 +8,20 @@ public static partial class UrlValidator
 {
     private const int MaxUrlLength = 4096;
 
+    private static readonly HashSet<string> NonUrlFileExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "txt", "log", "md", "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "csv", "json", "xml", "yaml", "yml", "ini", "cfg",
+        "mp4", "mkv", "mov", "webm", "avi", "flv", "wmv", "m4v", "ts", "mts", "3gp", "ogv",
+        "mp3", "m4a", "aac", "wav", "flac", "ogg", "opus", "wma",
+        "jpg", "jpeg", "png", "gif", "webp", "bmp", "svg", "ico",
+        "zip", "rar", "7z", "tar", "gz", "exe", "dll", "msi", "bat", "ps1", "sh", "srt", "vtt"
+    };
+
     [GeneratedRegex(@"https?://[^\s<>""'\)\]]+", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
     private static partial Regex HttpUrlRegex();
+
+    [GeneratedRegex(@"^(?:[a-z]{2,24}|xn--[a-z0-9-]{2,})$", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    private static partial Regex ValidTldRegex();
 
     public static UrlValidationResult Validate(string? rawInput)
     {
@@ -37,6 +49,7 @@ public static partial class UrlValidator
         }
 
         // If user pasted a URL without scheme like "youtube.com/watch?v=...", normalize to https://
+        var addedScheme = false;
         if (!trimmed.Contains("://", StringComparison.Ordinal) &&
             trimmed.Contains('.', StringComparison.Ordinal) &&
             !trimmed.StartsWith("file:", StringComparison.OrdinalIgnoreCase) &&
@@ -45,6 +58,7 @@ public static partial class UrlValidator
             !trimmed.Contains(' ', StringComparison.Ordinal))
         {
             trimmed = "https://" + trimmed;
+            addedScheme = true;
         }
 
         if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var uri))
@@ -61,6 +75,31 @@ public static partial class UrlValidator
         if (string.IsNullOrWhiteSpace(uri.Host))
         {
             return new UrlValidationResult(false, null, "InvalidHost");
+        }
+
+        // Reject embedded credentials (https://user:pass@host/...) (P2-12)
+        if (!string.IsNullOrEmpty(uri.UserInfo))
+        {
+            return new UrlValidationResult(false, null, "CredentialsNotAllowed");
+        }
+
+        // For schemeless candidates, prevent local filenames/versions (e.g. readme.txt, video.mp4, v2.0.2)
+        // from being treated as valid URLs (P2-12).
+        if (addedScheme && !System.Net.IPAddress.TryParse(uri.IdnHost.Trim('[', ']'), out _))
+        {
+            var lastDot = uri.IdnHost.LastIndexOf('.');
+            var tld = lastDot >= 0 ? uri.IdnHost[(lastDot + 1)..] : string.Empty;
+            if (!ValidTldRegex().IsMatch(tld))
+            {
+                return new UrlValidationResult(false, null, "InvalidHost");
+            }
+
+            if (NonUrlFileExtensions.Contains(tld) &&
+                (string.IsNullOrEmpty(uri.AbsolutePath) || uri.AbsolutePath == "/") &&
+                string.IsNullOrEmpty(uri.Query))
+            {
+                return new UrlValidationResult(false, null, "InvalidHost");
+            }
         }
 
         // Disallow loopback, link-local, RFC 1918 private, CGNAT, and internal SSRF targets

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.IO.Compression;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
@@ -16,8 +17,19 @@ public sealed class DependencyManager : IDependencyManager
     private const string YtDlpLatestReleaseApi = "https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest";
     private const string FfmpegLatestReleaseApi = "https://api.github.com/repos/yt-dlp/FFmpeg-Builds/releases/latest";
     private const long MaxExtractedBinaryBytes = 512L * 1024 * 1024; // 512 MB zip-bomb ceiling
+    private const long IntegrityCacheMinBytes = 1024L * 1024; // Only cache hashes for binaries >= 1 MB
+    private static readonly TimeSpan MetadataRequestTimeout = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan ChunkReadTimeout = TimeSpan.FromSeconds(45);
 
     private static readonly Regex Sha256HexRegex = new(@"\A[0-9a-fA-F]{64}\z", RegexOptions.Compiled);
+    private static readonly ConcurrentDictionary<string, IntegrityCacheEntry> IntegrityCache = new(StringComparer.OrdinalIgnoreCase);
+
+    private sealed record IntegrityCacheEntry(
+        long BinaryLength,
+        long BinaryLastWriteTicks,
+        long SidecarLength,
+        long SidecarLastWriteTicks,
+        bool IsValid);
 
     private readonly AppPaths _paths;
     private readonly ISettingsService _settings;
@@ -372,13 +384,73 @@ public sealed class DependencyManager : IDependencyManager
 
         try
         {
+            var fullPath = Path.GetFullPath(binaryPath);
+            var binInfo = new FileInfo(fullPath);
+            var sidecarInfo = new FileInfo(sidecarPath);
+            if (!binInfo.Exists || !sidecarInfo.Exists || binInfo.Length <= 0)
+                return false;
+
+            var canUseCache = binInfo.Length >= IntegrityCacheMinBytes &&
+                              binInfo.LastWriteTimeUtc < DateTime.UtcNow.AddSeconds(-2) &&
+                              sidecarInfo.LastWriteTimeUtc < DateTime.UtcNow.AddSeconds(-2);
+
+            if (canUseCache &&
+                IntegrityCache.TryGetValue(fullPath, out var cached) &&
+                cached.BinaryLength == binInfo.Length &&
+                cached.BinaryLastWriteTicks == binInfo.LastWriteTimeUtc.Ticks &&
+                cached.SidecarLength == sidecarInfo.Length &&
+                cached.SidecarLastWriteTicks == sidecarInfo.LastWriteTimeUtc.Ticks)
+            {
+                return cached.IsValid;
+            }
+
             var recorded = File.ReadAllText(sidecarPath, Encoding.UTF8).Trim();
-            return Sha256HexRegex.IsMatch(recorded);
+            if (!Sha256HexRegex.IsMatch(recorded))
+            {
+                if (canUseCache)
+                {
+                    IntegrityCache[fullPath] = new IntegrityCacheEntry(
+                        binInfo.Length, binInfo.LastWriteTimeUtc.Ticks,
+                        sidecarInfo.Length, sidecarInfo.LastWriteTimeUtc.Ticks,
+                        false);
+                }
+                return false;
+            }
+
+            var actualHash = ComputeSha256Hex(fullPath);
+            var isValid = CryptographicOperations.FixedTimeEquals(
+                Encoding.ASCII.GetBytes(actualHash),
+                Encoding.ASCII.GetBytes(recorded.ToLowerInvariant()));
+
+            if (canUseCache)
+            {
+                IntegrityCache[fullPath] = new IntegrityCacheEntry(
+                    binInfo.Length, binInfo.LastWriteTimeUtc.Ticks,
+                    sidecarInfo.Length, sidecarInfo.LastWriteTimeUtc.Ticks,
+                    isValid);
+            }
+
+            return isValid;
         }
         catch
         {
             return false;
         }
+    }
+
+    public static bool HasUnverifiedBinariesInDirectory(string? directory)
+    {
+        if (string.IsNullOrWhiteSpace(directory) || !Path.IsPathFullyQualified(directory) || !Directory.Exists(directory))
+            return false;
+
+        foreach (var exe in new[] { "yt-dlp.exe", "ffmpeg.exe", "ffprobe.exe" })
+        {
+            var path = Path.Combine(directory, exe);
+            if (File.Exists(path) && !HasRecordedIntegrity(path))
+                return true;
+        }
+
+        return false;
     }
 
     public static void InstallVerifiedBinary(string tempBinaryPath, string finalBinaryPath, string verifiedSha256Hex)
@@ -394,6 +466,7 @@ public sealed class DependencyManager : IDependencyManager
         {
             File.Move(tempBinaryPath, finalBinaryPath, overwrite: true);
             File.Move(sidecarTmp, sidecarPath, overwrite: true);
+            IntegrityCache.TryRemove(Path.GetFullPath(finalBinaryPath), out _);
         }
         finally
         {
@@ -471,22 +544,26 @@ public sealed class DependencyManager : IDependencyManager
 
     private async Task<JsonDocument> FetchReleaseJsonAsync(string url, CancellationToken cancellationToken)
     {
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCts.CancelAfter(MetadataRequestTimeout);
         using var req = new HttpRequestMessage(HttpMethod.Get, url);
         req.Headers.UserAgent.ParseAdd("UniversalVideoDownloader/1.0");
         req.Headers.Accept.ParseAdd("application/vnd.github+json");
-        using var resp = await _http.SendAsync(req, cancellationToken).ConfigureAwait(false);
+        using var resp = await _http.SendAsync(req, timeoutCts.Token).ConfigureAwait(false);
         resp.EnsureSuccessStatusCode();
-        var stream = await resp.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-        return await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken).ConfigureAwait(false);
+        var stream = await resp.Content.ReadAsStreamAsync(timeoutCts.Token).ConfigureAwait(false);
+        return await JsonDocument.ParseAsync(stream, cancellationToken: timeoutCts.Token).ConfigureAwait(false);
     }
 
     private async Task<string> FetchTextAsync(string url, CancellationToken cancellationToken)
     {
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCts.CancelAfter(MetadataRequestTimeout);
         using var req = new HttpRequestMessage(HttpMethod.Get, url);
         req.Headers.UserAgent.ParseAdd("UniversalVideoDownloader/1.0");
-        using var resp = await _http.SendAsync(req, cancellationToken).ConfigureAwait(false);
+        using var resp = await _http.SendAsync(req, timeoutCts.Token).ConfigureAwait(false);
         resp.EnsureSuccessStatusCode();
-        return await resp.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+        return await resp.Content.ReadAsStringAsync(timeoutCts.Token).ConfigureAwait(false);
     }
 
     private async Task DownloadFileWithProgressAsync(
@@ -497,7 +574,10 @@ public sealed class DependencyManager : IDependencyManager
     {
         using var req = new HttpRequestMessage(HttpMethod.Get, url);
         req.Headers.UserAgent.ParseAdd("UniversalVideoDownloader/1.0");
-        using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+
+        using var headersCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        headersCts.CancelAfter(MetadataRequestTimeout);
+        using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, headersCts.Token).ConfigureAwait(false);
         resp.EnsureSuccessStatusCode();
 
         var totalBytes = resp.Content.Headers.ContentLength ?? -1;
@@ -506,9 +586,23 @@ public sealed class DependencyManager : IDependencyManager
 
         var buffer = new byte[81920];
         long readTotal = 0;
-        int read;
-        while ((read = await input.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
+        while (true)
         {
+            using var readCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            readCts.CancelAfter(ChunkReadTimeout);
+            int read;
+            try
+            {
+                read = await input.ReadAsync(buffer, readCts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                throw new TimeoutException("Dependency download timed out due to network inactivity.");
+            }
+
+            if (read <= 0)
+                break;
+
             await output.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
             readTotal += read;
             if (totalBytes > 0)

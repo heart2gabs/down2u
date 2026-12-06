@@ -18,6 +18,9 @@ public static class YtDlpArgumentBuilder
         string conversionPreset,
         bool preferRemuxOverRecode)
     {
+        // Escape literal '%' in user/video path so yt-dlp does not expand %(id)s / %(title)s templates (P0-05)
+        var escapedOutputBase = outputTemplateWithoutExt.Replace("%", "%%", StringComparison.Ordinal);
+
         var args = new List<string>
         {
             "--newline",
@@ -34,7 +37,7 @@ public static class YtDlpArgumentBuilder
             "--progress-template", $"download:{ProgressPrefix}%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s|%(progress._percent_str)s",
             "--progress-template", $"postprocess:{PostProcessPrefix}%(progress.status)s|%(progress.postprocessor)s",
             "--print", $"after_move:{FinalFilePrefix}%(filepath)s",
-            "-o", $"{outputTemplateWithoutExt}.%(ext)s"
+            "-o", $"{escapedOutputBase}.%(ext)s"
         };
 
         if (!string.IsNullOrWhiteSpace(ffmpegDirectory) && Directory.Exists(ffmpegDirectory))
@@ -117,23 +120,27 @@ public static class YtDlpArgumentBuilder
         }
         else if (request.Mode == DownloadMode.QuickMp4)
         {
-            args.Add("--merge-output-format");
-            args.Add("mp4");
-
             if (request.RequiresConversion)
             {
+                // Merge into intermediate .mkv so yt-dlp's FFmpegVideoConvertorPP does NOT skip
+                // recoding when source/merged container is already .mp4 (P1-02).
+                args.Add("--merge-output-format");
+                args.Add("mkv");
                 args.Add("--recode-video");
                 args.Add("mp4");
                 var videoEncoderArgs = BuildFfmpegVideoEncoderArgs(
                     VideoCodecPreference.H264,
                     request.HardwareAcceleration,
                     hwCaps,
-                    conversionPreset);
+                    conversionPreset,
+                    VideoContainer.Mp4);
                 args.Add("--postprocessor-args");
-                args.Add($"VideoConvertor:{videoEncoderArgs} -c:a aac -b:a 192k -movflags +faststart");
+                args.Add($"VideoConvertor:-vf scale=trunc(iw/2)*2:trunc(ih/2)*2 {videoEncoderArgs} -c:a aac -b:a 192k -movflags +faststart");
             }
             else
             {
+                args.Add("--merge-output-format");
+                args.Add("mp4");
                 args.Add("--remux-video");
                 args.Add("mp4");
                 args.Add("--postprocessor-args");
@@ -143,11 +150,22 @@ public static class YtDlpArgumentBuilder
         else if (request.Mode == DownloadMode.Video)
         {
             var targetExt = request.VideoContainer.ToString().ToLowerInvariant();
-            args.Add("--merge-output-format");
-            args.Add(targetExt);
 
             if (request.RequiresConversion)
             {
+                // Avoid yt-dlp no-op when merged container == recode target container (P1-02)
+                var intermediateMergeExt = targetExt == "mkv" ? "webm" : "mkv";
+                if (targetExt != "mkv")
+                {
+                    args.Add("--merge-output-format");
+                    args.Add(intermediateMergeExt);
+                }
+                else
+                {
+                    args.Add("--merge-output-format");
+                    args.Add("mkv");
+                }
+
                 args.Add("--recode-video");
                 args.Add(targetExt);
 
@@ -159,17 +177,26 @@ public static class YtDlpArgumentBuilder
                     codecForEncode,
                     request.HardwareAcceleration,
                     hwCaps,
-                    conversionPreset);
+                    conversionPreset,
+                    request.VideoContainer);
 
                 var audioEncoder = request.VideoContainer == VideoContainer.WebM ? "-c:a libopus -b:a 160k" : "-c:a aac -b:a 192k";
                 var extra = request.VideoContainer is VideoContainer.Mp4 or VideoContainer.Mov ? " -movflags +faststart" : string.Empty;
+                var evenFilter = codecForEncode is VideoCodecPreference.H264 or VideoCodecPreference.H265
+                    ? "-vf scale=trunc(iw/2)*2:trunc(ih/2)*2 "
+                    : string.Empty;
                 args.Add("--postprocessor-args");
-                args.Add($"VideoConvertor:{videoEncoderArgs} {audioEncoder}{extra}");
+                args.Add($"VideoConvertor:{evenFilter}{videoEncoderArgs} {audioEncoder}{extra}");
             }
-            else if (preferRemuxOverRecode)
+            else
             {
-                args.Add("--remux-video");
+                args.Add("--merge-output-format");
                 args.Add(targetExt);
+                if (preferRemuxOverRecode)
+                {
+                    args.Add("--remux-video");
+                    args.Add(targetExt);
+                }
             }
         }
 
@@ -224,9 +251,10 @@ public static class YtDlpArgumentBuilder
         VideoCodecPreference codec,
         HardwareAccelerationMode requestedMode,
         HardwareEncoderCapabilities? hwCaps,
-        string preset)
+        string preset,
+        VideoContainer targetContainer = VideoContainer.Mp4)
     {
-        var effectiveMode = ResolveHardwareMode(requestedMode, hwCaps);
+        var effectiveMode = ResolveHardwareMode(requestedMode, hwCaps, forHevc: codec == VideoCodecPreference.H265);
         var normalizedPreset = preset is "fast" or "medium" or "slow" ? preset : "medium";
 
         if (codec == VideoCodecPreference.H264)
@@ -242,12 +270,14 @@ public static class YtDlpArgumentBuilder
 
         if (codec == VideoCodecPreference.H265)
         {
+            // -tag:v hvc1 is only valid for MP4/MOV containers (P2-05)
+            var hvc1Tag = targetContainer is VideoContainer.Mp4 or VideoContainer.Mov ? " -tag:v hvc1" : string.Empty;
             return effectiveMode switch
             {
-                HardwareAccelerationMode.NvidiaNvenc => "-c:v hevc_nvenc -preset p4 -cq 23 -tag:v hvc1",
-                HardwareAccelerationMode.AmdAmf => "-c:v hevc_amf -quality balanced -tag:v hvc1",
-                HardwareAccelerationMode.IntelQsv => "-c:v hevc_qsv -global_quality 23 -tag:v hvc1",
-                _ => $"-c:v libx265 -preset {normalizedPreset} -crf 23 -tag:v hvc1"
+                HardwareAccelerationMode.NvidiaNvenc => $"-c:v hevc_nvenc -preset p4 -cq 23 -pix_fmt yuv420p{hvc1Tag}",
+                HardwareAccelerationMode.AmdAmf => $"-c:v hevc_amf -quality balanced -pix_fmt yuv420p{hvc1Tag}",
+                HardwareAccelerationMode.IntelQsv => $"-c:v hevc_qsv -global_quality 23 -pix_fmt yuv420p{hvc1Tag}",
+                _ => $"-c:v libx265 -preset {normalizedPreset} -crf 23 -pix_fmt yuv420p{hvc1Tag}"
             };
         }
 
@@ -266,10 +296,26 @@ public static class YtDlpArgumentBuilder
 
     private static HardwareAccelerationMode ResolveHardwareMode(
         HardwareAccelerationMode requested,
-        HardwareEncoderCapabilities? caps)
+        HardwareEncoderCapabilities? caps,
+        bool forHevc)
     {
         if (caps is null || requested == HardwareAccelerationMode.CpuOnly)
             return HardwareAccelerationMode.CpuOnly;
+
+        if (forHevc)
+        {
+            return requested switch
+            {
+                HardwareAccelerationMode.NvidiaNvenc => caps.HasHevcNvidiaNvenc ? HardwareAccelerationMode.NvidiaNvenc : HardwareAccelerationMode.CpuOnly,
+                HardwareAccelerationMode.AmdAmf => caps.HasHevcAmdAmf ? HardwareAccelerationMode.AmdAmf : HardwareAccelerationMode.CpuOnly,
+                HardwareAccelerationMode.IntelQsv => caps.HasHevcIntelQsv ? HardwareAccelerationMode.IntelQsv : HardwareAccelerationMode.CpuOnly,
+                HardwareAccelerationMode.Auto => caps.HasHevcNvidiaNvenc ? HardwareAccelerationMode.NvidiaNvenc
+                    : caps.HasHevcAmdAmf ? HardwareAccelerationMode.AmdAmf
+                    : caps.HasHevcIntelQsv ? HardwareAccelerationMode.IntelQsv
+                    : HardwareAccelerationMode.CpuOnly,
+                _ => HardwareAccelerationMode.CpuOnly
+            };
+        }
 
         return requested switch
         {

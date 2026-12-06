@@ -59,6 +59,20 @@ public sealed class SettingsService : ISettingsService
 
     public async Task SaveAsync(AppSettings settings, CancellationToken cancellationToken = default)
     {
+        await SaveCoreAsync(settings, notifyListeners: true, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Persists settings (e.g. window geometry on close/minimize) without raising SettingsChanged
+    /// so active UI state in HomeViewModel is not unexpectedly reset (P2-04).
+    /// </summary>
+    public async Task SaveSilentAsync(AppSettings settings, CancellationToken cancellationToken = default)
+    {
+        await SaveCoreAsync(settings, notifyListeners: false, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task SaveCoreAsync(AppSettings settings, bool notifyListeners, CancellationToken cancellationToken)
+    {
         Normalize(settings);
         await _ioLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -71,7 +85,8 @@ public sealed class SettingsService : ISettingsService
             _ioLock.Release();
         }
 
-        SettingsChanged?.Invoke(this, settings);
+        if (notifyListeners)
+            SettingsChanged?.Invoke(this, settings);
     }
 
     public async Task<AppSettings> ResetToDefaultsAsync(CancellationToken cancellationToken = default)
@@ -110,7 +125,8 @@ public sealed class SettingsService : ISettingsService
             s.SubtitleLanguages = "pt,en,es";
         if (string.IsNullOrWhiteSpace(s.AccentColorHex))
             s.AccentColorHex = "#A7CCF7";
-        s.WindowWidth = Math.Clamp(s.WindowWidth, 860, 3840);
+        // Match MainWindow MinWidth=740 for Snap 50/50 at 1080p@125% (P2-13)
+        s.WindowWidth = Math.Clamp(s.WindowWidth, 740, 3840);
         s.WindowHeight = Math.Clamp(s.WindowHeight, 580, 2160);
     }
 }

@@ -27,15 +27,22 @@ public sealed class ProcessRunner : IDisposable
         linkedCts?.CancelAfter(timeout!.Value);
         var effectiveToken = linkedCts?.Token ?? cancellationToken;
 
-        var exitCode = await RunStreamingAsync(
-            executablePath,
-            arguments,
-            onStdoutLine: line => stdout.AppendLine(line),
-            onStderrLine: line => stderr.AppendLine(line),
-            workingDirectory: workingDirectory,
-            cancellationToken: effectiveToken).ConfigureAwait(false);
+        try
+        {
+            var exitCode = await RunStreamingAsync(
+                executablePath,
+                arguments,
+                onStdoutLine: line => stdout.AppendLine(line),
+                onStderrLine: line => stderr.AppendLine(line),
+                workingDirectory: workingDirectory,
+                cancellationToken: effectiveToken).ConfigureAwait(false);
 
-        return new ProcessExecutionResult(exitCode, stdout.ToString(), stderr.ToString());
+            return new ProcessExecutionResult(exitCode, stdout.ToString(), stderr.ToString());
+        }
+        catch (OperationCanceledException) when (linkedCts is not null && linkedCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            throw new TimeoutException($"Process '{Path.GetFileName(executablePath)}' timed out after {timeout!.Value.TotalSeconds:F0}s.");
+        }
     }
 
     public async Task<int> RunStreamingAsync(
@@ -58,8 +65,8 @@ public sealed class ProcessRunner : IDisposable
 
         if (exeFileName.Equals("yt-dlp.exe", StringComparison.OrdinalIgnoreCase))
         {
-            // Enforce DNS public-address pre-check for any media URL passed after '--'
-            var separatorIndex = argList.IndexOf("--");
+            // Enforce DNS public-address pre-check for any media URL passed after the final '--'
+            var separatorIndex = argList.LastIndexOf("--");
             if (separatorIndex >= 0 && separatorIndex + 1 < argList.Count)
             {
                 for (var i = separatorIndex + 1; i < argList.Count; i++)

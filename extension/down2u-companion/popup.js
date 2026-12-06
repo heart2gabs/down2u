@@ -567,8 +567,24 @@ function setOfflineUi() {
     {
       label: "Abrir down2u",
       primary: true,
-      onClick: () => {
-        ext.tabs.create({ url: "down2u://open", active: false });
+      onClick: async () => {
+        try {
+          const created = await new Promise((resolve) => {
+            try {
+              const maybe = ext.tabs.create({ url: "down2u://open", active: false }, (t) => resolve(t));
+              if (maybe && typeof maybe.then === "function") maybe.then(resolve).catch(() => resolve(null));
+            } catch {
+              resolve(null);
+            }
+          });
+          if (created && created.id) {
+            setTimeout(() => {
+              try { ext.tabs.remove(created.id); } catch { /* ignore */ }
+            }, 1500);
+          }
+        } catch {
+          // Ignore tab launch error
+        }
         setTimeout(() => init(false), 2500);
       }
     },

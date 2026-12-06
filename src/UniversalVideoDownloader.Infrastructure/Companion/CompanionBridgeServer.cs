@@ -112,6 +112,15 @@ public sealed class CompanionBridgeServer : IDisposable
                origin.StartsWith("extension://", StringComparison.OrdinalIgnoreCase);
     }
 
+    public static bool IsAllowedHost(string? hostHeader, int port)
+    {
+        if (string.IsNullOrWhiteSpace(hostHeader))
+            return false;
+
+        var trimmed = hostHeader.Trim();
+        return string.Equals(trimmed, $"127.0.0.1:{port}", StringComparison.OrdinalIgnoreCase);
+    }
+
     private async Task ListenLoopAsync(HttpListener listener, CancellationToken ct)
     {
         while (!ct.IsCancellationRequested && listener.IsListening)
@@ -151,11 +160,51 @@ public sealed class CompanionBridgeServer : IDisposable
                 return;
             }
 
+            // Defeat DNS Rebinding: Host header MUST match exact loopback listener address + port
+            if (!IsAllowedHost(req.Headers["Host"], Port))
+            {
+                await WriteJsonAsync(resp, 403, new { error = "Host not allowed." }).ConfigureAwait(false);
+                return;
+            }
+
+            // Block browser tab navigations, no-cors probes, and same-origin/same-site web requests
+            var fetchMode = req.Headers["Sec-Fetch-Mode"];
+            if (!string.IsNullOrWhiteSpace(fetchMode) &&
+                !fetchMode.Equals("cors", StringComparison.OrdinalIgnoreCase))
+            {
+                await WriteJsonAsync(resp, 403, new { error = "Fetch mode not allowed." }).ConfigureAwait(false);
+                return;
+            }
+
+            var fetchSite = req.Headers["Sec-Fetch-Site"];
+            if (!string.IsNullOrWhiteSpace(fetchSite) &&
+                (fetchSite.Equals("same-origin", StringComparison.OrdinalIgnoreCase) ||
+                 fetchSite.Equals("same-site", StringComparison.OrdinalIgnoreCase)))
+            {
+                await WriteJsonAsync(resp, 403, new { error = "Fetch site not allowed." }).ConfigureAwait(false);
+                return;
+            }
+
+            var referer = req.Headers["Referer"];
+            if (!string.IsNullOrWhiteSpace(referer) && !IsAllowedOrigin(referer))
+            {
+                await WriteJsonAsync(resp, 403, new { error = "Referer not allowed." }).ConfigureAwait(false);
+                return;
+            }
+
             var origin = req.Headers["Origin"];
             var hasOrigin = !string.IsNullOrWhiteSpace(origin);
             if (hasOrigin && !IsAllowedOrigin(origin))
             {
                 await WriteJsonAsync(resp, 403, new { error = "Origin not allowed." }).ConfigureAwait(false);
+                return;
+            }
+
+            // Require an allowed extension Origin on OPTIONS, POST, and /api/queue
+            var isGet = req.HttpMethod.Equals("GET", StringComparison.OrdinalIgnoreCase);
+            if (!isGet && !hasOrigin)
+            {
+                await WriteJsonAsync(resp, 403, new { error = "Extension origin required." }).ConfigureAwait(false);
                 return;
             }
 
@@ -176,7 +225,7 @@ public sealed class CompanionBridgeServer : IDisposable
 
             var path = (req.Url?.AbsolutePath ?? "/").TrimEnd('/').ToLowerInvariant();
 
-            if (req.HttpMethod.Equals("GET", StringComparison.OrdinalIgnoreCase) && path == "/api/ping")
+            if (isGet && path == "/api/ping")
             {
                 await WriteJsonAsync(resp, 200, new
                 {
@@ -188,7 +237,7 @@ public sealed class CompanionBridgeServer : IDisposable
                 return;
             }
 
-            // All mutating / heavy endpoints require explicit extension custom header (blocks cross-site form/fetch CSRF)
+            // All mutating / heavy / queue endpoints require explicit extension custom header + allowed origin
             var clientHeader = req.Headers["X-Down2u-Client"];
             if (!string.Equals(clientHeader, "extension", StringComparison.OrdinalIgnoreCase))
             {
@@ -196,8 +245,13 @@ public sealed class CompanionBridgeServer : IDisposable
                 return;
             }
 
-            if (req.HttpMethod.Equals("GET", StringComparison.OrdinalIgnoreCase) && path == "/api/queue")
+            if (isGet && path == "/api/queue")
             {
+                if (!hasOrigin)
+                {
+                    await WriteJsonAsync(resp, 403, new { error = "Extension origin required." }).ConfigureAwait(false);
+                    return;
+                }
                 var snapshot = _downloadManager.GetSnapshot();
                 var activeCount = snapshot.Count(j => j.Status is DownloadStatus.Queued
                     or DownloadStatus.Analyzing
@@ -399,6 +453,28 @@ public sealed class CompanionBridgeServer : IDisposable
             }
 
             await WriteJsonAsync(resp, 404, new { error = "Not found." }).ConfigureAwait(false);
+        }
+        catch (JsonException)
+        {
+            try
+            {
+                await WriteJsonAsync(resp, 400, new { error = "Malformed JSON payload." }).ConfigureAwait(false);
+            }
+            catch
+            {
+                // Client may have disconnected
+            }
+        }
+        catch (InvalidOperationException ex) when (ex.Message.Contains("payload too large", StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                await WriteJsonAsync(resp, 413, new { error = "Request payload too large." }).ConfigureAwait(false);
+            }
+            catch
+            {
+                // Client may have disconnected
+            }
         }
         catch (Exception ex)
         {
@@ -604,8 +680,7 @@ public sealed class CompanionBridgeServer : IDisposable
             item.Formats);
 
         var useDirect = mode is not (DownloadMode.ThumbnailOnly or DownloadMode.SubtitlesOnly) &&
-                        !string.IsNullOrWhiteSpace(item.DirectMediaUrl) &&
-                        (item.MediaKind is MediaKind.Image or MediaKind.Gif || item.Formats.Count == 0);
+                        !string.IsNullOrWhiteSpace(item.DirectMediaUrl);
 
         var formatLabel = mode switch
         {

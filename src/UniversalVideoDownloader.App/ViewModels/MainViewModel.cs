@@ -206,6 +206,7 @@ public sealed partial class MainViewModel : ObservableObject
         // 2. Check dependencies & hardware diagnostics independently so startup stays instantaneous
         _ = Task.Run(async () =>
         {
+            var anyDepFailed = false;
             try
             {
                 var loc = LocalizationService.Instance;
@@ -218,7 +219,8 @@ public sealed partial class MainViewModel : ObservableObject
                         var pct = Math.Clamp((int)Math.Round(p.Percent), 0, 100);
                         SetBanner(loc.Format("Deps_DownloadingYtDlp", pct));
                     });
-                    await _dependencyManager.EnsureYtDlpAsync(ytProg);
+                    if (!await _dependencyManager.EnsureYtDlpAsync(ytProg))
+                        anyDepFailed = true;
                 }
 
                 if (!status.IsFfmpegReady)
@@ -229,7 +231,8 @@ public sealed partial class MainViewModel : ObservableObject
                         var pct = Math.Clamp((int)Math.Round(p.Percent), 0, 100);
                         SetBanner(loc.Format("Deps_DownloadingFfmpeg", pct));
                     });
-                    await _dependencyManager.EnsureFfmpegAsync(ffProg);
+                    if (!await _dependencyManager.EnsureFfmpegAsync(ffProg))
+                        anyDepFailed = true;
                 }
 
                 if (_settingsService.Current.AutoCheckDependencyUpdates)
@@ -242,9 +245,17 @@ public sealed partial class MainViewModel : ObservableObject
                     }
                 }
             }
+            catch
+            {
+                anyDepFailed = true;
+            }
             finally
             {
                 SetBanner(string.Empty);
+                if (anyDepFailed)
+                {
+                    ShowTransientNotice(LocalizationService.Instance["Deps_DownloadFailedNotice"], isError: true);
+                }
             }
 
             try
@@ -327,7 +338,7 @@ public sealed partial class MainViewModel : ObservableObject
         if (_settingsService.Current.ClipboardAutoDownload)
         {
             await Home.QuickDownloadExternalAsync(uri.AbsoluteUri);
-            _notifications.ShowClipboardLinkDetected(platform.DisplayName, uri.AbsoluteUri);
+            ShowTransientNotice(LocalizationService.Instance.Format("Notif_ClipboardAutoStarted", platform.DisplayName));
         }
         else
         {

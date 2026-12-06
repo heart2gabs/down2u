@@ -78,6 +78,7 @@ public interface ISettingsService
     event EventHandler<AppSettings>? SettingsChanged;
     Task<AppSettings> LoadAsync(CancellationToken cancellationToken = default);
     Task SaveAsync(AppSettings settings, CancellationToken cancellationToken = default);
+    Task SaveSilentAsync(AppSettings settings, CancellationToken cancellationToken = default) => SaveAsync(settings, cancellationToken);
     Task<AppSettings> ResetToDefaultsAsync(CancellationToken cancellationToken = default);
 }
 

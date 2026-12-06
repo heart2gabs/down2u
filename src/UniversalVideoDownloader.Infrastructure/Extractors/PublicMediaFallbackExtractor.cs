@@ -1,9 +1,11 @@
 using System.Net;
+using System.Net.Sockets;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using UniversalVideoDownloader.Core.Enums;
 using UniversalVideoDownloader.Core.Interfaces;
 using UniversalVideoDownloader.Core.Models;
+using UniversalVideoDownloader.Core.Services;
 
 namespace UniversalVideoDownloader.Infrastructure.Extractors;
 
@@ -32,6 +34,9 @@ public sealed partial class PublicMediaFallbackExtractor : IMediaExtractor
     [GeneratedRegex("""<meta\s+(?:property|name)=["'](?<key>og:[^"']+|twitter:[^"']+)["']\s+content=["'](?<val>[^"']+)["']""", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
     private static partial Regex MetaTagRegex();
 
+    [GeneratedRegex("""<meta\s+content=["'](?<val>[^"']+)["']\s+(?:property|name)=["'](?<key>og:[^"']+|twitter:[^"']+)["']""", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    private static partial Regex MetaTagReversedRegex();
+
     [GeneratedRegex(@"^/profile/(?<actor>[^/]+)/post/(?<rkey>[^/?#]+)", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
     private static partial Regex BlueskyPostPathRegex();
 
@@ -49,6 +54,15 @@ public sealed partial class PublicMediaFallbackExtractor : IMediaExtractor
                 return await TryExtractRedditAsync(uri, platform, cancellationToken).ConfigureAwait(false);
 
             return await TryExtractOpenGraphMediaAsync(uri, platform, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or SocketException or TimeoutException)
+        {
+            _logger.Warn("PublicMediaFallback", $"Network failure for {platform.Id}: {ex.Message}");
+            throw new MediaExtractionException(ErrorClassifier.Classify(ex.Message, ex));
         }
         catch (Exception ex)
         {
@@ -91,9 +105,11 @@ public sealed partial class PublicMediaFallbackExtractor : IMediaExtractor
         var title = text.Length > 100 ? text[..100].Trim() + "..." : (string.IsNullOrWhiteSpace(text) ? $"Bluesky - {author}" : text);
         var items = new List<MediaItemInfo>();
 
+        var postKey = MediaIdentityHelper.ComputeDeterministicId("bsky", $"{did}/{rkey}");
+
         if (post.TryGetProperty("embed", out var embed))
         {
-            CollectBlueskyEmbedImages(embed, uri, platform, title, author, items);
+            CollectBlueskyEmbedImages(embed, uri, platform, postKey, title, author, items);
         }
 
         if (items.Count == 0)
@@ -117,6 +133,7 @@ public sealed partial class PublicMediaFallbackExtractor : IMediaExtractor
         JsonElement embed,
         Uri uri,
         PlatformDescriptor platform,
+        string postKey,
         string title,
         string author,
         List<MediaItemInfo> items)
@@ -130,7 +147,7 @@ public sealed partial class PublicMediaFallbackExtractor : IMediaExtractor
             {
                 items.Add(new MediaItemInfo
                 {
-                    Id = $"bsky_vid_{items.Count + 1}",
+                    Id = $"{postKey}_v{items.Count + 1}",
                     SourceUrl = playlistUrl,
                     Title = title,
                     Author = author,
@@ -157,6 +174,7 @@ public sealed partial class PublicMediaFallbackExtractor : IMediaExtractor
         if (embed.TryGetProperty("images", out var imagesEl) && imagesEl.ValueKind == JsonValueKind.Array)
         {
             var i = 1;
+            var imgCount = imagesEl.GetArrayLength();
             foreach (var img in imagesEl.EnumerateArray())
             {
                 var full = img.TryGetProperty("fullsize", out var f) ? f.GetString() : null;
@@ -165,9 +183,9 @@ public sealed partial class PublicMediaFallbackExtractor : IMediaExtractor
 
                 items.Add(new MediaItemInfo
                 {
-                    Id = $"bsky_img_{i}",
+                    Id = imgCount > 1 ? $"{postKey}_i{i}" : postKey,
                     SourceUrl = uri.AbsoluteUri,
-                    Title = imagesEl.GetArrayLength() > 1 ? $"{title} ({i})" : title,
+                    Title = imgCount > 1 ? $"{title} ({i})" : title,
                     Author = author,
                     PlatformId = platform.Id,
                     PlatformName = platform.DisplayName,
@@ -183,7 +201,7 @@ public sealed partial class PublicMediaFallbackExtractor : IMediaExtractor
 
         if (embed.TryGetProperty("media", out var nested))
         {
-            CollectBlueskyEmbedImages(nested, uri, platform, title, author, items);
+            CollectBlueskyEmbedImages(nested, uri, platform, postKey, title, author, items);
         }
     }
 
@@ -228,11 +246,18 @@ public sealed partial class PublicMediaFallbackExtractor : IMediaExtractor
         if (doc is null || doc.RootElement.ValueKind != JsonValueKind.Array || doc.RootElement.GetArrayLength() == 0)
             return null;
 
-        var postData = doc.RootElement[0]
-            .GetProperty("data")
-            .GetProperty("children")[0]
-            .GetProperty("data");
+        if (!doc.RootElement[0].TryGetProperty("data", out var listingData) ||
+            !listingData.TryGetProperty("children", out var childrenEl) ||
+            childrenEl.ValueKind != JsonValueKind.Array ||
+            childrenEl.GetArrayLength() == 0 ||
+            !childrenEl[0].TryGetProperty("data", out var postData))
+        {
+            return null;
+        }
 
+        var redditPostId = (postData.TryGetProperty("id", out var idEl) ? idEl.GetString() : null)
+                           ?? MediaIdentityHelper.TryExtractMediaIdFromUri(uri, "reddit")
+                           ?? MediaIdentityHelper.ComputeDeterministicId("reddit", uri.AbsoluteUri);
         var title = postData.TryGetProperty("title", out var t) ? t.GetString() ?? "Reddit Post" : "Reddit Post";
         var author = postData.TryGetProperty("author", out var a) ? "u/" + a.GetString() : "Reddit";
         var items = new List<MediaItemInfo>();
@@ -258,7 +283,7 @@ public sealed partial class PublicMediaFallbackExtractor : IMediaExtractor
 
                 items.Add(new MediaItemInfo
                 {
-                    Id = $"reddit_{idx}",
+                    Id = $"reddit_{redditPostId}_{idx}",
                     SourceUrl = uri.AbsoluteUri,
                     Title = $"{title} ({idx})",
                     Author = author,
@@ -287,7 +312,7 @@ public sealed partial class PublicMediaFallbackExtractor : IMediaExtractor
                 var kind = ext == "gif" ? MediaKind.Gif : MediaKind.Image;
                 items.Add(new MediaItemInfo
                 {
-                    Id = "reddit_1",
+                    Id = $"reddit_{redditPostId}",
                     SourceUrl = uri.AbsoluteUri,
                     Title = title,
                     Author = author,
@@ -321,15 +346,19 @@ public sealed partial class PublicMediaFallbackExtractor : IMediaExtractor
 
     private async Task<MediaAnalysisResult?> TryExtractOpenGraphMediaAsync(Uri uri, PlatformDescriptor platform, CancellationToken cancellationToken)
     {
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(20));
         using var req = new HttpRequestMessage(HttpMethod.Get, uri);
         req.Headers.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36");
-        using var resp = await _http.SendAsync(req, cancellationToken).ConfigureAwait(false);
+        using var resp = await _http.SendAsync(req, timeoutCts.Token).ConfigureAwait(false);
         if (!resp.IsSuccessStatusCode)
             return null;
 
-        var html = await resp.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+        var html = await resp.Content.ReadAsStringAsync(timeoutCts.Token).ConfigureAwait(false);
         var meta = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (Match m in MetaTagRegex().Matches(html))
+            meta.TryAdd(m.Groups["key"].Value, WebUtility.HtmlDecode(m.Groups["val"].Value));
+        foreach (Match m in MetaTagReversedRegex().Matches(html))
             meta.TryAdd(m.Groups["key"].Value, WebUtility.HtmlDecode(m.Groups["val"].Value));
 
         var videoUrl = meta.GetValueOrDefault("og:video:secure_url") ?? meta.GetValueOrDefault("og:video");
@@ -347,7 +376,7 @@ public sealed partial class PublicMediaFallbackExtractor : IMediaExtractor
 
         var item = new MediaItemInfo
         {
-            Id = $"og_{Math.Abs(uri.AbsoluteUri.GetHashCode()):x}",
+            Id = MediaIdentityHelper.ComputeDeterministicId("og", uri.AbsoluteUri),
             SourceUrl = uri.AbsoluteUri,
             Title = title.Trim(),
             Author = platform.DisplayName,
@@ -376,14 +405,16 @@ public sealed partial class PublicMediaFallbackExtractor : IMediaExtractor
 
     private async Task<JsonDocument?> FetchJsonAsync(string url, CancellationToken cancellationToken)
     {
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(20));
         using var req = new HttpRequestMessage(HttpMethod.Get, url);
         req.Headers.UserAgent.ParseAdd("UniversalVideoDownloader/1.0 (+https://github.com/universal-video-downloader)");
         req.Headers.Accept.ParseAdd("application/json");
-        using var resp = await _http.SendAsync(req, cancellationToken).ConfigureAwait(false);
+        using var resp = await _http.SendAsync(req, timeoutCts.Token).ConfigureAwait(false);
         if (!resp.IsSuccessStatusCode)
             return null;
 
-        var stream = await resp.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-        return await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken).ConfigureAwait(false);
+        var stream = await resp.Content.ReadAsStreamAsync(timeoutCts.Token).ConfigureAwait(false);
+        return await JsonDocument.ParseAsync(stream, cancellationToken: timeoutCts.Token).ConfigureAwait(false);
     }
 }

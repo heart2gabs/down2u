@@ -7,6 +7,7 @@ namespace UniversalVideoDownloader.App.Services;
 public sealed class TrayIconService : IDisposable
 {
     private Forms.NotifyIcon? _notifyIcon;
+    private Icon? _ownedIcon;
     private bool _disposed;
 
     public event EventHandler? OpenRequested;
@@ -25,7 +26,11 @@ public sealed class TrayIconService : IDisposable
         {
             var streamInfo = Application.GetResourceStream(new Uri("pack://application:,,,/Assets/app.ico"));
             if (streamInfo is not null)
-                icon = new Icon(streamInfo.Stream);
+            {
+                using var stream = streamInfo.Stream;
+                _ownedIcon = new Icon(stream);
+                icon = _ownedIcon;
+            }
         }
         catch
         {
@@ -58,7 +63,9 @@ public sealed class TrayIconService : IDisposable
         menu.Items.Add(new Forms.ToolStripSeparator());
         menu.Items.Add(loc["Tray_Exit"], null, (_, _) => ExitRequested?.Invoke(this, EventArgs.Empty));
 
+        var oldMenu = _notifyIcon.ContextMenuStrip;
         _notifyIcon.ContextMenuStrip = menu;
+        oldMenu?.Dispose();
     }
 
     public void ShowBalloonFallback(string title, string message, Forms.ToolTipIcon icon = Forms.ToolTipIcon.Info)
@@ -80,9 +87,14 @@ public sealed class TrayIconService : IDisposable
         _disposed = true;
         if (_notifyIcon is not null)
         {
+            var oldMenu = _notifyIcon.ContextMenuStrip;
+            _notifyIcon.ContextMenuStrip = null;
+            oldMenu?.Dispose();
             _notifyIcon.Visible = false;
             _notifyIcon.Dispose();
             _notifyIcon = null;
         }
+        _ownedIcon?.Dispose();
+        _ownedIcon = null;
     }
 }

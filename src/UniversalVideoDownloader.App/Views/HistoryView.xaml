@@ -79,7 +79,8 @@
                     <Border Padding="16,13"
                             svc:FileDragOutHelper.FilePath="{Binding FilePath}"
                             ToolTipService.InitialShowDelay="700"
-                            MouseLeftButtonDown="HistoryItem_OnMouseLeftButtonDown">
+                            MouseLeftButtonDown="HistoryItem_OnMouseLeftButtonDown"
+                            Tag="{Binding DataContext, RelativeSource={RelativeSource AncestorType=UserControl}}">
                         <Border.Style>
                             <Style TargetType="Border" BasedOn="{StaticResource SurfacePanel}">
                                 <Style.Triggers>
@@ -92,20 +93,20 @@
                         <Border.ContextMenu>
                             <ContextMenu>
                                 <MenuItem Header="{DynamicResource Action_OpenFile}"
-                                          Command="{Binding DataContext.OpenFileCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                          Command="{Binding PlacementTarget.Tag.OpenFileCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
                                           CommandParameter="{Binding}" IsEnabled="{Binding FileExists}" />
                                 <MenuItem Header="{DynamicResource Action_OpenFolder}"
-                                          Command="{Binding DataContext.OpenFolderCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                          Command="{Binding PlacementTarget.Tag.OpenFolderCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
                                           CommandParameter="{Binding}" />
                                 <MenuItem Header="{DynamicResource Action_DownloadAgain}"
-                                          Command="{Binding DataContext.RedownloadCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                          Command="{Binding PlacementTarget.Tag.RedownloadCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
                                           CommandParameter="{Binding}" />
                                 <MenuItem Header="{DynamicResource Action_CopyLink}"
-                                          Command="{Binding DataContext.CopyUrlCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                          Command="{Binding PlacementTarget.Tag.CopyUrlCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
                                           CommandParameter="{Binding}" />
                                 <Separator />
                                 <MenuItem Header="{DynamicResource Action_Delete}"
-                                          Command="{Binding DataContext.DeleteEntryCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                          Command="{Binding PlacementTarget.Tag.DeleteEntryCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
                                           CommandParameter="{Binding}" />
                             </ContextMenu>
                         </Border.ContextMenu>

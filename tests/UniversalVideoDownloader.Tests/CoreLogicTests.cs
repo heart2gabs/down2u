@@ -352,4 +352,120 @@ public sealed class CoreLogicTests
         Assert.False(sub.RequiresReencode);
         Assert.Equal("Subtitles", sub.EffectiveQualityLabel);
     }
+
+    [Fact]
+    public void FilenameSanitizer_BlocksReservedWithDotPreservesSurrogatesAndSanitizesExtension()
+    {
+        Assert.Equal("_CON.test", FilenameSanitizer.SanitizeSegment("CON.test"));
+        Assert.Equal("_NUL.mp4", FilenameSanitizer.SanitizeSegment("NUL.mp4"));
+
+        // Truncation must never leave a dangling UTF-16 high surrogate
+        var emojis = new string('A', 139) + "😀😀😀";
+        var truncated = FilenameSanitizer.SanitizeSegment(emojis, maxLength: 140);
+        Assert.False(char.IsHighSurrogate(truncated[^1]));
+
+        // Dirty extensions from query strings must be sanitized
+        var (path, _) = FilenameSanitizer.ResolveUniqueFilePath(
+            @"C:\Downloads", "test", "mp4?foo=1&bar=2", DuplicateFilePolicy.AutoRename, _ => false);
+        Assert.EndsWith(".mp4", path, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("?", path);
+
+        // Long base directory must shrink filename budget instead of exceeding MAX_PATH unnecessarily
+        var longDir = @"C:\Downloads\" + new string('x', 225);
+        var (longPath, _) = FilenameSanitizer.ResolveUniqueFilePath(
+            longDir, new string('v', 100), "mp4", DuplicateFilePolicy.AutoRename, _ => false);
+        Assert.True(longPath.Length <= 260, $"Expected path <= 260 chars, got {longPath.Length}");
+    }
+
+    [Fact]
+    public void FormatSelectionEngine_HonorsExplicit4KInQuickMp4PrefersAacAndMapsAacToM4a()
+    {
+        var formats = new List<MediaFormatOption>
+        {
+            new() { FormatId = "313", Extension = "webm", Height = 2160, Fps = 30, VideoCodec = "vp9", AudioCodec = "none" },
+            new() { FormatId = "137", Extension = "mp4", Height = 1080, Fps = 30, VideoCodec = "avc1.640028", AudioCodec = "none" },
+            new() { FormatId = "140", Extension = "m4a", VideoCodec = "none", AudioCodec = "mp4a.40.2", AudioBitrateKbps = 128 }
+        };
+
+        var quick4k = FormatSelectionEngine.Evaluate(
+            DownloadMode.QuickMp4, VideoQualityPreset.Uhd4K, VideoContainer.Mp4,
+            AudioFormat.Mp3, AudioBitrate.Original, VideoCodecPreference.Auto,
+            preferWatermarkFree: false, preferRemuxOverRecode: true, formats);
+
+        Assert.Equal("2160p", quick4k.EffectiveQualityLabel);
+        Assert.True(quick4k.RequiresReencode);
+        Assert.DoesNotContain("vcodec^=avc1", quick4k.FormatSelector);
+
+        var customMp4 = FormatSelectionEngine.Evaluate(
+            DownloadMode.Video, VideoQualityPreset.Best, VideoContainer.Mp4,
+            AudioFormat.Mp3, AudioBitrate.Original, VideoCodecPreference.Auto,
+            preferWatermarkFree: false, preferRemuxOverRecode: true, formats);
+        Assert.Contains("bestaudio[acodec^=mp4a]", customMp4.FormatSelector);
+
+        var aacAudio = FormatSelectionEngine.Evaluate(
+            DownloadMode.AudioOnly, VideoQualityPreset.Best, VideoContainer.Mp4,
+            AudioFormat.Aac, AudioBitrate.Kbps192, VideoCodecPreference.Auto,
+            preferWatermarkFree: false, preferRemuxOverRecode: true, formats);
+        Assert.Equal("m4a", aacAudio.OutputExtension);
+    }
+
+    [Fact]
+    public void ErrorClassifier_ClassifiesYouTubeUnavailableHttp401451AndRedactsAllDrives()
+    {
+        var unavail = ErrorClassifier.Classify("ERROR: [youtube] 00000000000: This video is unavailable");
+        Assert.Equal(DownloadErrorKind.MediaUnavailable, unavail.Kind);
+
+        var err401 = ErrorClassifier.Classify("401", new HttpRequestException("Unauthorized", null, HttpStatusCode.Unauthorized));
+        Assert.Equal(DownloadErrorKind.PrivateOrProtected, err401.Kind);
+
+        var err451 = ErrorClassifier.Classify("451", new HttpRequestException("Legal", null, HttpStatusCode.UnavailableForLegalReasons));
+        Assert.Equal(DownloadErrorKind.AccessRestricted, err451.Kind);
+
+        var scrubbed = ErrorClassifier.SanitizeTechnicalDetails(@"D:\Users\alice\clip.mp4?sig=abc123&signature=def456");
+        Assert.DoesNotContain("alice", scrubbed);
+        Assert.DoesNotContain("abc123", scrubbed);
+        Assert.DoesNotContain("def456", scrubbed);
+
+        var innerDiskFull = new IOException("Disk full", unchecked((int)0x80070027));
+        var wrapped = new InvalidOperationException("Write failed", innerDiskFull);
+        Assert.Equal(DownloadErrorKind.InsufficientDiskSpace, ErrorClassifier.Classify(wrapped.Message, wrapped).Kind);
+    }
+
+    [Fact]
+    public void UrlValidator_And_PublicNetworkAddress_RejectFilenamesCredentialsAndTunnelIpv6()
+    {
+        var extracted = UrlValidator.ExtractValidUrls("readme.txt\nvideo.mp4\nv2.0.2\nerror.log\nhttps://youtu.be/dQw4w9WgXcQ");
+        Assert.Single(extracted);
+        Assert.Equal("https://youtu.be/dQw4w9WgXcQ", extracted[0].AbsoluteUri);
+
+        Assert.False(UrlValidator.Validate("https://user:pass@youtube.com/watch?v=dQw4w9WgXcQ").IsValid);
+        Assert.False(PublicNetworkAddress.IsAllowedHost("2002:7f00:0001::1"));
+        Assert.False(PublicNetworkAddress.IsAllowedHost("64:ff9b::127.0.0.1"));
+        Assert.False(PublicNetworkAddress.IsAllowedHost("2001:0000:4136:e378:8000:63bf:3fff:fdd2"));
+    }
+
+    [Fact]
+    public void ByteFormatter_SubtitleCleaner_And_MediaIdentity_HandleEdgeCases()
+    {
+        Assert.True(ByteFormatter.TryParseTimestamp("01:23,5", out var commaSec));
+        Assert.Equal(83.5, commaSec, precision: 3);
+        Assert.False(ByteFormatter.TryParseTimestamp(new string('9', 320), out _));
+
+        const string srtWithNumericLine = "1\n00:00:01,000 --> 00:00:03,000\n2026\n\n2\n00:00:04,000 --> 00:00:06,000\nHello\n";
+        var cleaned = SubtitleCleaner.ConvertToPlainText(srtWithNumericLine);
+        Assert.Contains("2026", cleaned);
+        Assert.Contains("Hello", cleaned);
+        Assert.DoesNotContain("1\n", cleaned);
+
+        var (normPl, _, _) = MediaIdentityHelper.ExtractIdentity(
+            "https://www.youtube.com/playlist?list=PL1234567890123456",
+            explicitMediaId: "PL1234567890123456",
+            explicitPlatformId: "youtube");
+        Assert.DoesNotContain("watch?v=PL", normPl);
+
+        var idA = MediaIdentityHelper.ComputeDeterministicId("kwai", "https://s.kw.ai/p/abc");
+        var idB = MediaIdentityHelper.ComputeDeterministicId("kwai", "https://s.kw.ai/p/abc");
+        Assert.Equal(idA, idB);
+        Assert.StartsWith("kwai_", idA);
+    }
 }

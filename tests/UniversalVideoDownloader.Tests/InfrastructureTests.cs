@@ -1,4 +1,7 @@
+using System.Diagnostics;
 using System.Net;
+using System.Net.Sockets;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -647,6 +650,449 @@ public sealed class InfrastructureTests : IDisposable
             using var resp = await client.SendAsync(req);
             Assert.Equal(HttpStatusCode.NotFound, resp.StatusCode);
         }
+
+        // 9. P0-02: DNS Rebinding with attacker Host header is rejected with 403 on both /api/queue and /api/ping
+        static async Task<string> SendRawTcpAsync(int port, string rawHttp)
+        {
+            using var tcp = new TcpClient();
+            await tcp.ConnectAsync(IPAddress.Loopback, port);
+            await using var stream = tcp.GetStream();
+            var payload = Encoding.ASCII.GetBytes(rawHttp);
+            await stream.WriteAsync(payload);
+            await stream.FlushAsync();
+            using var reader = new StreamReader(stream, Encoding.UTF8);
+            return await reader.ReadToEndAsync();
+        }
+
+        var rebindQueue = await SendRawTcpAsync(testPort,
+            $"GET /api/queue HTTP/1.1\r\nHost: evil.attacker:{testPort}\r\nX-Down2u-Client: extension\r\nConnection: close\r\n\r\n");
+        Assert.Contains("403", rebindQueue);
+        Assert.DoesNotContain("Sample Active Download", rebindQueue);
+
+        var rebindPing = await SendRawTcpAsync(testPort,
+            $"GET /api/ping HTTP/1.1\r\nHost: evil.attacker:{testPort}\r\nConnection: close\r\n\r\n");
+        Assert.Contains("403", rebindPing);
+
+        // 10. P0-02: GET /api/queue without Origin is rejected with 403
+        using (var req = new HttpRequestMessage(HttpMethod.Get, $"{baseUrl}/api/queue"))
+        {
+            req.Headers.Add("X-Down2u-Client", "extension");
+            using var resp = await client.SendAsync(req);
+            Assert.Equal(HttpStatusCode.Forbidden, resp.StatusCode);
+        }
+
+        // 11. P3-09: Malformed JSON returns 400 Bad Request instead of 500
+        using (var req = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/api/analyze"))
+        {
+            req.Headers.Add("Origin", "chrome-extension://testext123");
+            req.Headers.Add("X-Down2u-Client", "extension");
+            req.Content = new StringContent("{not-valid-json", Encoding.UTF8, "application/json");
+            using var resp = await client.SendAsync(req);
+            Assert.Equal(HttpStatusCode.BadRequest, resp.StatusCode);
+        }
+    }
+
+    [Fact]
+    public void DependencyManager_HasRecordedIntegrity_RejectsTamperedExecutableAndAllZeroHash()
+    {
+        var binPath = Path.Combine(_tempDir, "yt-dlp.exe");
+        File.WriteAllText(binPath, "legitimate-binary-payload-v1");
+        File.WriteAllText(binPath + ".sha256", DependencyManager.ComputeSha256Hex(binPath));
+        Assert.True(DependencyManager.HasRecordedIntegrity(binPath));
+
+        // Overwrite with tampered payload of the exact same length -> MUST return false (P0-01)
+        File.WriteAllText(binPath, "TAMPERED!!-binary-payload-v1");
+        Assert.False(DependencyManager.HasRecordedIntegrity(binPath));
+
+        // Sidecar with synthetic 64-zero hash -> MUST return false
+        File.WriteAllText(binPath + ".sha256", new string('0', 64));
+        Assert.False(DependencyManager.HasRecordedIntegrity(binPath));
+    }
+
+    [Fact]
+    public void DownloadManager_CleanupPartialFiles_PreservesSiblingPrefixDownloads()
+    {
+        var dir = Path.Combine(_tempDir, "partials");
+        Directory.CreateDirectory(dir);
+        var targetPart = Path.Combine(dir, "Video.mp4.part");
+        var targetFrag = Path.Combine(dir, "Video.f137.mp4.part");
+        var sibling1 = Path.Combine(dir, "Video (1).mp4.part");
+        var sibling2 = Path.Combine(dir, "Video Tutorial.mp4.part");
+        File.WriteAllText(targetPart, "a");
+        File.WriteAllText(targetFrag, "b");
+        File.WriteAllText(sibling1, "c");
+        File.WriteAllText(sibling2, "d");
+
+        DownloadManager.CleanupPartialFiles(Path.Combine(dir, "Video.mp4"));
+
+        Assert.False(File.Exists(targetPart));
+        Assert.False(File.Exists(targetFrag));
+        Assert.True(File.Exists(sibling1));
+        Assert.True(File.Exists(sibling2));
+    }
+
+    [Fact]
+    public void YtDlpArgumentBuilder_EscapesPercentUsesMkvIntermediateAndGuardsHvc1AndHevcGpu()
+    {
+        var req = new DownloadRequest
+        {
+            Url = "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+            Mode = DownloadMode.QuickMp4,
+            RequiresConversion = true
+        };
+        var args = YtDlpArgumentBuilder.BuildArguments(req, @"C:\Downloads\100% Real %(id)s Test", null, null, "medium", true);
+
+        // P0-05: Literal '%' escaped to '%%' while trailing .%(ext)s stays intact
+        var outIdx = args.ToList().IndexOf("-o");
+        Assert.Equal(@"C:\Downloads\100%% Real %%(id)s Test.%(ext)s", args[outIdx + 1]);
+
+        // P1-02: QuickMp4 recode merges into intermediate mkv so --recode-video mp4 actually runs
+        var mergeIdx = args.ToList().IndexOf("--merge-output-format");
+        Assert.Equal("mkv", args[mergeIdx + 1]);
+
+        // P2-05: H.265 into MKV must NOT emit -tag:v hvc1, and must NOT use hevc_nvenc when HasHevcNvidiaNvenc == false
+        var h264OnlyCaps = new HardwareEncoderCapabilities(true, false, false, ["Old GPU"], HardwareAccelerationMode.NvidiaNvenc, HasHevcNvidiaNvenc: false);
+        var mkvHevcArgs = YtDlpArgumentBuilder.BuildFfmpegVideoEncoderArgs(
+            VideoCodecPreference.H265, HardwareAccelerationMode.Auto, h264OnlyCaps, "medium", VideoContainer.Mkv);
+        Assert.Contains("libx265", mkvHevcArgs);
+        Assert.DoesNotContain("hvc1", mkvHevcArgs);
+    }
+
+    [Fact]
+    public async Task LocalMediaConverterService_HandlesOddDimsVp8OriginalAudioLongTargetsAndInvalidDir()
+    {
+        // P1-05: Odd dimensions must include even-dimension scale filter
+        var oddProbe = new LocalMediaProbeResult(@"C:\odd.mp4", "odd.mp4", 1_000_000, 10, 321, 241, "h264", "aac", true, true);
+        var oddArgs = LocalMediaConverterService.BuildFfmpegArguments(
+            new LocalConversionRequest { InputFilePath = @"C:\odd.mp4", Preset = LocalConversionPreset.CompressDiscord10Mb },
+            oddProbe, @"C:\odd.mp4", @"C:\out.mp4", hwCaps: null);
+        Assert.Contains(oddArgs, a => a.Contains("trunc(iw/2)*2", StringComparison.Ordinal));
+
+        // P1-06: VP8 WebM RemuxToMp4 must recode video (not -c:v copy); RemoveAudioMute must preserve .webm without +faststart
+        var vp8Probe = new LocalMediaProbeResult(@"C:\clip.webm", "clip.webm", 1_000_000, 10, 640, 360, "vp8", "opus", true, true);
+        var remuxVp8 = LocalMediaConverterService.BuildFfmpegArguments(
+            new LocalConversionRequest { InputFilePath = @"C:\clip.webm", Preset = LocalConversionPreset.RemuxToMp4 },
+            vp8Probe, @"C:\clip.webm", @"C:\out.mp4", hwCaps: null);
+        Assert.Contains("libx264", remuxVp8);
+
+        var muteReq = new LocalConversionRequest { InputFilePath = @"C:\clip.webm", Preset = LocalConversionPreset.RemoveAudioMute };
+        Assert.Equal("webm", LocalMediaConverterService.ResolveOutputExtensionAndSuffix(muteReq).Extension);
+        var muteVp8 = LocalMediaConverterService.BuildFfmpegArguments(muteReq, vp8Probe, @"C:\clip.webm", @"C:\clip_muted.webm", hwCaps: null);
+        Assert.DoesNotContain("+faststart", muteVp8);
+
+        // P2-08: ExtractAudio Original on MP3 copies stream; 20-min Discord target fits within 10 MB
+        var mp3Probe = new LocalMediaProbeResult(@"C:\song.mp3", "song.mp3", 5_000_000, 120, null, null, "", "mp3", false, true);
+        var origAudioArgs = LocalMediaConverterService.BuildFfmpegArguments(
+            new LocalConversionRequest { InputFilePath = @"C:\song.mp3", Preset = LocalConversionPreset.ExtractAudio, AudioFormat = AudioFormat.Mp3, AudioBitrate = AudioBitrate.Original },
+            mp3Probe, @"C:\song.mp3", @"C:\out.mp3", hwCaps: null);
+        Assert.Contains("copy", origAudioArgs);
+
+        var (vKbps, aKbps, _) = LocalMediaConverterService.ComputeTargetBitrates(9.8, 1200, hasAudio: true);
+        Assert.True(vKbps + aKbps <= 75, $"Expected <= 75 kbps total for 20-min <10MB target, got {vKbps + aKbps}");
+
+        // P1-14: Invalid/nonexistent output drive must return clean failure result instead of throwing
+        using var runner = new ProcessRunner();
+        var logger = new DiagnosticsLogger(_paths);
+        var settings = new SettingsService(_paths);
+        using var http = new HttpClient();
+        var deps = new DependencyManager(_paths, settings, runner, http, logger);
+        var hw = new HardwareAccelerationDetector(runner, logger);
+        var converter = new LocalMediaConverterService(deps, hw, runner, logger);
+
+        var fakeInput = Path.Combine(_tempDir, "in.mp4");
+        File.WriteAllText(fakeInput, "not-even-used");
+        var res = await converter.ConvertAsync(new LocalConversionRequest
+        {
+            InputFilePath = fakeInput,
+            OutputDirectory = @"Q:\NonExistentDrive_999\Out"
+        });
+        Assert.False(res.Success);
+    }
+
+    [Fact]
+    public async Task AppUpdateService_PortableScriptMergesWithoutNestingAndRejectsPortableOnInstalledX64()
+    {
+        // P2-19: Installed x64 must NOT fall back to portable zip when Setup .exe is missing
+        const string noSetupJson = """
+        {
+          "tag_name": "v2.5.0",
+          "assets": [
+            { "name": "down2u-2.5.0-win-x64-portable.zip", "browser_download_url": "https://github.com/heart2gabs/down2u/releases/download/v2.5.0/down2u-2.5.0-win-x64-portable.zip" },
+            { "name": "CHECKSUMS.txt", "browser_download_url": "https://github.com/heart2gabs/down2u/releases/download/v2.5.0/CHECKSUMS.txt" }
+          ]
+        }
+        """;
+        using var doc = JsonDocument.Parse(noSetupJson);
+        var parsed = AppUpdateService.ParseReleaseJson(doc.RootElement, "2.0.2", isPortable: false, Architecture.X64);
+        Assert.False(parsed.IsUpdateAvailable);
+
+        // P1-04: Run actual PowerShell 5.1 portable update script on temp folders and confirm zero nesting
+        var src = Path.Combine(_tempDir, "upd_src");
+        var dst = Path.Combine(_tempDir, "upd_dst");
+        var work = Path.Combine(_tempDir, "upd_work");
+        Directory.CreateDirectory(Path.Combine(src, "bin"));
+        Directory.CreateDirectory(Path.Combine(src, "extension"));
+        Directory.CreateDirectory(Path.Combine(dst, "bin"));
+        Directory.CreateDirectory(Path.Combine(dst, "extension"));
+        Directory.CreateDirectory(Path.Combine(dst, "data"));
+        Directory.CreateDirectory(work);
+
+        File.WriteAllText(Path.Combine(dst, "bin", "yt-dlp.exe"), "old-ytdlp");
+        File.WriteAllText(Path.Combine(dst, "extension", "manifest.json"), "old-ext");
+        File.WriteAllText(Path.Combine(dst, "data", "settings.json"), "keep-user-settings");
+        File.WriteAllText(Path.Combine(dst, "portable.marker"), "keep-marker");
+
+        File.WriteAllText(Path.Combine(src, "bin", "yt-dlp.exe"), "new-ytdlp");
+        File.WriteAllText(Path.Combine(src, "extension", "manifest.json"), "new-ext");
+
+        var scriptPath = Path.Combine(work, "apply.ps1");
+        File.WriteAllText(scriptPath, AppUpdateService.BuildPortableUpdateScript(), Encoding.UTF8);
+
+        var psi = new ProcessStartInfo
+        {
+            FileName = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"),
+            UseShellExecute = false,
+            CreateNoWindow = true
+        };
+        psi.ArgumentList.Add("-NoProfile");
+        psi.ArgumentList.Add("-ExecutionPolicy");
+        psi.ArgumentList.Add("Bypass");
+        psi.ArgumentList.Add("-File");
+        psi.ArgumentList.Add(scriptPath);
+        psi.ArgumentList.Add("-OldPid");
+        psi.ArgumentList.Add("999999");
+        psi.ArgumentList.Add("-Src");
+        psi.ArgumentList.Add(src);
+        psi.ArgumentList.Add("-Dst");
+        psi.ArgumentList.Add(dst);
+        psi.ArgumentList.Add("-Work");
+        psi.ArgumentList.Add(work);
+
+        using var proc = Process.Start(psi)!;
+        await proc.WaitForExitAsync();
+
+        Assert.Equal(0, proc.ExitCode);
+        Assert.Equal("new-ytdlp", File.ReadAllText(Path.Combine(dst, "bin", "yt-dlp.exe")));
+        Assert.Equal("new-ext", File.ReadAllText(Path.Combine(dst, "extension", "manifest.json")));
+        Assert.Equal("keep-user-settings", File.ReadAllText(Path.Combine(dst, "data", "settings.json")));
+        Assert.False(Directory.Exists(Path.Combine(dst, "bin", "bin")));
+        Assert.False(Directory.Exists(Path.Combine(dst, "extension", "extension")));
+    }
+
+    [Fact]
+    public async Task SettingsService_Supports740MinWidthSilentSave_And_SqliteEscapesLikeWildcards()
+    {
+        // P2-13 & P2-04
+        var settingsSvc = new SettingsService(_paths);
+        var loaded = await settingsSvc.LoadAsync();
+        loaded.WindowWidth = 740;
+        var eventFired = false;
+        settingsSvc.SettingsChanged += (_, _) => eventFired = true;
+        await settingsSvc.SaveSilentAsync(loaded);
+
+        Assert.False(eventFired);
+        Assert.Equal(740, settingsSvc.Current.WindowWidth);
+
+        // P2-10: LIKE escaping for % and _
+        var factory = new SqliteConnectionFactory(_paths);
+        var repo = new SqliteHistoryRepository(factory);
+        await repo.InitializeAsync();
+        await repo.AddAsync(new HistoryEntry
+        {
+            Url = "https://example.com/1",
+            Title = "100% Real a_b",
+            PlatformId = "generic",
+            PlatformName = "Web",
+            FilePath = @"C:\v1.mp4"
+        });
+        await repo.AddAsync(new HistoryEntry
+        {
+            Url = "https://example.com/2",
+            Title = "1000 Real axb",
+            PlatformId = "generic",
+            PlatformName = "Web",
+            FilePath = @"C:\v2.mp4"
+        });
+
+        var pctResults = await repo.QueryAsync(search: "100%");
+        Assert.Single(pctResults);
+        Assert.Equal("100% Real a_b", pctResults[0].Title);
+
+        var underscoreResults = await repo.QueryAsync(search: "a_b");
+        Assert.Single(underscoreResults);
+        Assert.Equal("100% Real a_b", underscoreResults[0].Title);
+    }
+
+    [Fact]
+    public async Task DownloadManager_Handles416RestartRefusesMissingFfmpegAudioAndNeverResurrectsRemovedJob()
+    {
+        var logger = new DiagnosticsLogger(_paths);
+        var settings = new SettingsService(_paths);
+        var factory = new SqliteConnectionFactory(_paths);
+        var queueRepo = new SqliteDownloadQueueRepository(factory);
+        var historyRepo = new SqliteHistoryRepository(factory);
+        await queueRepo.InitializeAsync();
+        await historyRepo.InitializeAsync();
+
+        using var runner = new ProcessRunner();
+        using var http = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
+        var deps = new DependencyManager(_paths, settings, runner, http, logger);
+        var hw = new HardwareAccelerationDetector(runner, logger);
+        var thumbs = new ThumbnailCache(_paths, http);
+        var dm = new DownloadManager(queueRepo, historyRepo, settings, deps, hw, thumbs, runner, http, logger);
+
+        // Pick a free loopback port
+        int port;
+        using (var probeSock = new TcpListener(IPAddress.Loopback, 0))
+        {
+            probeSock.Start();
+            port = ((IPEndPoint)probeSock.LocalEndpoint).Port;
+        }
+
+        using var listener = new HttpListener();
+        listener.Prefixes.Add($"http://127.0.0.1:{port}/");
+        listener.Start();
+
+        var bodyBytes = new byte[4096];
+        Array.Fill(bodyBytes, (byte)'X');
+        using var serverCts = new CancellationTokenSource();
+        var serverTask = Task.Run(async () =>
+        {
+            while (!serverCts.IsCancellationRequested && listener.IsListening)
+            {
+                HttpListenerContext ctx;
+                try { ctx = await listener.GetContextAsync(); }
+                catch { break; }
+
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        var path = ctx.Request.Url?.AbsolutePath ?? "/";
+                        if (path == "/416.mp4")
+                        {
+                            if (!string.IsNullOrEmpty(ctx.Request.Headers["Range"]))
+                            {
+                                ctx.Response.StatusCode = 416;
+                                ctx.Response.Close();
+                                return;
+                            }
+                            ctx.Response.StatusCode = 200;
+                            ctx.Response.ContentLength64 = bodyBytes.Length;
+                            await ctx.Response.OutputStream.WriteAsync(bodyBytes);
+                            ctx.Response.Close();
+                        }
+                        else if (path == "/slow.mp4")
+                        {
+                            ctx.Response.StatusCode = 200;
+                            ctx.Response.ContentLength64 = 10_000_000;
+                            var chunk = new byte[1024];
+                            for (var i = 0; i < 60 && !serverCts.IsCancellationRequested; i++)
+                            {
+                                await ctx.Response.OutputStream.WriteAsync(chunk);
+                                await ctx.Response.OutputStream.FlushAsync();
+                                await Task.Delay(100);
+                            }
+                            ctx.Response.Close();
+                        }
+                        else
+                        {
+                            ctx.Response.StatusCode = 200;
+                            ctx.Response.ContentLength64 = bodyBytes.Length;
+                            await ctx.Response.OutputStream.WriteAsync(bodyBytes);
+                            ctx.Response.Close();
+                        }
+                    }
+                    catch { }
+                });
+            }
+        });
+
+        try
+        {
+            var outDir = Path.Combine(_tempDir, "dl_out");
+            Directory.CreateDirectory(outDir);
+
+            // 1. P1-15: Stale oversized .part hitting HTTP 416 recovers from byte 0 and completes cleanly
+            File.WriteAllBytes(Path.Combine(outDir, "Resume416.mp4.part"), new byte[99999]);
+            var job416 = await dm.EnqueueAsync(new DownloadRequest
+            {
+                Url = "https://example.com/v1",
+                DirectMediaUrl = $"http://127.0.0.1:{port}/416.mp4",
+                DirectMediaExtension = "mp4",
+                Title = "Resume416",
+                Mode = DownloadMode.QuickMp4,
+                OutputDirectory = outDir
+            });
+
+            var deadline = DateTime.UtcNow.AddSeconds(10);
+            while (DateTime.UtcNow < deadline &&
+                   dm.GetSnapshot().FirstOrDefault(j => j.Id == job416.Id)?.Status is DownloadStatus.Queued or DownloadStatus.Downloading)
+            {
+                await Task.Delay(50);
+            }
+            Assert.Equal(DownloadStatus.Completed, dm.GetSnapshot().First(j => j.Id == job416.Id).Status);
+
+            // 2. P1-03: Direct HTTP AudioOnly (MP3) without FFmpeg MUST fail cleanly (never rename .mp4 -> .mp3)
+            var jobNoFfmpeg = await dm.EnqueueAsync(new DownloadRequest
+            {
+                Url = "https://example.com/v2",
+                DirectMediaUrl = $"http://127.0.0.1:{port}/raw.mp4",
+                DirectMediaExtension = "mp4",
+                Title = "NoFfmpegAudio",
+                Mode = DownloadMode.AudioOnly,
+                AudioFormat = AudioFormat.Mp3,
+                OutputDirectory = outDir
+            });
+            deadline = DateTime.UtcNow.AddSeconds(10);
+            while (DateTime.UtcNow < deadline &&
+                   dm.GetSnapshot().FirstOrDefault(j => j.Id == jobNoFfmpeg.Id)?.Status is DownloadStatus.Queued or DownloadStatus.Downloading)
+            {
+                await Task.Delay(50);
+            }
+            var failedJob = dm.GetSnapshot().First(j => j.Id == jobNoFfmpeg.Id);
+            Assert.Equal(DownloadStatus.Failed, failedJob.Status);
+            Assert.Equal("Error_MissingFfmpeg", failedJob.ErrorMessage);
+            Assert.False(File.Exists(Path.Combine(outDir, "NoFfmpegAudio.mp3")));
+
+            // 3. P1-11: RemoveAsync on active job must NEVER resurrect it in SQLite
+            var slowJob = await dm.EnqueueAsync(new DownloadRequest
+            {
+                Url = "https://example.com/v3",
+                DirectMediaUrl = $"http://127.0.0.1:{port}/slow.mp4",
+                DirectMediaExtension = "mp4",
+                Title = "SlowRemove",
+                Mode = DownloadMode.QuickMp4,
+                OutputDirectory = outDir
+            });
+            await Task.Delay(250);
+            await dm.RemoveAsync(slowJob.Id);
+            await Task.Delay(400);
+
+            var persisted = await queueRepo.LoadAllAsync();
+            Assert.DoesNotContain(persisted, j => j.Id == slowJob.Id);
+        }
+        finally
+        {
+            serverCts.Cancel();
+            try { listener.Stop(); } catch { }
+            await dm.ShutdownAsync();
+            try { await serverTask; } catch { }
+        }
+    }
+
+    [Fact]
+    public async Task ThumbnailCache_CleansInFlightDictionaryForUrlsWithSpacesOrBareOrigin()
+    {
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(1) };
+        var cache = new ThumbnailCache(_paths, http);
+
+        _ = await cache.GetOrDownloadAsync("https://invalid.example.invalid");
+        _ = await cache.GetOrDownloadAsync("https://invalid.example.invalid/my thumb.jpg");
+
+        var field = typeof(ThumbnailCache).GetField("_inFlight", BindingFlags.NonPublic | BindingFlags.Instance)!;
+        var dict = (System.Collections.IDictionary)field.GetValue(cache)!;
+        Assert.Empty(dict);
     }
 
     private sealed class DummyAnalysisService : IMediaAnalysisService

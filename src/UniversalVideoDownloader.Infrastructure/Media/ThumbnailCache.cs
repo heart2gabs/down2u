@@ -8,6 +8,9 @@ namespace UniversalVideoDownloader.Infrastructure.Media;
 
 public sealed class ThumbnailCache : IThumbnailCache
 {
+    private const int MaxThumbnailBytes = 10 * 1024 * 1024;
+    private static readonly TimeSpan DownloadTimeout = TimeSpan.FromSeconds(15);
+
     private readonly string _cacheDir;
     private readonly HttpClient _http;
     private readonly ConcurrentDictionary<string, Task<string?>> _inFlight = new(StringComparer.OrdinalIgnoreCase);
@@ -19,39 +22,46 @@ public sealed class ThumbnailCache : IThumbnailCache
         Directory.CreateDirectory(_cacheDir);
     }
 
-    public Task<string?> GetOrDownloadAsync(string? thumbnailUrl, CancellationToken cancellationToken = default)
+    public async Task<string?> GetOrDownloadAsync(string? thumbnailUrl, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(thumbnailUrl))
-            return Task.FromResult<string?>(null);
+            return null;
 
         if (File.Exists(thumbnailUrl))
-            return Task.FromResult<string?>(thumbnailUrl);
+            return thumbnailUrl;
 
         if (!Uri.TryCreate(thumbnailUrl, UriKind.Absolute, out var uri) ||
             (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
         {
-            return Task.FromResult<string?>(null);
+            return null;
         }
 
-        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(thumbnailUrl)))[..24].ToLowerInvariant();
+        // Normalize key with uri.AbsoluteUri for both GetOrAdd and TryRemove to eliminate _inFlight leaks (P2-09)
+        var canonicalKey = uri.AbsoluteUri;
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonicalKey)))[..24].ToLowerInvariant();
         foreach (var ext in new[] { ".jpg", ".png", ".webp" })
         {
             var existing = Path.Combine(_cacheDir, hash + ext);
             if (File.Exists(existing) && new FileInfo(existing).Length > 0)
-                return Task.FromResult<string?>(existing);
+                return existing;
         }
 
-        return _inFlight.GetOrAdd(thumbnailUrl, _ => DownloadInternalAsync(uri, hash, cancellationToken));
+        // Decouple shared download task from a single caller's CancellationToken; caller awaits with WaitAsync
+        var sharedTask = _inFlight.GetOrAdd(canonicalKey, _ => DownloadInternalAsync(uri, canonicalKey, hash));
+        return cancellationToken.CanBeCanceled
+            ? await sharedTask.WaitAsync(cancellationToken).ConfigureAwait(false)
+            : await sharedTask.ConfigureAwait(false);
     }
 
-    private async Task<string?> DownloadInternalAsync(Uri uri, string hash, CancellationToken cancellationToken)
+    private async Task<string?> DownloadInternalAsync(Uri uri, string canonicalKey, string hash)
     {
         try
         {
+            using var timeoutCts = new CancellationTokenSource(DownloadTimeout);
             using var req = new HttpRequestMessage(HttpMethod.Get, uri);
             req.Headers.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36");
 
-            using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+            using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token).ConfigureAwait(false);
             if (!resp.IsSuccessStatusCode)
                 return null;
 
@@ -63,19 +73,39 @@ public sealed class ThumbnailCache : IThumbnailCache
                 _ => ".jpg"
             };
 
-            // Cap thumbnail download at 10 MB to protect memory & disk
-            if (resp.Content.Headers.ContentLength > 10 * 1024 * 1024)
+            // Cap thumbnail download at 10 MB even for chunked responses without Content-Length (P2-09)
+            if (resp.Content.Headers.ContentLength > MaxThumbnailBytes)
                 return null;
 
-            var bytes = await resp.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
-            if (bytes.Length < 64)
+            await using var stream = await resp.Content.ReadAsStreamAsync(timeoutCts.Token).ConfigureAwait(false);
+            using var ms = new MemoryStream();
+            var buffer = new byte[16384];
+            long total = 0;
+            int read;
+            while ((read = await stream.ReadAsync(buffer, timeoutCts.Token).ConfigureAwait(false)) > 0)
+            {
+                total += read;
+                if (total > MaxThumbnailBytes)
+                    return null;
+                ms.Write(buffer, 0, read);
+            }
+
+            if (total < 64)
                 return null;
 
             var target = Path.Combine(_cacheDir, hash + ext);
-            var temp = target + ".tmp";
-            await File.WriteAllBytesAsync(temp, bytes, cancellationToken).ConfigureAwait(false);
-            File.Move(temp, target, overwrite: true);
-            return target;
+            var temp = $"{target}.{Guid.NewGuid():N}.tmp";
+            try
+            {
+                await File.WriteAllBytesAsync(temp, ms.ToArray(), timeoutCts.Token).ConfigureAwait(false);
+                File.Move(temp, target, overwrite: true);
+                return target;
+            }
+            finally
+            {
+                if (File.Exists(temp))
+                    try { File.Delete(temp); } catch { }
+            }
         }
         catch
         {
@@ -83,7 +113,7 @@ public sealed class ThumbnailCache : IThumbnailCache
         }
         finally
         {
-            _inFlight.TryRemove(uri.AbsoluteUri, out _);
+            _inFlight.TryRemove(canonicalKey, out _);
         }
     }
 

@@ -19,6 +19,8 @@ public sealed class AppUpdateService : IAppUpdateService
 {
     public const string GitHubRepo = "heart2gabs/down2u";
     private const string LatestReleaseApi = $"https://api.github.com/repos/{GitHubRepo}/releases/latest";
+    private static readonly TimeSpan ApiTimeout = TimeSpan.FromSeconds(25);
+    private static readonly TimeSpan ChunkReadTimeout = TimeSpan.FromSeconds(45);
 
     private readonly AppPaths _paths;
     private readonly HttpClient _http;
@@ -41,15 +43,17 @@ public sealed class AppUpdateService : IAppUpdateService
     {
         try
         {
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeoutCts.CancelAfter(ApiTimeout);
             using var req = new HttpRequestMessage(HttpMethod.Get, LatestReleaseApi);
             req.Headers.UserAgent.ParseAdd($"down2u/{CurrentVersion}");
             req.Headers.Accept.ParseAdd("application/vnd.github+json");
 
-            using var resp = await _http.SendAsync(req, cancellationToken).ConfigureAwait(false);
+            using var resp = await _http.SendAsync(req, timeoutCts.Token).ConfigureAwait(false);
             resp.EnsureSuccessStatusCode();
 
-            await using var stream = await resp.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-            using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken).ConfigureAwait(false);
+            await using var stream = await resp.Content.ReadAsStreamAsync(timeoutCts.Token).ConfigureAwait(false);
+            using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: timeoutCts.Token).ConfigureAwait(false);
 
             var result = ParseReleaseJson(doc.RootElement, CurrentVersion, _paths.IsPortableMode, RuntimeInformation.OSArchitecture);
             _logger.Info("AppUpdate", $"Checked GitHub release: current=v{result.CurrentVersion}, latest=v{result.LatestVersion}, updateAvailable={result.IsUpdateAvailable}");
@@ -117,8 +121,8 @@ public sealed class AppUpdateService : IAppUpdateService
             }
         }
 
-        // Select installer for installed mode (x64), or portable zip for portable mode / ARM64
-        var usePortable = isPortable || arch == Architecture.Arm64 || string.IsNullOrWhiteSpace(setupUrl);
+        // Select installer for installed mode (x64), or portable zip ONLY for portable mode / ARM64 (P2-19)
+        var usePortable = isPortable || arch == Architecture.Arm64;
         var chosenName = usePortable ? portableName : setupName;
         var chosenUrl = usePortable ? portableUrl : setupUrl;
 
@@ -212,19 +216,7 @@ public sealed class AppUpdateService : IAppUpdateService
                 var targetDir = _paths.AppBaseDirectory.TrimEnd('\\', '/');
                 var currentPid = Environment.ProcessId;
 
-                var psScript = new StringBuilder();
-                psScript.AppendLine("param([int]$OldPid, [string]$Src, [string]$Dst, [string]$Work)");
-                psScript.AppendLine("$ErrorActionPreference = 'SilentlyContinue'");
-                psScript.AppendLine("for ($i = 0; $i -lt 60; $i++) { if (-not (Get-Process -Id $OldPid -ErrorAction SilentlyContinue)) { break }; Start-Sleep -Milliseconds 250 }");
-                psScript.AppendLine("Get-ChildItem -LiteralPath $Src -Force | Where-Object { $_.Name -notin @('data', 'portable.marker') } | ForEach-Object {");
-                psScript.AppendLine("    $destItem = Join-Path $Dst $_.Name");
-                psScript.AppendLine("    Copy-Item -LiteralPath $_.FullName -Destination $destItem -Recurse -Force");
-                psScript.AppendLine("}");
-                psScript.AppendLine("$exe = Join-Path $Dst 'down2u.exe'");
-                psScript.AppendLine("if (Test-Path -LiteralPath $exe) { Start-Process -FilePath $exe -WindowStyle Normal }");
-                psScript.AppendLine("Start-Sleep -Seconds 2");
-                psScript.AppendLine("Remove-Item -LiteralPath $Work -Recurse -Force -ErrorAction SilentlyContinue");
-                File.WriteAllText(scriptPath, psScript.ToString(), Encoding.UTF8);
+                File.WriteAllText(scriptPath, BuildPortableUpdateScript(), Encoding.UTF8);
 
                 var psExe = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
                 var psi = new ProcessStartInfo
@@ -327,20 +319,85 @@ public sealed class AppUpdateService : IAppUpdateService
         return joined.Length > 480 ? joined[..477] + "..." : joined;
     }
 
+    /// <summary>
+    /// Builds a Windows PowerShell 5.1-safe portable update script that copies files by relative path
+    /// (avoiding Copy-Item directory nesting like bin\bin and extension\extension) and verifies process exit (P1-04).
+    /// </summary>
+    public static string BuildPortableUpdateScript()
+    {
+        var psScript = new StringBuilder();
+        psScript.AppendLine("param([int]$OldPid, [string]$Src, [string]$Dst, [string]$Work)");
+        psScript.AppendLine("$ErrorActionPreference = 'Stop'");
+        psScript.AppendLine("$exited = $false");
+        psScript.AppendLine("for ($i = 0; $i -lt 120; $i++) {");
+        psScript.AppendLine("    if (-not (Get-Process -Id $OldPid -ErrorAction SilentlyContinue)) { $exited = $true; break }");
+        psScript.AppendLine("    Start-Sleep -Milliseconds 250");
+        psScript.AppendLine("}");
+        psScript.AppendLine("if (-not $exited) { exit 1 }");
+        psScript.AppendLine("$srcRoot = (Resolve-Path -LiteralPath $Src).Path.TrimEnd('\\', '/')");
+        psScript.AppendLine("$dstRoot = (Resolve-Path -LiteralPath $Dst).Path.TrimEnd('\\', '/')");
+        psScript.AppendLine("Get-ChildItem -LiteralPath $srcRoot -Recurse -File -Force | ForEach-Object {");
+        psScript.AppendLine("    $rel = $_.FullName.Substring($srcRoot.Length).TrimStart('\\', '/')");
+        psScript.AppendLine("    $topSegment = ($rel -split '[\\\\/]')[0]");
+        psScript.AppendLine("    if ($topSegment -ieq 'data' -or $topSegment -ieq 'portable.marker') { return }");
+        psScript.AppendLine("    $targetFile = Join-Path $dstRoot $rel");
+        psScript.AppendLine("    $targetParent = Split-Path -Path $targetFile -Parent");
+        psScript.AppendLine("    if (-not (Test-Path -LiteralPath $targetParent)) { New-Item -ItemType Directory -Path $targetParent -Force | Out-Null }");
+        psScript.AppendLine("    Copy-Item -LiteralPath $_.FullName -Destination $targetFile -Force");
+        psScript.AppendLine("}");
+        psScript.AppendLine("$exe = Join-Path $dstRoot 'down2u.exe'");
+        psScript.AppendLine("if (Test-Path -LiteralPath $exe) { Start-Process -FilePath $exe -WindowStyle Normal }");
+        psScript.AppendLine("Start-Sleep -Seconds 2");
+        psScript.AppendLine("Remove-Item -LiteralPath $Work -Recurse -Force -ErrorAction SilentlyContinue");
+        return psScript.ToString();
+    }
+
+    public static void CleanupStaleUpdateDirectories()
+    {
+        try
+        {
+            var root = Path.Combine(Path.GetTempPath(), "down2u-update");
+            if (!Directory.Exists(root))
+                return;
+
+            var cutoff = DateTime.UtcNow.AddHours(-12);
+            foreach (var dir in Directory.GetDirectories(root))
+            {
+                try
+                {
+                    if (Directory.GetLastWriteTimeUtc(dir) < cutoff)
+                        Directory.Delete(dir, recursive: true);
+                }
+                catch
+                {
+                    // Ignore in-use update folder
+                }
+            }
+        }
+        catch
+        {
+            // Non-fatal startup cleanup
+        }
+    }
+
     private async Task<string> FetchTextAsync(string url, CancellationToken cancellationToken)
     {
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCts.CancelAfter(ApiTimeout);
         using var req = new HttpRequestMessage(HttpMethod.Get, url);
         req.Headers.UserAgent.ParseAdd($"down2u/{CurrentVersion}");
-        using var resp = await _http.SendAsync(req, cancellationToken).ConfigureAwait(false);
+        using var resp = await _http.SendAsync(req, timeoutCts.Token).ConfigureAwait(false);
         resp.EnsureSuccessStatusCode();
-        return await resp.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+        return await resp.Content.ReadAsStringAsync(timeoutCts.Token).ConfigureAwait(false);
     }
 
     private async Task DownloadFileAsync(string url, string destinationPath, Action<double> onPercent, CancellationToken cancellationToken)
     {
         using var req = new HttpRequestMessage(HttpMethod.Get, url);
         req.Headers.UserAgent.ParseAdd($"down2u/{CurrentVersion}");
-        using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+        using var headersCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        headersCts.CancelAfter(ApiTimeout);
+        using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, headersCts.Token).ConfigureAwait(false);
         resp.EnsureSuccessStatusCode();
 
         var total = resp.Content.Headers.ContentLength ?? -1;
@@ -349,9 +406,23 @@ public sealed class AppUpdateService : IAppUpdateService
 
         var buffer = new byte[81920];
         long readTotal = 0;
-        int read;
-        while ((read = await input.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
+        while (true)
         {
+            using var readCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            readCts.CancelAfter(ChunkReadTimeout);
+            int read;
+            try
+            {
+                read = await input.ReadAsync(buffer, readCts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                throw new TimeoutException("App update download timed out due to network inactivity.");
+            }
+
+            if (read <= 0)
+                break;
+
             await output.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
             readTotal += read;
             if (total > 0)

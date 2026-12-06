@@ -1,8 +1,10 @@
 using System.Net;
+using System.Net.Sockets;
 using System.Text.RegularExpressions;
 using UniversalVideoDownloader.Core.Enums;
 using UniversalVideoDownloader.Core.Interfaces;
 using UniversalVideoDownloader.Core.Models;
+using UniversalVideoDownloader.Core.Services;
 
 namespace UniversalVideoDownloader.Infrastructure.Extractors;
 
@@ -117,13 +119,17 @@ public sealed partial class ThreadsExtractor : IMediaExtractor
             imageUrls.Add(thumb);
         }
 
+        var postId = MediaIdentityHelper.TryExtractMediaIdFromUri(uri, "threads")
+                     ?? MediaIdentityHelper.ComputeDeterministicId("threads", uri.AbsoluteUri);
+        var totalMediaCount = videoUrls.Count + (videoUrls.Count == 0 ? imageUrls.Count : 0);
+
         var items = new List<MediaItemInfo>();
         var idx = 1;
         foreach (var vUrl in videoUrls.Take(15))
         {
             items.Add(new MediaItemInfo
             {
-                Id = $"threads_v_{idx}",
+                Id = totalMediaCount > 1 ? $"threads_{postId}_v{idx}" : $"threads_{postId}",
                 SourceUrl = uri.AbsoluteUri,
                 Title = videoUrls.Count + imageUrls.Count > 1 ? $"{title} ({idx})" : title,
                 Author = author,
@@ -157,7 +163,7 @@ public sealed partial class ThreadsExtractor : IMediaExtractor
             {
                 items.Add(new MediaItemInfo
                 {
-                    Id = $"threads_i_{idx}",
+                    Id = totalMediaCount > 1 ? $"threads_{postId}_i{idx}" : $"threads_{postId}",
                     SourceUrl = uri.AbsoluteUri,
                     Title = imageUrls.Count > 1 ? $"{title} ({idx})" : title,
                     Author = author,
@@ -201,17 +207,33 @@ public sealed partial class ThreadsExtractor : IMediaExtractor
     {
         try
         {
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(20));
+
             using var req = new HttpRequestMessage(HttpMethod.Get, uri);
             req.Headers.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36");
             req.Headers.Accept.ParseAdd("text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8");
             req.Headers.AcceptLanguage.ParseAdd("en-US,en;q=0.9,pt-BR;q=0.8");
             req.Headers.TryAddWithoutValidation("Sec-Fetch-Mode", "navigate");
 
-            using var resp = await _http.SendAsync(req, cancellationToken).ConfigureAwait(false);
+            using var resp = await _http.SendAsync(req, timeoutCts.Token).ConfigureAwait(false);
             if (!resp.IsSuccessStatusCode)
                 return null;
 
-            return await resp.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            return await resp.Content.ReadAsStringAsync(timeoutCts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (OperationCanceledException)
+        {
+            throw new MediaExtractionException(ErrorClassifier.Classify("Request timed out", new TimeoutException("Threads request timed out.")));
+        }
+        catch (Exception ex) when (ex is HttpRequestException or SocketException or TimeoutException)
+        {
+            _logger.Warn("ThreadsExtractor", $"HTTP fetch failed: {ex.Message}");
+            throw new MediaExtractionException(ErrorClassifier.Classify(ex.Message, ex));
         }
         catch (Exception ex)
         {

@@ -328,5 +328,12 @@
     <sys:String x:Key="Error_QualityUnavailable">La calidad o formato seleccionado no está disponible para este contenido.</sys:String>
     <sys:String x:Key="Error_NoSubtitlesAvailable">No se encontraron subtítulos ni subtítulos automáticos para los idiomas configurados.</sys:String>
     <sys:String x:Key="Error_Interrupted">La descarga fue interrumpida antes de completarse.</sys:String>
+    <sys:String x:Key="Error_PermissionDenied">La carpeta de destino es inaccesible o no tiene permisos de escritura. Elige otra carpeta.</sys:String>
     <sys:String x:Key="Error_Unknown">No se pudo completar la operación. Revisa los detalles técnicos.</sys:String>
+    <sys:String x:Key="Preview_ItemsCount">{0} elementos</sys:String>
+    <sys:String x:Key="Preview_ClipEndWord">fin</sys:String>
+    <sys:String x:Key="Window_Move">Mover</sys:String>
+    <sys:String x:Key="Settings_CustomBinsUnverified">Aviso: los binarios en esta carpeta sin un archivo .sha256 válido se ignoran por seguridad.</sys:String>
+    <sys:String x:Key="Deps_DownloadFailedNotice">No se pudieron descargar las herramientas automáticamente. Revisa tu conexión o instálalas en Configuración &gt; Avanzado.</sys:String>
+    <sys:String x:Key="Notif_ClipboardAutoStarted">Descarga automática iniciada ({0})</sys:String>
 </ResourceDictionary>
