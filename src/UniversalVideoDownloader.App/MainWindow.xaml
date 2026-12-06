@@ -118,6 +118,11 @@
                         </StackPanel>
                     </RadioButton>
 
+                    <!-- Clean Separator between Core Downloads Navigation & Local Tools / Future Features -->
+                    <Border Height="1" Margin="20,12,20,12" Opacity="0.85"
+                            Background="{DynamicResource ControlBorderBrush}"
+                            SnapsToDevicePixels="True" />
+
                     <RadioButton Style="{StaticResource NavItemStyle}" GroupName="PrimaryNav"
                                  IsChecked="{Binding IsConverterSelected, Mode=OneWay}"
                                  Command="{Binding NavigateConverterCommand}"

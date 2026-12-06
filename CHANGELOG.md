@@ -4,6 +4,11 @@ All notable changes to **down2u** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.1] - 2026-12-06
+
+### Changed
+- **Sidebar Navigation Grouping**: Added a subtle hairline divider in the sidebar between the core download views (**Home**, **Downloads**, **History**) and the local tools section (**Converter** and future tools).
+
 ## [2.0.0] - 2026-12-06
 
 ### Added — Desktop App (`down2u` v2.0)
