@@ -1,0 +1,19 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.locale.1.6.0.schema.json
+
+PackageIdentifier: heart2gabs.down2u
+PackageVersion: 2.0.0
+PackageLocale: pt-BR
+Publisher: heart2gabs
+PublisherUrl: https://github.com/heart2gabs
+PublisherSupportUrl: https://github.com/heart2gabs/down2u/issues
+PrivacyUrl: https://github.com/heart2gabs/down2u/blob/main/PRIVACY.md
+PackageName: down2u
+PackageUrl: https://github.com/heart2gabs/down2u
+License: MIT
+LicenseUrl: https://github.com/heart2gabs/down2u/blob/main/LICENSE
+ShortDescription: Baixador nativo de mídias e conversor FFmpeg offline para Windows, 100% local e privado.
+Description: |-
+  down2u é um aplicativo nativo para Windows 10/11 feito em C# e .NET 10 (WPF + Mica) para baixar vídeos, áudios, trechos/capítulos, legendas e miniaturas, além de comprimir e converter mídias locais offline via FFmpeg.
+ReleaseNotesUrl: https://github.com/heart2gabs/down2u/releases/tag/v2.0.0
+ManifestType: locale
+ManifestVersion: 1.6.0

@@ -12,6 +12,7 @@ using UniversalVideoDownloader.App.ViewModels;
 using UniversalVideoDownloader.Core.Enums;
 using UniversalVideoDownloader.Core.Interfaces;
 using UniversalVideoDownloader.Core.Services;
+using UniversalVideoDownloader.Infrastructure.Media;
 
 namespace UniversalVideoDownloader.App;
 
@@ -32,6 +33,18 @@ public partial class MainWindow : Window
     private const uint SWP_NOMOVE = 0x0002;
     private const uint SWP_NOZORDER = 0x0004;
     private const uint SWP_FRAMECHANGED = 0x0020;
+
+    // Windows 11 Snap Layouts WndProc constants
+    private const int WM_ACTIVATE = 0x0006;
+    private const int WM_NCHITTEST = 0x0084;
+    private const int WM_NCLBUTTONDOWN = 0x00A1;
+    private const int WM_NCLBUTTONUP = 0x00A2;
+    private const int WM_NCMOUSELEAVE = 0x02A2;
+    private const int HTMAXBUTTON = 9;
+
+    private HwndSource? _hwndSource;
+    private bool _isMaxButtonNcHover;
+    private bool _isMaxButtonNcPressed;
 
     [DllImport("user32.dll")]
     private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
@@ -65,6 +78,9 @@ public partial class MainWindow : Window
         TrayIconService trayIcon,
         NotificationService notifications)
     {
+        // Register SourceInitialized BEFORE InitializeComponent() so our WndProc hook sits ahead of
+        // WindowChromeWorker and can return HTMAXBUTTON (9) for native Windows 11 Snap Layouts.
+        SourceInitialized += OnSourceInitialized;
         InitializeComponent();
 
         _viewModel = viewModel;
@@ -77,20 +93,24 @@ public partial class MainWindow : Window
         DataContext = viewModel;
         RestoreWindowPlacement();
 
-        SourceInitialized += OnSourceInitialized;
         Loaded += OnLoaded;
+        Closed += OnClosed;
         SystemEvents.UserPreferenceChanged += OnSystemPreferenceChanged;
     }
 
     private void OnSourceInitialized(object? sender, EventArgs e)
     {
         // Strip WS_SYSMENU so Windows 11 DWM never paints ghost native (- [] X) caption icons behind our custom buttons
+        // while keeping WS_MAXIMIZEBOX intact for Windows 11 Snap Layouts via HTMAXBUTTON.
         var hwnd = new WindowInteropHelper(this).Handle;
         if (hwnd != IntPtr.Zero)
         {
             var style = GetWindowLong(hwnd, GWL_STYLE);
             SetWindowLong(hwnd, GWL_STYLE, style & ~WS_SYSMENU);
             SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+
+            _hwndSource = HwndSource.FromHwnd(hwnd);
+            _hwndSource?.AddHook(WndProc);
         }
 
         var s = _settingsService.Current;
@@ -138,6 +158,8 @@ public partial class MainWindow : Window
             AllowTrueClose = true;
             Close();
         });
+
+        _viewModel.BringToForegroundRequested += (_, _) => Dispatcher.Invoke(BringToForeground);
 
         _notifications.ToastActionInvoked += (_, eArgs) => Dispatcher.Invoke(async () =>
         {
@@ -266,6 +288,123 @@ public partial class MainWindow : Window
         Close();
     }
 
+    private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        switch (msg)
+        {
+            case WM_NCHITTEST:
+                if (IsPointOverMaximizeButton(lParam))
+                {
+                    SetMaxButtonNcState(hover: true, pressed: null);
+                    handled = true;
+                    return new IntPtr(HTMAXBUTTON);
+                }
+                if (_isMaxButtonNcHover || _isMaxButtonNcPressed)
+                {
+                    SetMaxButtonNcState(hover: false, pressed: false);
+                }
+                break;
+
+            case WM_NCLBUTTONDOWN:
+                if (wParam.ToInt32() == HTMAXBUTTON)
+                {
+                    SetMaxButtonNcState(hover: true, pressed: true);
+                    handled = true;
+                    return IntPtr.Zero;
+                }
+                break;
+
+            case WM_NCLBUTTONUP:
+                if (wParam.ToInt32() == HTMAXBUTTON)
+                {
+                    var wasPressed = _isMaxButtonNcPressed;
+                    SetMaxButtonNcState(hover: false, pressed: false);
+                    if (wasPressed)
+                    {
+                        WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+                    }
+                    handled = true;
+                    return IntPtr.Zero;
+                }
+                break;
+
+            case WM_NCMOUSELEAVE:
+                if (_isMaxButtonNcHover || _isMaxButtonNcPressed)
+                {
+                    SetMaxButtonNcState(hover: false, pressed: false);
+                }
+                break;
+
+            case WM_ACTIVATE:
+                if ((wParam.ToInt64() & 0xFFFF) == 0 && (_isMaxButtonNcHover || _isMaxButtonNcPressed))
+                {
+                    SetMaxButtonNcState(hover: false, pressed: false);
+                }
+                break;
+        }
+
+        return IntPtr.Zero;
+    }
+
+    private bool IsPointOverMaximizeButton(IntPtr lParam)
+    {
+        if (MaximizeRestoreButton is null ||
+            !MaximizeRestoreButton.IsVisible ||
+            MaximizeRestoreButton.ActualWidth <= 0 ||
+            MaximizeRestoreButton.ActualHeight <= 0)
+        {
+            return false;
+        }
+
+        if (_viewModel.IsAppUpdatePromptVisible ||
+            _viewModel.IsPowerCountdownVisible ||
+            _viewModel.Home.IsPlatformsDialogOpen)
+        {
+            return false;
+        }
+
+        try
+        {
+            var raw = lParam.ToInt64();
+            var screenX = (short)(raw & 0xFFFF);
+            var screenY = (short)((raw >> 16) & 0xFFFF);
+
+            var topLeft = MaximizeRestoreButton.PointToScreen(new Point(0, 0));
+            var bottomRight = MaximizeRestoreButton.PointToScreen(new Point(MaximizeRestoreButton.ActualWidth, MaximizeRestoreButton.ActualHeight));
+
+            return screenX >= topLeft.X && screenX <= bottomRight.X &&
+                   screenY >= topLeft.Y && screenY <= bottomRight.Y;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private void SetMaxButtonNcState(bool hover, bool? pressed)
+    {
+        if (MaximizeRestoreButton is null)
+            return;
+
+        if (_isMaxButtonNcHover != hover)
+        {
+            _isMaxButtonNcHover = hover;
+            CaptionButtonState.SetIsNcHover(MaximizeRestoreButton, hover);
+        }
+
+        if (pressed.HasValue && _isMaxButtonNcPressed != pressed.Value)
+        {
+            _isMaxButtonNcPressed = pressed.Value;
+            CaptionButtonState.SetIsNcPressed(MaximizeRestoreButton, pressed.Value);
+        }
+    }
+
+    private void OnClosed(object? sender, EventArgs e)
+    {
+        _hwndSource?.RemoveHook(WndProc);
+        _hwndSource = null;
+    }
+
     private void MainWindow_OnClosing(object? sender, CancelEventArgs e)
     {
         SaveWindowPlacement();
@@ -303,8 +442,13 @@ public partial class MainWindow : Window
                 e.Handled = true;
                 break;
 
-            case Key.OemComma:
+            case Key.K:
                 _viewModel.SelectedTabIndex = 3;
+                e.Handled = true;
+                break;
+
+            case Key.OemComma:
+                _viewModel.SelectedTabIndex = 4;
                 e.Handled = true;
                 break;
 
@@ -334,11 +478,27 @@ public partial class MainWindow : Window
 
     private void MainWindow_OnDragEnter(object sender, DragEventArgs e)
     {
-        if (e.Data.GetDataPresent(DataFormats.UnicodeText) ||
-            e.Data.GetDataPresent(DataFormats.Text) ||
-            e.Data.GetDataPresent(DataFormats.FileDrop))
+        if (FileDragOutHelper.IsInternalDragActive)
+        {
+            e.Effects = DragDropEffects.None;
+            e.Handled = true;
+            return;
+        }
+
+        if (e.Data.GetDataPresent(DataFormats.FileDrop) &&
+            e.Data.GetData(DataFormats.FileDrop) is string[] files &&
+            files.Any(LocalMediaConverterService.IsSupportedMediaFile))
         {
             e.Effects = DragDropEffects.Copy;
+            DropOverlayText.Text = LocalizationService.Instance["Home_DropMediaHint"];
+            DropOverlay.Visibility = Visibility.Visible;
+        }
+        else if (e.Data.GetDataPresent(DataFormats.UnicodeText) ||
+                 e.Data.GetDataPresent(DataFormats.Text) ||
+                 e.Data.GetDataPresent(DataFormats.FileDrop))
+        {
+            e.Effects = DragDropEffects.Copy;
+            DropOverlayText.Text = LocalizationService.Instance["Home_DropHint"];
             DropOverlay.Visibility = Visibility.Visible;
         }
         else
@@ -356,6 +516,23 @@ public partial class MainWindow : Window
     private async void MainWindow_OnDrop(object sender, DragEventArgs e)
     {
         DropOverlay.Visibility = Visibility.Collapsed;
+        if (FileDragOutHelper.IsInternalDragActive)
+            return;
+
+        if (e.Data.GetDataPresent(DataFormats.FileDrop) &&
+            e.Data.GetData(DataFormats.FileDrop) is string[] droppedFiles)
+        {
+            var localMedia = droppedFiles
+                .Where(f => File.Exists(f) && LocalMediaConverterService.IsSupportedMediaFile(f))
+                .ToList();
+
+            if (localMedia.Count > 0)
+            {
+                _viewModel.SelectedTabIndex = 3; // Converter tab
+                await _viewModel.Converter.AddFilesAsync(localMedia);
+                return;
+            }
+        }
 
         string? droppedText = null;
         if (e.Data.GetDataPresent(DataFormats.UnicodeText))

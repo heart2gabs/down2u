@@ -25,12 +25,33 @@ public sealed class RecentDownloadItemViewModel
     public bool FileExists => !string.IsNullOrWhiteSpace(FilePath) && File.Exists(FilePath);
 }
 
+public sealed class ChapterChipViewModel
+{
+    public MediaChapter Model { get; }
+    public string Title => Model.Title;
+    public string StartLabel { get; }
+    public string RangeLabel { get; }
+
+    public ChapterChipViewModel(MediaChapter model)
+    {
+        Model = model;
+        StartLabel = ByteFormatter.FormatTimestamp(model.StartSeconds);
+        RangeLabel = $"{StartLabel} – {ByteFormatter.FormatTimestamp(model.EndSeconds)}";
+    }
+}
+
 public sealed partial class SelectableMediaItemViewModel : ObservableObject
 {
     public MediaItemInfo Model { get; }
 
     [ObservableProperty]
     private bool _isSelected;
+
+    [ObservableProperty]
+    private bool _isAlreadyDownloaded;
+
+    [ObservableProperty]
+    private string _alreadyDownloadedText = string.Empty;
 
     public string Title => Model.Title;
     public string Author => Model.Author;
@@ -60,6 +81,7 @@ public sealed partial class HomeViewModel : ObservableObject
 {
     private readonly IMediaAnalysisService _analysisService;
     private readonly IDownloadManager _downloadManager;
+    private readonly IHistoryRepository _historyRepo;
     private readonly ISettingsService _settingsService;
     private readonly ShellService _shell;
     private readonly IDiagnosticsLogger _logger;
@@ -121,7 +143,29 @@ public sealed partial class HomeViewModel : ObservableObject
     [ObservableProperty] private string _errorTechnicalDetails = string.Empty;
     [ObservableProperty] private bool _showTechnicalDetails;
 
+    // v2.0 Clip / Trim & Chapters
+    [ObservableProperty] private bool _isClipPanelOpen;
+    [ObservableProperty] private string _clipStartText = string.Empty;
+    [ObservableProperty] private string _clipEndText = string.Empty;
+    [ObservableProperty] private string _clipValidationError = string.Empty;
+    [ObservableProperty] private string _clipRangeBadgeText = string.Empty;
+    [ObservableProperty] private bool _hasChapters;
+    [ObservableProperty] private string _chaptersHeaderText = string.Empty;
+
+    // v2.0 Quick Thumbnail / Subtitle-only Extras
+    [ObservableProperty] private bool _hasPreviewThumbnail;
+    [ObservableProperty] private bool _hasSubtitlesOption;
+
+    // v2.0 Duplicate Detection (SQLite History)
+    [ObservableProperty] private HistoryEntry? _duplicateHistoryEntry;
+    [ObservableProperty] private bool _hasDuplicateWarning;
+    [ObservableProperty] private string _duplicateWarningText = string.Empty;
+    [ObservableProperty] private bool _duplicateFileExists;
+    [ObservableProperty] private int _collectionDuplicateCount;
+    [ObservableProperty] private string _skipDuplicatesText = string.Empty;
+
     public ObservableCollection<SelectableMediaItemViewModel> CollectionItems { get; } = [];
+    public ObservableCollection<ChapterChipViewModel> Chapters { get; } = [];
     public ObservableCollection<VideoQualityPreset> AvailableQualities { get; } = [];
     public IReadOnlyList<PlatformDescriptor> PriorityPlatforms => PlatformRegistry.PriorityPlatforms;
 
@@ -135,17 +179,21 @@ public sealed partial class HomeViewModel : ObservableObject
     public bool IsAudioMode => SelectedMode == DownloadMode.AudioOnly;
     public bool IsImageMode => SelectedMode == DownloadMode.ImageOrCarousel;
     public bool ShowVideoQualitySelector => SelectedMode is DownloadMode.QuickMp4 or DownloadMode.Video;
+    public bool CanUseClip => HasAnalysisResult && !IsCollectionResult && !IsImageMode;
+    public bool HasCollectionDuplicates => CollectionDuplicateCount > 0;
     public int SelectedCollectionCount => CollectionItems.Count(i => i.IsSelected);
 
     public HomeViewModel(
         IMediaAnalysisService analysisService,
         IDownloadManager downloadManager,
+        IHistoryRepository historyRepo,
         ISettingsService settingsService,
         ShellService shell,
         IDiagnosticsLogger logger)
     {
         _analysisService = analysisService;
         _downloadManager = downloadManager;
+        _historyRepo = historyRepo;
         _settingsService = settingsService;
         _shell = shell;
         _logger = logger;
@@ -295,8 +343,15 @@ public sealed partial class HomeViewModel : ObservableObject
         OnPropertyChanged(nameof(IsAudioMode));
         OnPropertyChanged(nameof(IsImageMode));
         OnPropertyChanged(nameof(ShowVideoQualitySelector));
+        OnPropertyChanged(nameof(CanUseClip));
         RecalculateAssessment();
     }
+
+    partial void OnHasAnalysisResultChanged(bool value) => OnPropertyChanged(nameof(CanUseClip));
+    partial void OnIsCollectionResultChanged(bool value) => OnPropertyChanged(nameof(CanUseClip));
+    partial void OnCollectionDuplicateCountChanged(int value) => OnPropertyChanged(nameof(HasCollectionDuplicates));
+    partial void OnClipStartTextChanged(string value) => ValidateClipInputs();
+    partial void OnClipEndTextChanged(string value) => ValidateClipInputs();
 
     partial void OnSelectedQualityChanged(VideoQualityPreset value) => RecalculateAssessment();
     partial void OnSelectedVideoContainerChanged(VideoContainer value) => RecalculateAssessment();
@@ -511,6 +566,7 @@ public sealed partial class HomeViewModel : ObservableObject
         {
             var result = await _analysisService.AnalyzeAsync(raw, _analysisCts.Token);
             ApplyAnalysisResult(result);
+            await CheckDuplicatesAsync(result, _analysisCts.Token);
         }
         catch (OperationCanceledException)
         {
@@ -547,6 +603,35 @@ public sealed partial class HomeViewModel : ObservableObject
 
         var first = result.Items[0];
         PreviewThumbnailPath = first.LocalThumbnailPath;
+        HasPreviewThumbnail = !string.IsNullOrWhiteSpace(result.ThumbnailUrl) || !string.IsNullOrWhiteSpace(first.ThumbnailUrl);
+        HasSubtitlesOption = !result.Items.All(i => i.MediaKind is MediaKind.Image or MediaKind.Gif) &&
+                             (first.Subtitles.Count > 0 || result.Platform.SupportsSubtitles);
+
+        // Reset Clip / Trim state & populate chapters if present
+        IsClipPanelOpen = false;
+        ClipStartText = string.Empty;
+        ClipEndText = string.Empty;
+        ClipValidationError = string.Empty;
+        ClipRangeBadgeText = string.Empty;
+        Chapters.Clear();
+        if (!IsCollectionResult && first.Chapters.Count > 0)
+        {
+            foreach (var ch in first.Chapters)
+                Chapters.Add(new ChapterChipViewModel(ch));
+        }
+        HasChapters = Chapters.Count > 0;
+        ChaptersHeaderText = HasChapters
+            ? LocalizationService.Instance.Format("Preview_ChaptersTitle", Chapters.Count)
+            : string.Empty;
+
+        // Reset Duplicate detection state until async lookup completes
+        DuplicateHistoryEntry = null;
+        HasDuplicateWarning = false;
+        DuplicateWarningText = string.Empty;
+        DuplicateFileExists = false;
+        CollectionDuplicateCount = 0;
+        SkipDuplicatesText = string.Empty;
+
         PreviewDuration = result.IsCollection
             ? $"{result.Items.Count} itens"
             : ByteFormatter.FormatDuration(first.Duration);
@@ -642,12 +727,240 @@ public sealed partial class HomeViewModel : ObservableObject
     }
 
     [RelayCommand]
+    private void SkipDuplicateItems()
+    {
+        foreach (var item in CollectionItems)
+        {
+            if (item.IsAlreadyDownloaded)
+                item.IsSelected = false;
+        }
+    }
+
+    [RelayCommand]
+    private void ToggleClipPanel() => IsClipPanelOpen = !IsClipPanelOpen;
+
+    [RelayCommand]
+    private void SelectChapter(ChapterChipViewModel? chapter)
+    {
+        if (chapter is null) return;
+        IsClipPanelOpen = true;
+        ClipStartText = ByteFormatter.FormatTimestamp(chapter.Model.StartSeconds, alwaysIncludeHours: chapter.Model.EndSeconds >= 3600);
+        ClipEndText = ByteFormatter.FormatTimestamp(chapter.Model.EndSeconds, alwaysIncludeHours: chapter.Model.EndSeconds >= 3600);
+    }
+
+    [RelayCommand]
+    private void ClearClip()
+    {
+        ClipStartText = string.Empty;
+        ClipEndText = string.Empty;
+        ClipValidationError = string.Empty;
+        ClipRangeBadgeText = string.Empty;
+    }
+
+    [RelayCommand]
+    private void OpenDuplicateFile() => _shell.OpenFile(DuplicateHistoryEntry?.FilePath);
+
+    [RelayCommand]
+    private void OpenDuplicateFolder() => _shell.OpenInExplorer(DuplicateHistoryEntry?.FilePath);
+
+    [RelayCommand]
+    private async Task DownloadThumbnailOnlyAsync(string? formatName)
+    {
+        if (AnalysisResult is null || AnalysisResult.Items.Count == 0) return;
+        var item = AnalysisResult.Items[0];
+        var fmt = Enum.TryParse<ThumbnailImageFormat>(formatName, ignoreCase: true, out var parsed)
+            ? parsed
+            : ThumbnailImageFormat.Jpg;
+
+        var settings = _settingsService.Current;
+        var req = new DownloadRequest
+        {
+            Url = item.SourceUrl,
+            Title = item.Title,
+            Author = item.Author,
+            PlatformId = item.PlatformId,
+            PlatformName = item.PlatformName,
+            ThumbnailUrl = item.ThumbnailUrl ?? AnalysisResult.ThumbnailUrl,
+            MediaId = item.Id,
+            UploadDate = item.UploadDate,
+            Duration = item.Duration,
+            MediaKind = MediaKind.Image,
+            Mode = DownloadMode.ThumbnailOnly,
+            ThumbnailFormat = fmt,
+            OutputDirectory = string.IsNullOrWhiteSpace(OutputDirectory) ? settings.OutputDirectory : OutputDirectory,
+            OrganizeByPlatform = settings.OrganizeByPlatform,
+            FilenameTemplate = settings.FilenameTemplate,
+            DuplicatePolicy = settings.DuplicatePolicy,
+            QualityLabel = "Thumbnail",
+            FormatLabel = fmt.ToString().ToUpperInvariant(),
+            CodecLabel = "IMG"
+        };
+
+        await _downloadManager.EnqueueAsync(req);
+        NavigateToDownloadsRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    [RelayCommand]
+    private async Task DownloadSubtitlesOnlyAsync(string? formatName)
+    {
+        if (AnalysisResult is null || AnalysisResult.Items.Count == 0) return;
+        var item = AnalysisResult.Items[0];
+        var fmt = Enum.TryParse<SubtitleExportFormat>(formatName, ignoreCase: true, out var parsed)
+            ? parsed
+            : SubtitleExportFormat.Srt;
+
+        var settings = _settingsService.Current;
+        var req = new DownloadRequest
+        {
+            Url = item.SourceUrl,
+            Title = item.Title,
+            Author = item.Author,
+            PlatformId = item.PlatformId,
+            PlatformName = item.PlatformName,
+            ThumbnailUrl = item.ThumbnailUrl ?? AnalysisResult.ThumbnailUrl,
+            MediaId = item.Id,
+            UploadDate = item.UploadDate,
+            Duration = item.Duration,
+            MediaKind = item.MediaKind,
+            Mode = DownloadMode.SubtitlesOnly,
+            SubtitleFormat = fmt,
+            SubtitleLanguages = string.IsNullOrWhiteSpace(SubtitleLanguages) ? settings.SubtitleLanguages : SubtitleLanguages,
+            OutputDirectory = string.IsNullOrWhiteSpace(OutputDirectory) ? settings.OutputDirectory : OutputDirectory,
+            OrganizeByPlatform = settings.OrganizeByPlatform,
+            FilenameTemplate = settings.FilenameTemplate,
+            DuplicatePolicy = settings.DuplicatePolicy,
+            QualityLabel = "Subtitles",
+            FormatLabel = fmt.ToString().ToUpperInvariant(),
+            CodecLabel = "SUB"
+        };
+
+        await _downloadManager.EnqueueAsync(req);
+        NavigateToDownloadsRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    private async Task CheckDuplicatesAsync(MediaAnalysisResult result, CancellationToken ct)
+    {
+        try
+        {
+            var loc = LocalizationService.Instance;
+            if (!result.IsCollection || result.Items.Count == 1)
+            {
+                var item = result.Items[0];
+                var match = await _historyRepo.FindDuplicateAsync(item.SourceUrl, item.Id, item.PlatformId, ct);
+                if (ct.IsCancellationRequested || !ReferenceEquals(AnalysisResult, result))
+                    return;
+
+                if (match is not null)
+                {
+                    DuplicateHistoryEntry = match;
+                    HasDuplicateWarning = true;
+                    DuplicateFileExists = !string.IsNullOrWhiteSpace(match.FilePath) && File.Exists(match.FilePath);
+                    var dateStr = match.DownloadedAtUtc.ToLocalTime().ToString("dd/MM/yyyy");
+                    DuplicateWarningText = loc.Format("Preview_DuplicateBanner", dateStr);
+                }
+            }
+            else
+            {
+                var lookup = result.Items.Select((item, idx) => (Key: idx.ToString(), (string?)item.SourceUrl, (string?)item.Id, (string?)item.PlatformId));
+                var matches = await _historyRepo.FindDuplicatesBatchAsync(lookup, ct);
+                if (ct.IsCancellationRequested || !ReferenceEquals(AnalysisResult, result))
+                    return;
+
+                var dupCount = 0;
+                for (var i = 0; i < CollectionItems.Count; i++)
+                {
+                    if (matches.TryGetValue(i.ToString(), out var hit))
+                    {
+                        CollectionItems[i].IsAlreadyDownloaded = true;
+                        CollectionItems[i].AlreadyDownloadedText = $"✓ {hit.DownloadedAtUtc.ToLocalTime():dd/MM}";
+                        dupCount++;
+                    }
+                }
+
+                CollectionDuplicateCount = dupCount;
+                SkipDuplicatesText = dupCount > 0 ? loc.Format("Preview_SkipDuplicates", dupCount) : string.Empty;
+            }
+        }
+        catch
+        {
+            // Non-fatal history check
+        }
+    }
+
+    private (double? StartSec, double? EndSec, bool IsValid) ParseClipRange()
+    {
+        var hasStart = !string.IsNullOrWhiteSpace(ClipStartText);
+        var hasEnd = !string.IsNullOrWhiteSpace(ClipEndText);
+        if (!hasStart && !hasEnd)
+            return (null, null, true);
+
+        double? start = null;
+        double? end = null;
+
+        if (hasStart)
+        {
+            if (!ByteFormatter.TryParseTimestamp(ClipStartText, out var s))
+                return (null, null, false);
+            start = s;
+        }
+
+        if (hasEnd)
+        {
+            if (!ByteFormatter.TryParseTimestamp(ClipEndText, out var e))
+                return (null, null, false);
+            end = e;
+        }
+
+        var effectiveStart = start ?? 0;
+        if (end.HasValue && end.Value <= effectiveStart)
+            return (start, end, false);
+
+        return (start, end, true);
+    }
+
+    private void ValidateClipInputs()
+    {
+        var (start, end, isValid) = ParseClipRange();
+        if (!isValid)
+        {
+            ClipValidationError = LocalizationService.Instance["Preview_ClipInvalid"];
+            ClipRangeBadgeText = string.Empty;
+            return;
+        }
+
+        ClipValidationError = string.Empty;
+        if (start.HasValue || end.HasValue)
+        {
+            var from = ByteFormatter.FormatTimestamp(start ?? 0);
+            var to = end.HasValue ? ByteFormatter.FormatTimestamp(end.Value) : "fim";
+            ClipRangeBadgeText = $"{from} – {to}";
+        }
+        else
+        {
+            ClipRangeBadgeText = string.Empty;
+        }
+    }
+
+    [RelayCommand]
     private void ClearAnalysis()
     {
         AnalysisResult = null;
         HasAnalysisResult = false;
         IsCollectionResult = false;
         CollectionItems.Clear();
+        Chapters.Clear();
+        HasChapters = false;
+        IsClipPanelOpen = false;
+        ClipStartText = string.Empty;
+        ClipEndText = string.Empty;
+        ClipValidationError = string.Empty;
+        ClipRangeBadgeText = string.Empty;
+        DuplicateHistoryEntry = null;
+        HasDuplicateWarning = false;
+        DuplicateWarningText = string.Empty;
+        DuplicateFileExists = false;
+        CollectionDuplicateCount = 0;
+        SkipDuplicatesText = string.Empty;
         ShowWatermarkFreeOption = false;
         ErrorMessage = string.Empty;
         ErrorTechnicalDetails = string.Empty;
@@ -658,6 +971,13 @@ public sealed partial class HomeViewModel : ObservableObject
     {
         if (AnalysisResult is null) return;
 
+        var (clipStart, clipEnd, clipValid) = CanUseClip ? ParseClipRange() : (null, null, true);
+        if (!clipValid)
+        {
+            ValidateClipInputs();
+            return;
+        }
+
         var selectedItems = IsCollectionResult
             ? CollectionItems.Where(i => i.IsSelected).Select(i => i.Model).ToList()
             : AnalysisResult.Items.Take(1).ToList();
@@ -665,7 +985,7 @@ public sealed partial class HomeViewModel : ObservableObject
         if (selectedItems.Count == 0) return;
 
         var settings = _settingsService.Current;
-        var requests = selectedItems.Select(item => BuildRequestForItem(item, SelectedMode, settings)).ToList();
+        var requests = selectedItems.Select(item => BuildRequestForItem(item, SelectedMode, settings, clipStart, clipEnd)).ToList();
         await _downloadManager.EnqueueBatchAsync(requests);
 
         ClearAnalysis();
@@ -673,7 +993,12 @@ public sealed partial class HomeViewModel : ObservableObject
         NavigateToDownloadsRequested?.Invoke(this, EventArgs.Empty);
     }
 
-    private DownloadRequest BuildRequestForItem(MediaItemInfo item, DownloadMode mode, AppSettings settings)
+    private DownloadRequest BuildRequestForItem(
+        MediaItemInfo item,
+        DownloadMode mode,
+        AppSettings settings,
+        double? clipStartSec = null,
+        double? clipEndSec = null)
     {
         var effectiveMode = item.MediaKind is MediaKind.Image or MediaKind.Gif
             ? DownloadMode.ImageOrCarousel
@@ -724,6 +1049,8 @@ public sealed partial class HomeViewModel : ObservableObject
             EmbedSubtitles = EmbedSubtitles,
             DownloadThumbnail = DownloadThumbnail,
             PreserveMetadata = PreserveMetadata,
+            ClipStartSeconds = effectiveMode is DownloadMode.QuickMp4 or DownloadMode.Video or DownloadMode.AudioOnly ? clipStartSec : null,
+            ClipEndSeconds = effectiveMode is DownloadMode.QuickMp4 or DownloadMode.Video or DownloadMode.AudioOnly ? clipEndSec : null,
             OutputDirectory = string.IsNullOrWhiteSpace(OutputDirectory) ? settings.OutputDirectory : OutputDirectory,
             OrganizeByPlatform = settings.OrganizeByPlatform,
             FilenameTemplate = settings.FilenameTemplate,

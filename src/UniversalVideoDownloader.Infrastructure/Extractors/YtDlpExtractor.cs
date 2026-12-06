@@ -250,6 +250,7 @@ public sealed class YtDlpExtractor : IMediaExtractor
 
         var formats = ParseFormats(el, platform.Id);
         var subtitles = ParseSubtitles(el);
+        var chapters = ParseChapters(el);
 
         var hasVideo = formats.Any(f => f.HasVideo);
         var hasAudio = formats.Any(f => f.HasAudio);
@@ -283,6 +284,7 @@ public sealed class YtDlpExtractor : IMediaExtractor
             MediaKind = mediaKind,
             Formats = formats,
             Subtitles = subtitles,
+            Chapters = chapters,
             EstimatedSizeBytes = estSize,
             IsWatermarkFreeAvailable = hasWatermarkFree,
             UploadDate = uploadDate,
@@ -414,6 +416,32 @@ public sealed class YtDlpExtractor : IMediaExtractor
         Collect("subtitles", isAuto: false);
         Collect("automatic_captions", isAuto: true);
         return tracks.Take(40).ToList();
+    }
+
+    private static List<MediaChapter> ParseChapters(JsonElement el)
+    {
+        var chapters = new List<MediaChapter>();
+        if (!el.TryGetProperty("chapters", out var arr) || arr.ValueKind != JsonValueKind.Array)
+            return chapters;
+
+        var index = 1;
+        foreach (var item in arr.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object) continue;
+            var start = GetDouble(item, "start_time");
+            var end = GetDouble(item, "end_time");
+            if (!start.HasValue || !end.HasValue || start.Value < 0 || end.Value <= start.Value)
+                continue;
+
+            var title = GetString(item, "title")?.Trim();
+            if (string.IsNullOrWhiteSpace(title))
+                title = $"Chapter {index}";
+
+            chapters.Add(new MediaChapter(title, start.Value, end.Value));
+            index++;
+        }
+
+        return chapters.OrderBy(c => c.StartSeconds).Take(200).ToList();
     }
 
     private static string? PickThumbnail(JsonElement el)

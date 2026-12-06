@@ -29,6 +29,7 @@ public sealed class CompanionBridgeServer : IDisposable
 
     private readonly IMediaAnalysisService _analysisService;
     private readonly IDownloadManager _downloadManager;
+    private readonly IHistoryRepository _historyRepo;
     private readonly ISettingsService _settingsService;
     private readonly IAppUpdateService _updateService;
     private readonly IDiagnosticsLogger _logger;
@@ -43,16 +44,20 @@ public sealed class CompanionBridgeServer : IDisposable
     public bool IsRunning => _listener?.IsListening == true;
 
     public event EventHandler<DownloadJob>? DownloadEnqueuedFromBrowser;
+    public event EventHandler<string>? OpenAnalyzeRequested;
+    public event EventHandler<string>? OpenJobFolderRequested;
 
     public CompanionBridgeServer(
         IMediaAnalysisService analysisService,
         IDownloadManager downloadManager,
+        IHistoryRepository historyRepo,
         ISettingsService settingsService,
         IAppUpdateService updateService,
         IDiagnosticsLogger logger)
     {
         _analysisService = analysisService;
         _downloadManager = downloadManager;
+        _historyRepo = historyRepo;
         _settingsService = settingsService;
         _updateService = updateService;
         _logger = logger;
@@ -177,6 +182,7 @@ public sealed class CompanionBridgeServer : IDisposable
                 {
                     app = "down2u",
                     version = _updateService.CurrentVersion,
+                    apiVersion = 2,
                     ready = true
                 }).ConfigureAwait(false);
                 return;
@@ -187,6 +193,135 @@ public sealed class CompanionBridgeServer : IDisposable
             if (!string.Equals(clientHeader, "extension", StringComparison.OrdinalIgnoreCase))
             {
                 await WriteJsonAsync(resp, 403, new { error = "Missing companion client header." }).ConfigureAwait(false);
+                return;
+            }
+
+            if (req.HttpMethod.Equals("GET", StringComparison.OrdinalIgnoreCase) && path == "/api/queue")
+            {
+                var snapshot = _downloadManager.GetSnapshot();
+                var activeCount = snapshot.Count(j => j.Status is DownloadStatus.Queued
+                    or DownloadStatus.Analyzing
+                    or DownloadStatus.Downloading
+                    or DownloadStatus.Merging
+                    or DownloadStatus.Converting);
+
+                var items = snapshot.Take(12).Select(j => new
+                {
+                    id = j.Id,
+                    title = string.IsNullOrWhiteSpace(j.Title) ? j.FileName : j.Title,
+                    fileName = j.FileName,
+                    platform = j.PlatformName,
+                    format = j.FormatLabel,
+                    quality = j.QualityLabel,
+                    status = j.Status.ToString(),
+                    progressPercent = Math.Round(j.ProgressPercent, 1),
+                    speedText = j.SpeedBytesPerSecond > 0 ? ByteFormatter.FormatSpeed(j.SpeedBytesPerSecond) : null,
+                    etaText = j.EtaSeconds.HasValue && j.Status == DownloadStatus.Downloading ? ByteFormatter.FormatEta(j.EtaSeconds) : null,
+                    canPause = j.Status is DownloadStatus.Downloading or DownloadStatus.Queued or DownloadStatus.Analyzing,
+                    canResume = j.Status == DownloadStatus.Paused,
+                    canCancel = j.Status is DownloadStatus.Queued or DownloadStatus.Analyzing or DownloadStatus.Downloading or DownloadStatus.Merging or DownloadStatus.Converting or DownloadStatus.Paused,
+                    canOpenFolder = !string.IsNullOrWhiteSpace(j.OutputFilePath) && (File.Exists(j.OutputFilePath) || Directory.Exists(Path.GetDirectoryName(j.OutputFilePath) ?? string.Empty))
+                }).ToList();
+
+                await WriteJsonAsync(resp, 200, new { activeCount, items }).ConfigureAwait(false);
+                return;
+            }
+
+            if (req.HttpMethod.Equals("POST", StringComparison.OrdinalIgnoreCase) && path.StartsWith("/api/job/", StringComparison.Ordinal))
+            {
+                var body = await ReadBodyJsonAsync<CompanionJobActionRequest>(req, ct).ConfigureAwait(false);
+                if (body is null || string.IsNullOrWhiteSpace(body.JobId))
+                {
+                    await WriteJsonAsync(resp, 400, new { error = "Missing jobId." }).ConfigureAwait(false);
+                    return;
+                }
+
+                var action = path["/api/job/".Length..];
+                switch (action)
+                {
+                    case "pause":
+                        await _downloadManager.PauseAsync(body.JobId).ConfigureAwait(false);
+                        await WriteJsonAsync(resp, 200, new { ok = true }).ConfigureAwait(false);
+                        return;
+                    case "resume":
+                        await _downloadManager.ResumeAsync(body.JobId).ConfigureAwait(false);
+                        await WriteJsonAsync(resp, 200, new { ok = true }).ConfigureAwait(false);
+                        return;
+                    case "cancel":
+                        await _downloadManager.CancelAsync(body.JobId).ConfigureAwait(false);
+                        await WriteJsonAsync(resp, 200, new { ok = true }).ConfigureAwait(false);
+                        return;
+                    case "open-folder":
+                        {
+                            var match = _downloadManager.GetSnapshot().FirstOrDefault(j => j.Id == body.JobId);
+                            if (match is null || string.IsNullOrWhiteSpace(match.OutputFilePath))
+                            {
+                                await WriteJsonAsync(resp, 404, new { error = "Job not found." }).ConfigureAwait(false);
+                                return;
+                            }
+                            OpenJobFolderRequested?.Invoke(this, match.OutputFilePath);
+                            await WriteJsonAsync(resp, 200, new { ok = true }).ConfigureAwait(false);
+                            return;
+                        }
+                    default:
+                        await WriteJsonAsync(resp, 404, new { error = "Unknown job action." }).ConfigureAwait(false);
+                        return;
+                }
+            }
+
+            if (req.HttpMethod.Equals("POST", StringComparison.OrdinalIgnoreCase) && path == "/api/history/check")
+            {
+                var body = await ReadBodyJsonAsync<CompanionAnalyzeRequest>(req, ct).ConfigureAwait(false);
+                if (body is null || string.IsNullOrWhiteSpace(body.Url))
+                {
+                    await WriteJsonAsync(resp, 400, new { error = "Missing url." }).ConfigureAwait(false);
+                    return;
+                }
+
+                var validation = UrlValidator.Validate(body.Url);
+                if (!validation.IsValid || validation.NormalizedUri is null)
+                {
+                    await WriteJsonAsync(resp, 400, new { error = "Invalid or blocked URL." }).ConfigureAwait(false);
+                    return;
+                }
+
+                var existing = await _historyRepo.FindDuplicateAsync(validation.NormalizedUri.AbsoluteUri, cancellationToken: ct).ConfigureAwait(false);
+                if (existing is null)
+                {
+                    await WriteJsonAsync(resp, 200, new { downloaded = false }).ConfigureAwait(false);
+                    return;
+                }
+
+                await WriteJsonAsync(resp, 200, new
+                {
+                    downloaded = true,
+                    downloadedAtUtc = existing.DownloadedAtUtc,
+                    formattedDate = existing.DownloadedAtUtc.ToLocalTime().ToString("dd/MM/yyyy"),
+                    format = existing.Format,
+                    resolution = existing.Resolution,
+                    fileExists = !string.IsNullOrWhiteSpace(existing.FilePath) && File.Exists(existing.FilePath)
+                }).ConfigureAwait(false);
+                return;
+            }
+
+            if (req.HttpMethod.Equals("POST", StringComparison.OrdinalIgnoreCase) && path == "/api/open-analyze")
+            {
+                var body = await ReadBodyJsonAsync<CompanionAnalyzeRequest>(req, ct).ConfigureAwait(false);
+                if (body is null || string.IsNullOrWhiteSpace(body.Url))
+                {
+                    await WriteJsonAsync(resp, 400, new { error = "Missing url." }).ConfigureAwait(false);
+                    return;
+                }
+
+                var validation = UrlValidator.Validate(body.Url);
+                if (!validation.IsValid || validation.NormalizedUri is null)
+                {
+                    await WriteJsonAsync(resp, 400, new { error = "Invalid or blocked URL." }).ConfigureAwait(false);
+                    return;
+                }
+
+                OpenAnalyzeRequested?.Invoke(this, validation.NormalizedUri.AbsoluteUri);
+                await WriteJsonAsync(resp, 200, new { ok = true }).ConfigureAwait(false);
                 return;
             }
 
@@ -206,8 +341,16 @@ public sealed class CompanionBridgeServer : IDisposable
                     return;
                 }
 
-                var result = await GetOrAnalyzeAsync(validation.NormalizedUri.AbsoluteUri, ct).ConfigureAwait(false);
-                var payload = BuildAnalyzeResponse(result);
+                var normalizedUrl = validation.NormalizedUri.AbsoluteUri;
+                var result = await GetOrAnalyzeAsync(normalizedUrl, ct).ConfigureAwait(false);
+                var firstItem = result.Items.FirstOrDefault();
+                var duplicate = await _historyRepo.FindDuplicateAsync(
+                    firstItem?.SourceUrl ?? normalizedUrl,
+                    firstItem?.Id,
+                    result.Platform.Id,
+                    ct).ConfigureAwait(false);
+
+                var payload = BuildAnalyzeResponse(result, normalizedUrl, duplicate);
                 await WriteJsonAsync(resp, 200, payload).ConfigureAwait(false);
                 return;
             }
@@ -228,7 +371,15 @@ public sealed class CompanionBridgeServer : IDisposable
                     return;
                 }
 
-                var analysis = await GetOrAnalyzeAsync(validation.NormalizedUri.AbsoluteUri, ct).ConfigureAwait(false);
+                var effectiveUrl = validation.NormalizedUri.AbsoluteUri;
+                if (body.SingleItemOnly == true)
+                {
+                    var singleUrl = MediaIdentityHelper.BuildSingleVideoUrlIfPlaylist(effectiveUrl);
+                    if (!string.IsNullOrWhiteSpace(singleUrl))
+                        effectiveUrl = singleUrl;
+                }
+
+                var analysis = await GetOrAnalyzeAsync(effectiveUrl, ct).ConfigureAwait(false);
                 var item = analysis.Items.FirstOrDefault()
                     ?? throw new InvalidOperationException("No downloadable media found for this URL.");
 
@@ -285,7 +436,7 @@ public sealed class CompanionBridgeServer : IDisposable
         }
     }
 
-    private static object BuildAnalyzeResponse(MediaAnalysisResult result)
+    private static object BuildAnalyzeResponse(MediaAnalysisResult result, string originalUrl, HistoryEntry? duplicate)
     {
         var item = result.Items.FirstOrDefault();
         var formats = item?.Formats ?? [];
@@ -331,20 +482,55 @@ public sealed class CompanionBridgeServer : IDisposable
             }
             : Array.Empty<object>();
 
+        var chapters = (item?.Chapters ?? [])
+            .Take(60)
+            .Select(c => new
+            {
+                title = c.Title,
+                startSec = c.StartSeconds,
+                endSec = c.EndSeconds,
+                startLabel = ByteFormatter.FormatTimestamp(c.StartSeconds)
+            })
+            .ToList();
+
+        var isLikelyPlaylist = result.IsCollection || MediaIdentityHelper.IsLikelyPlaylistUrl(originalUrl);
+        var singleVideoUrl = MediaIdentityHelper.BuildSingleVideoUrlIfPlaylist(originalUrl);
+
+        object? alreadyDownloaded = duplicate is not null
+            ? new
+            {
+                downloadedAtUtc = duplicate.DownloadedAtUtc,
+                formattedDate = duplicate.DownloadedAtUtc.ToLocalTime().ToString("dd/MM/yyyy"),
+                format = duplicate.Format,
+                resolution = duplicate.Resolution,
+                fileExists = !string.IsNullOrWhiteSpace(duplicate.FilePath) && File.Exists(duplicate.FilePath)
+            }
+            : null;
+
         return new
         {
             url = result.SourceUrl,
+            originalUrl,
+            singleVideoUrl,
             title = result.Title,
             author = result.Author,
             platform = result.Platform.DisplayName,
             duration = item?.Duration.HasValue == true ? ByteFormatter.FormatDuration(item.Duration) : null,
+            durationSeconds = item?.Duration?.TotalSeconds,
             thumbnailUrl = result.ThumbnailUrl,
+            hasThumbnail = !string.IsNullOrWhiteSpace(result.ThumbnailUrl) || !string.IsNullOrWhiteSpace(item?.ThumbnailUrl),
+            hasSubtitles = (item?.Subtitles.Count ?? 0) > 0 || result.Platform.SupportsSubtitles,
+            subtitleCount = item?.Subtitles.Count ?? 0,
             isCollection = result.IsCollection,
+            isLikelyPlaylist,
+            collectionKind = result.CollectionKind.ToString(),
             itemCount = result.Items.Count,
             supportsVideo = hasVideoFormats,
             supportsAudio = hasAudioFormats,
             videoResolutions = resolutions,
-            audioFormats = audioOptions
+            audioFormats = audioOptions,
+            chapters,
+            alreadyDownloaded
         };
     }
 
@@ -382,6 +568,24 @@ public sealed class CompanionBridgeServer : IDisposable
         var audioBitrate = Enum.TryParse<AudioBitrate>(body.AudioBitrate, ignoreCase: true, out var parsedAb)
             ? parsedAb
             : AudioBitrate.Kbps320;
+        var thumbFormat = Enum.TryParse<ThumbnailImageFormat>(body.ThumbnailFormat, ignoreCase: true, out var parsedTf)
+            ? parsedTf
+            : ThumbnailImageFormat.Jpg;
+        var subFormat = Enum.TryParse<SubtitleExportFormat>(body.SubtitleFormat, ignoreCase: true, out var parsedSf)
+            ? parsedSf
+            : SubtitleExportFormat.Srt;
+
+        double? clipStart = body.StartSec is >= 0 && !double.IsNaN(body.StartSec.Value) && !double.IsInfinity(body.StartSec.Value)
+            ? Math.Round(body.StartSec.Value, 2)
+            : null;
+        double? clipEnd = body.EndSec is > 0 && !double.IsNaN(body.EndSec.Value) && !double.IsInfinity(body.EndSec.Value)
+            ? Math.Round(body.EndSec.Value, 2)
+            : null;
+        if (clipStart.HasValue && clipEnd.HasValue && clipEnd.Value <= clipStart.Value)
+        {
+            clipStart = null;
+            clipEnd = null;
+        }
 
         if (mode == DownloadMode.QuickMp4)
         {
@@ -399,8 +603,17 @@ public sealed class CompanionBridgeServer : IDisposable
             preferRemuxOverRecode: settings.PreferRemuxOverRecode,
             item.Formats);
 
-        var useDirect = !string.IsNullOrWhiteSpace(item.DirectMediaUrl) &&
+        var useDirect = mode is not (DownloadMode.ThumbnailOnly or DownloadMode.SubtitlesOnly) &&
+                        !string.IsNullOrWhiteSpace(item.DirectMediaUrl) &&
                         (item.MediaKind is MediaKind.Image or MediaKind.Gif || item.Formats.Count == 0);
+
+        var formatLabel = mode switch
+        {
+            DownloadMode.ThumbnailOnly => thumbFormat.ToString().ToUpperInvariant(),
+            DownloadMode.SubtitlesOnly => subFormat.ToString().ToUpperInvariant(),
+            DownloadMode.AudioOnly => audioFmt.ToString().ToUpperInvariant(),
+            _ => container.ToString().ToUpperInvariant()
+        };
 
         return new DownloadRequest
         {
@@ -423,10 +636,14 @@ public sealed class CompanionBridgeServer : IDisposable
             AudioBitrate = audioBitrate,
             CodecPreference = VideoCodecPreference.Auto,
             DownloadSubtitles = settings.AutoDownloadSubtitles,
-            SubtitleLanguages = settings.SubtitleLanguages,
+            SubtitleLanguages = string.IsNullOrWhiteSpace(body.SubtitleLanguages) ? settings.SubtitleLanguages : body.SubtitleLanguages.Trim(),
             EmbedSubtitles = settings.EmbedSubtitles,
+            SubtitleFormat = subFormat,
             DownloadThumbnail = settings.DownloadThumbnail,
+            ThumbnailFormat = thumbFormat,
             PreserveMetadata = settings.PreserveMetadata,
+            ClipStartSeconds = clipStart,
+            ClipEndSeconds = clipEnd,
             OutputDirectory = settings.OutputDirectory,
             OrganizeByPlatform = settings.OrganizeByPlatform,
             FilenameTemplate = settings.FilenameTemplate,
@@ -437,7 +654,7 @@ public sealed class CompanionBridgeServer : IDisposable
             RequiresConversion = eval.RequiresReencode,
             EstimatedBytes = eval.EstimatedBytes,
             QualityLabel = eval.EffectiveQualityLabel,
-            FormatLabel = mode == DownloadMode.AudioOnly ? audioFmt.ToString().ToUpperInvariant() : container.ToString().ToUpperInvariant(),
+            FormatLabel = formatLabel,
             CodecLabel = eval.EffectiveCodecLabel
         };
     }
@@ -484,11 +701,19 @@ public sealed class CompanionBridgeServer : IDisposable
 
     private sealed record CompanionAnalyzeRequest(string? Url);
 
+    private sealed record CompanionJobActionRequest(string? JobId);
+
     private sealed record CompanionDownloadRequest(
         string? Url,
         string? Mode,
         string? VideoQuality,
         string? VideoContainer,
         string? AudioFormat,
-        string? AudioBitrate);
+        string? AudioBitrate,
+        double? StartSec,
+        double? EndSec,
+        string? ThumbnailFormat,
+        string? SubtitleFormat,
+        string? SubtitleLanguages,
+        bool? SingleItemOnly);
 }

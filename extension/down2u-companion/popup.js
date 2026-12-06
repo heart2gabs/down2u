@@ -3,6 +3,24 @@ const statusPill = document.getElementById("status-pill");
 const contentEl = document.getElementById("content");
 const toastEl = document.getElementById("toast");
 const toggleFloating = document.getElementById("toggle-floating");
+const siteToggleRow = document.getElementById("site-toggle-row");
+const toggleDisableSite = document.getElementById("toggle-disable-site");
+const toggleDisableSiteLabel = document.getElementById("toggle-disable-site-label");
+const queueSection = document.getElementById("queue-section");
+const queueCountEl = document.getElementById("queue-count");
+const queueListEl = document.getElementById("queue-list");
+const toggleShortcuts = document.getElementById("toggle-shortcuts");
+const scInBtn = document.getElementById("sc-in");
+const scOutBtn = document.getElementById("sc-out");
+const scDlBtn = document.getElementById("sc-dl");
+const scResetBtn = document.getElementById("sc-reset");
+
+const DEFAULT_SHORTCUTS = {
+  enabled: true,
+  markIn: "Alt+I",
+  markOut: "Alt+O",
+  downloadClip: "Alt+D"
+};
 
 const COMPATIBLE_DOMAINS = [
   "youtube.com", "youtu.be", "youtube-nocookie.com",
@@ -37,31 +55,119 @@ const COMPATIBLE_DOMAINS = [
 let activeTabMode = "video";
 let selectedContainer = "Mp4";
 let currentUrl = null;
+let currentHost = null;
 let analysisData = null;
 let toastTimer = null;
+let queueInterval = null;
+let disabledDomains = [];
+let shortcuts = { ...DEFAULT_SHORTCUTS };
+let recordingButton = null;
 
-function isCompatibleUrl(rawUrl) {
+function normalizedHost(rawUrl) {
   try {
     const parsed = new URL(rawUrl);
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
-    const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
-    return COMPATIBLE_DOMAINS.some((d) => host === d || host.endsWith("." + d));
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    return parsed.hostname.toLowerCase().replace(/^www\./, "");
   } catch {
-    return false;
+    return null;
   }
 }
 
-(async () => {
+function isCompatibleUrl(rawUrl) {
+  const host = normalizedHost(rawUrl);
+  if (!host) return false;
+  return COMPATIBLE_DOMAINS.some((d) => host === d || host.endsWith("." + d));
+}
+
+function renderShortcutButtons() {
+  toggleShortcuts.checked = shortcuts.enabled !== false;
+  scInBtn.textContent = shortcuts.markIn;
+  scOutBtn.textContent = shortcuts.markOut;
+  scDlBtn.textContent = shortcuts.downloadClip;
+}
+
+async function loadPrefs() {
   try {
-    const res = await ext.storage.local.get({ showFloatingButton: true });
+    const res = await ext.storage.local.get({
+      showFloatingButton: true,
+      disabledDomains: [],
+      shortcuts: DEFAULT_SHORTCUTS
+    });
     toggleFloating.checked = res?.showFloatingButton !== false;
+    disabledDomains = Array.isArray(res?.disabledDomains) ? res.disabledDomains : [];
+    shortcuts = { ...DEFAULT_SHORTCUTS, ...(res?.shortcuts || {}) };
+    renderShortcutButtons();
   } catch {
     toggleFloating.checked = true;
   }
-})();
+}
 
 toggleFloating.addEventListener("change", () => {
   ext.storage.local.set({ showFloatingButton: toggleFloating.checked });
+});
+
+toggleDisableSite.addEventListener("change", () => {
+  if (!currentHost) return;
+  if (toggleDisableSite.checked) {
+    if (!disabledDomains.includes(currentHost)) {
+      disabledDomains = [...disabledDomains, currentHost];
+    }
+  } else {
+    disabledDomains = disabledDomains.filter((d) => d !== currentHost);
+  }
+  ext.storage.local.set({ disabledDomains });
+});
+
+toggleShortcuts.addEventListener("change", () => {
+  shortcuts = { ...shortcuts, enabled: toggleShortcuts.checked };
+  ext.storage.local.set({ shortcuts });
+});
+
+for (const btn of [scInBtn, scOutBtn, scDlBtn]) {
+  btn.addEventListener("click", () => {
+    if (recordingButton) {
+      recordingButton.classList.remove("recording");
+      renderShortcutButtons();
+    }
+    recordingButton = btn;
+    btn.classList.add("recording");
+    btn.textContent = "Pressione...";
+  });
+}
+
+window.addEventListener("keydown", (e) => {
+  if (!recordingButton) return;
+  e.preventDefault();
+  e.stopPropagation();
+
+  if (e.key === "Escape") {
+    recordingButton.classList.remove("recording");
+    recordingButton = null;
+    renderShortcutButtons();
+    return;
+  }
+
+  if (["Control", "Alt", "Shift", "Meta"].includes(e.key)) return;
+  const parts = [];
+  if (e.ctrlKey) parts.push("Ctrl");
+  if (e.altKey) parts.push("Alt");
+  if (e.shiftKey) parts.push("Shift");
+  if (parts.length === 0) return; // Require at least one modifier key so normal typing never collides
+  const key = e.key.length === 1 ? e.key.toUpperCase() : e.key;
+  parts.push(key);
+
+  const field = recordingButton.dataset.key;
+  shortcuts = { ...shortcuts, [field]: parts.join("+") };
+  ext.storage.local.set({ shortcuts });
+  recordingButton.classList.remove("recording");
+  recordingButton = null;
+  renderShortcutButtons();
+});
+
+scResetBtn.addEventListener("click", () => {
+  shortcuts = { ...DEFAULT_SHORTCUTS };
+  ext.storage.local.set({ shortcuts });
+  renderShortcutButtons();
 });
 
 function showToast(msg, isError = false) {
@@ -114,10 +220,128 @@ async function sendDownload(payload) {
   const resp = await ext.runtime.sendMessage({ type: "DOWN2U_DOWNLOAD", payload });
   if (resp && resp.ok) {
     showToast("Enviado para o down2u ✓");
+    void refreshQueue();
   } else if (resp && resp.offline) {
     setOfflineUi();
   } else {
     showToast((resp && resp.error) || "Erro ao enviar download.", true);
+  }
+}
+
+function translateStatus(status) {
+  const map = {
+    Queued: "Na fila",
+    Analyzing: "Analisando",
+    Downloading: "Baixando",
+    Merging: "Mesclando",
+    Converting: "Convertendo",
+    Paused: "Pausado",
+    Completed: "Concluído",
+    Failed: "Erro",
+    Cancelled: "Cancelado"
+  };
+  return map[status] || status;
+}
+
+async function refreshQueue() {
+  const res = await ext.runtime.sendMessage({ type: "DOWN2U_QUEUE" });
+  if (!res || !res.ok || !res.data) {
+    return;
+  }
+
+  const items = Array.isArray(res.data.items) ? res.data.items.slice(0, 4) : [];
+  const activeCount = res.data.activeCount || 0;
+
+  if (items.length === 0) {
+    queueSection.classList.add("hidden");
+    return;
+  }
+
+  queueSection.classList.remove("hidden");
+  queueCountEl.textContent = activeCount > 0 ? `${activeCount} ativo(s)` : `${items.length} recente(s)`;
+  queueListEl.textContent = "";
+
+  for (const job of items) {
+    const row = document.createElement("div");
+    row.className = "queue-item";
+
+    const top = document.createElement("div");
+    top.className = "queue-item-top";
+    const title = document.createElement("div");
+    title.className = "queue-item-title";
+    title.textContent = job.title || job.fileName;
+    title.title = job.title || job.fileName;
+
+    const actions = document.createElement("div");
+    actions.className = "queue-item-actions";
+
+    if (job.canPause) {
+      const pauseBtn = document.createElement("button");
+      pauseBtn.className = "q-btn";
+      pauseBtn.textContent = "Pausar";
+      pauseBtn.addEventListener("click", async () => {
+        await ext.runtime.sendMessage({ type: "DOWN2U_JOB_ACTION", action: "pause", jobId: job.id });
+        void refreshQueue();
+      });
+      actions.appendChild(pauseBtn);
+    } else if (job.canResume) {
+      const resumeBtn = document.createElement("button");
+      resumeBtn.className = "q-btn";
+      resumeBtn.textContent = "Retomar";
+      resumeBtn.addEventListener("click", async () => {
+        await ext.runtime.sendMessage({ type: "DOWN2U_JOB_ACTION", action: "resume", jobId: job.id });
+        void refreshQueue();
+      });
+      actions.appendChild(resumeBtn);
+    }
+
+    if (job.status === "Completed" && job.canOpenFolder) {
+      const folderBtn = document.createElement("button");
+      folderBtn.className = "q-btn";
+      folderBtn.textContent = "Abrir pasta";
+      folderBtn.addEventListener("click", async () => {
+        await ext.runtime.sendMessage({ type: "DOWN2U_JOB_ACTION", action: "open-folder", jobId: job.id });
+      });
+      actions.appendChild(folderBtn);
+    }
+
+    top.append(title, actions);
+
+    const track = document.createElement("div");
+    track.className = "q-bar-track";
+    const fill = document.createElement("div");
+    fill.className = `q-bar-fill ${job.status === "Completed" ? "done" : job.status === "Failed" ? "err" : ""}`.trim();
+    const pct = Math.max(0, Math.min(100, Number(job.progressPercent) || 0));
+    fill.style.width = `${job.status === "Completed" ? 100 : pct}%`;
+    track.appendChild(fill);
+
+    const meta = document.createElement("div");
+    meta.className = "queue-item-meta";
+    const leftMeta = document.createElement("span");
+    leftMeta.textContent = `${translateStatus(job.status)} · ${job.format || ""}`.trim();
+    const rightMeta = document.createElement("span");
+    const telemetry = [];
+    if (job.status === "Downloading") telemetry.push(`${Math.round(pct)}%`);
+    if (job.speedText) telemetry.push(job.speedText);
+    if (job.etaText) telemetry.push(job.etaText);
+    rightMeta.textContent = telemetry.join(" · ") || (job.quality || "");
+    meta.append(leftMeta, rightMeta);
+
+    row.append(top, track, meta);
+    queueListEl.appendChild(row);
+  }
+}
+
+function startQueuePolling() {
+  stopQueuePolling();
+  void refreshQueue();
+  queueInterval = setInterval(refreshQueue, 1250);
+}
+
+function stopQueuePolling() {
+  if (queueInterval) {
+    clearInterval(queueInterval);
+    queueInterval = null;
   }
 }
 
@@ -137,6 +361,14 @@ function renderFormats() {
   badge.className = "badge";
   badge.textContent = d.platform || "Mídia";
   sub.appendChild(badge);
+  if (d.alreadyDownloaded) {
+    const dup = document.createElement("span");
+    dup.className = "badge-ok";
+    dup.textContent = d.alreadyDownloaded.formattedDate
+      ? `✓ Baixado em ${d.alreadyDownloaded.formattedDate}`
+      : "✓ Já baixado";
+    sub.appendChild(dup);
+  }
   if (d.duration) {
     const dur = document.createElement("span");
     dur.textContent = d.duration;
@@ -150,24 +382,62 @@ function renderFormats() {
   meta.append(t, sub);
   contentEl.appendChild(meta);
 
+  // Feature #15: Smart Playlist / Carousel detection
+  if ((d.isCollection && d.itemCount > 1) || d.isLikelyPlaylist) {
+    const banner = document.createElement("div");
+    banner.className = "playlist-banner";
+    const title = document.createElement("div");
+    title.className = "playlist-title";
+    const kind = d.collectionKind === "Carousel" ? "Carrossel" : "Playlist";
+    title.textContent = d.itemCount > 1
+      ? `${kind} detectada (${d.itemCount} itens)`
+      : `${kind} detectada nesta aba`;
+
+    const acts = document.createElement("div");
+    acts.className = "playlist-actions";
+
+    const oneBtn = document.createElement("button");
+    oneBtn.className = "btn btn-sec";
+    oneBtn.textContent = "Baixar só este";
+    oneBtn.addEventListener("click", () =>
+      sendDownload({
+        url: d.singleVideoUrl || currentUrl,
+        mode: "QuickMp4",
+        videoQuality: "Best",
+        videoContainer: "Mp4",
+        singleItemOnly: true
+      })
+    );
+
+    const openBtn = document.createElement("button");
+    openBtn.className = "btn btn-pri";
+    openBtn.textContent = "Abrir seleção no down2u";
+    openBtn.addEventListener("click", async () => {
+      const resp = await ext.runtime.sendMessage({ type: "DOWN2U_OPEN_ANALYZE", url: currentUrl });
+      if (resp && resp.ok) {
+        showToast("Abrindo seleção completa no down2u...");
+      } else {
+        showToast("Não foi possível abrir no down2u.", true);
+      }
+    });
+
+    acts.append(oneBtn, openBtn);
+    banner.append(title, acts);
+    contentEl.appendChild(banner);
+  }
+
   const tabs = document.createElement("div");
   tabs.className = "tabs";
-  const vTab = document.createElement("button");
-  vTab.className = `tab ${activeTabMode === "video" ? "active" : ""}`;
-  vTab.textContent = "Vídeo";
-  vTab.addEventListener("click", () => {
-    activeTabMode = "video";
-    renderFormats();
-  });
-
-  const aTab = document.createElement("button");
-  aTab.className = `tab ${activeTabMode === "audio" ? "active" : ""}`;
-  aTab.textContent = "Áudio";
-  aTab.addEventListener("click", () => {
-    activeTabMode = "audio";
-    renderFormats();
-  });
-  tabs.append(vTab, aTab);
+  for (const [id, label] of [["video", "Vídeo"], ["audio", "Áudio"], ["extras", "Extras"]]) {
+    const tb = document.createElement("button");
+    tb.className = `tab ${activeTabMode === id ? "active" : ""}`;
+    tb.textContent = label;
+    tb.addEventListener("click", () => {
+      activeTabMode = id;
+      renderFormats();
+    });
+    tabs.appendChild(tb);
+  }
   contentEl.appendChild(tabs);
 
   if (activeTabMode === "video") {
@@ -206,7 +476,8 @@ function renderFormats() {
         url: d.url || currentUrl,
         mode: "QuickMp4",
         videoQuality: "Best",
-        videoContainer: "Mp4"
+        videoContainer: "Mp4",
+        singleItemOnly: true
       })
     );
     list.appendChild(quick);
@@ -226,13 +497,14 @@ function renderFormats() {
           url: d.url || currentUrl,
           mode: "Video",
           videoQuality: r.preset,
-          videoContainer: selectedContainer
+          videoContainer: selectedContainer,
+          singleItemOnly: true
         })
       );
       list.appendChild(btn);
     }
     contentEl.appendChild(list);
-  } else {
+  } else if (activeTabMode === "audio") {
     const list = document.createElement("div");
     list.className = "list";
     for (const a of (d.audioFormats || [])) {
@@ -250,8 +522,35 @@ function renderFormats() {
           url: d.url || currentUrl,
           mode: "AudioOnly",
           audioFormat: a.format,
-          audioBitrate: a.bitrate
+          audioBitrate: a.bitrate,
+          singleItemOnly: true
         })
+      );
+      list.appendChild(btn);
+    }
+    contentEl.appendChild(list);
+  } else {
+    const list = document.createElement("div");
+    list.className = "list";
+    const extras = [
+      { label: "Miniatura em alta resolução", sub: "JPG", payload: { mode: "ThumbnailOnly", thumbnailFormat: "Jpg" } },
+      { label: "Miniatura sem compressão", sub: "PNG", payload: { mode: "ThumbnailOnly", thumbnailFormat: "Png" } },
+      { label: "Apenas legenda", sub: "SRT", payload: { mode: "SubtitlesOnly", subtitleFormat: "Srt" } },
+      { label: "Apenas legenda WebVTT", sub: "VTT", payload: { mode: "SubtitlesOnly", subtitleFormat: "Vtt" } },
+      { label: "Transcrição limpa (sem timestamps)", sub: "TXT", payload: { mode: "SubtitlesOnly", subtitleFormat: "Txt" } }
+    ];
+    for (const ex of extras) {
+      const btn = document.createElement("button");
+      btn.className = "option-btn";
+      const m = document.createElement("span");
+      m.className = "option-main";
+      m.textContent = ex.label;
+      const s = document.createElement("span");
+      s.className = "option-sub";
+      s.textContent = ex.sub;
+      btn.append(m, s);
+      btn.addEventListener("click", () =>
+        sendDownload({ url: d.url || currentUrl, singleItemOnly: true, ...ex.payload })
       );
       list.appendChild(btn);
     }
@@ -260,6 +559,8 @@ function renderFormats() {
 }
 
 function setOfflineUi() {
+  stopQueuePolling();
+  queueSection.classList.add("hidden");
   statusPill.className = "status-pill offline";
   statusPill.textContent = "Offline";
   renderState("Abra o down2u no computador para analisar e baixar vídeos diretamente do navegador.", [
@@ -294,6 +595,7 @@ async function analyzeActiveUrl() {
 }
 
 async function init(forceAnalyze = false) {
+  await loadPrefs();
   renderLoading("Conectando ao down2u...");
   const ping = await ext.runtime.sendMessage({ type: "DOWN2U_PING" });
   if (!ping || !ping.online) {
@@ -302,10 +604,21 @@ async function init(forceAnalyze = false) {
   }
 
   statusPill.className = "status-pill online";
-  statusPill.textContent = `v${ping.version || "1.1.1"} · Ativo`;
+  statusPill.textContent = `v${ping.version || "2.0.0"} · Ativo`;
+  startQueuePolling();
 
   const [tab] = await ext.tabs.query({ active: true, currentWindow: true });
   currentUrl = tab?.url || "";
+  currentHost = normalizedHost(currentUrl);
+
+  if (currentHost) {
+    siteToggleRow.classList.remove("hidden");
+    toggleDisableSiteLabel.textContent = `Desativar só em ${currentHost}`;
+    toggleDisableSite.checked = disabledDomains.includes(currentHost);
+  } else {
+    siteToggleRow.classList.add("hidden");
+  }
+
   if (!/^https?:\/\//i.test(currentUrl)) {
     renderState("Abra um site de vídeo compatível (YouTube, TikTok, Instagram, X, Vimeo, Twitch, etc.) para baixar.");
     return;
@@ -321,4 +634,5 @@ async function init(forceAnalyze = false) {
   await analyzeActiveUrl();
 }
 
+window.addEventListener("unload", stopQueuePolling);
 init(false);

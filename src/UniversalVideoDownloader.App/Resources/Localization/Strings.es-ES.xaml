@@ -7,6 +7,7 @@
     <sys:String x:Key="Nav_Home">Inicio</sys:String>
     <sys:String x:Key="Nav_Downloads">Descargas</sys:String>
     <sys:String x:Key="Nav_History">Historial</sys:String>
+    <sys:String x:Key="Nav_Converter">Conversor</sys:String>
     <sys:String x:Key="Nav_Settings">Configuración</sys:String>
 
     <sys:String x:Key="Home_Title">Nueva descarga</sys:String>
@@ -30,7 +31,8 @@
     <sys:String x:Key="Home_ViewPlatforms">Ver compatibilidad</sys:String>
     <sys:String x:Key="Home_PlatformsDialogTitle">Compatibilidad de plataformas</sys:String>
     <sys:String x:Key="Home_PlatformsDialogSubtitle">Solo contenido público o autorizado. No omite DRM ni controles de acceso.</sys:String>
-    <sys:String x:Key="Home_DropHint">Suelta el enlace aquí para analizar</sys:String>
+    <sys:String x:Key="Home_DropHint">Suelta enlaces o archivos de video/audio aquí</sys:String>
+    <sys:String x:Key="Home_DropMediaHint">Suelta archivos locales para abrir en el Conversor</sys:String>
 
     <sys:String x:Key="Preview_ModeQuick">Rápido (MP4)</sys:String>
     <sys:String x:Key="Preview_ModeVideo">Video</sys:String>
@@ -59,6 +61,57 @@
     <sys:String x:Key="Preview_RecodeWarning">Esta combinación requiere conversión con FFmpeg. La resolución original no se ampliará artificialmente.</sys:String>
     <sys:String x:Key="Preview_QuickNote">Prioriza MP4 (H.264 + AAC) para máxima compatibilidad con editores y redes sociales.</sys:String>
     <sys:String x:Key="Preview_QualityBest">Mejor disponible</sys:String>
+    <sys:String x:Key="Preview_ClipToggle">Recortar fragmento</sys:String>
+    <sys:String x:Key="Preview_ClipStart">Inicio</sys:String>
+    <sys:String x:Key="Preview_ClipEnd">Fin</sys:String>
+    <sys:String x:Key="Preview_ClipClear">Limpiar recorte</sys:String>
+    <sys:String x:Key="Preview_ClipHint">Formato HH:MM:SS o MM:SS — descarga solo el fragmento elegido con FFmpeg.</sys:String>
+    <sys:String x:Key="Preview_ClipInvalid">El tiempo final debe ser mayor que el inicial.</sys:String>
+    <sys:String x:Key="Preview_ChaptersTitle">Capítulos ({0})</sys:String>
+    <sys:String x:Key="Preview_QuickExtras">Acciones rápidas:</sys:String>
+    <sys:String x:Key="Preview_ThumbnailOnly">Solo miniatura</sys:String>
+    <sys:String x:Key="Preview_SubtitlesOnly">Solo subtítulos</sys:String>
+    <sys:String x:Key="Preview_DuplicateBanner">Ya descargado el {0}</sys:String>
+    <sys:String x:Key="Preview_SkipDuplicates">Omitir ya descargados ({0})</sys:String>
+    <sys:String x:Key="Preview_AlreadyDownloadedTag">Descargado</sys:String>
+    <sys:String x:Key="DragOut_Tooltip">Arrastra a Premiere, DaVinci, CapCut, Explorador o WhatsApp</sys:String>
+
+    <sys:String x:Key="Downloads_PostQueueLabel">Al finalizar:</sys:String>
+    <sys:String x:Key="PostQueue_None">Nada</sys:String>
+    <sys:String x:Key="PostQueue_OpenFolder">Abrir carpeta</sys:String>
+    <sys:String x:Key="PostQueue_SleepPc">Suspender PC</sys:String>
+    <sys:String x:Key="PostQueue_ShutdownPc">Apagar PC</sys:String>
+    <sys:String x:Key="PowerModal_SleepTitle">¿Suspender el equipo?</sys:String>
+    <sys:String x:Key="PowerModal_ShutdownTitle">¿Apagar el equipo?</sys:String>
+    <sys:String x:Key="PowerModal_SleepDesc">Todas las descargas finalizaron. El equipo se suspenderá automáticamente en {0}s.</sys:String>
+    <sys:String x:Key="PowerModal_ShutdownDesc">Todas las descargas finalizaron. El equipo se apagará automáticamente en {0}s.</sys:String>
+    <sys:String x:Key="PowerModal_ExecuteNow">Ejecutar ahora</sys:String>
+
+    <sys:String x:Key="Converter_Title">Conversor local</sys:String>
+    <sys:String x:Key="Converter_Subtitle">Comprime, convierte o remultiplexa videos y audios locales 100% sin conexión con FFmpeg.</sys:String>
+    <sys:String x:Key="Converter_DropTitle">Arrastra videos o audios aquí</sys:String>
+    <sys:String x:Key="Converter_DropSubtitle">MP4, MKV, MOV, WebM, AVI, MP3, WAV, FLAC y más — o haz clic para elegir archivos.</sys:String>
+    <sys:String x:Key="Converter_AddFiles">Elegir archivos</sys:String>
+    <sys:String x:Key="Converter_PresetLabel">Preajuste</sys:String>
+    <sys:String x:Key="Converter_PresetDiscord">Discord (&lt; 10 MB)</sys:String>
+    <sys:String x:Key="Converter_PresetWhatsApp">WhatsApp (&lt; 25 MB)</sys:String>
+    <sys:String x:Key="Converter_PresetCustom">Tamaño objetivo (MB)</sys:String>
+    <sys:String x:Key="Converter_PresetRemux">Remux → MP4 (sin pérdida)</sys:String>
+    <sys:String x:Key="Converter_PresetExtractAudio">Extraer audio</sys:String>
+    <sys:String x:Key="Converter_PresetMute">Quitar audio (silencio)</sys:String>
+    <sys:String x:Key="Converter_PresetGif">GIF animado</sys:String>
+    <sys:String x:Key="Converter_PresetWebP">WebP animado</sys:String>
+    <sys:String x:Key="Converter_TargetSizeMb">Tamaño objetivo (MB)</sys:String>
+    <sys:String x:Key="Converter_AnimatedFps">FPS</sys:String>
+    <sys:String x:Key="Converter_AnimatedWidth">Ancho máx. (px)</sys:String>
+    <sys:String x:Key="Converter_SameFolder">Guardar en la misma carpeta del archivo original</sys:String>
+    <sys:String x:Key="Converter_StartAll">Convertir ({0})</sys:String>
+    <sys:String x:Key="Converter_Cancel">Cancelar</sys:String>
+    <sys:String x:Key="Converter_ClearList">Limpiar lista</sys:String>
+    <sys:String x:Key="Converter_EmptyHint">Añade uno o más archivos arriba (o arrástralos a la ventana) para comenzar.</sys:String>
+    <sys:String x:Key="Converter_Ready">Listo</sys:String>
+    <sys:String x:Key="Converter_Processing">Procesando...</sys:String>
+    <sys:String x:Key="Converter_Done">Completado</sys:String>
 
     <sys:String x:Key="Downloads_Title">Descargas</sys:String>
     <sys:String x:Key="Downloads_SearchPlaceholder">Filtrar descargas...</sys:String>
@@ -228,6 +281,7 @@
     <sys:String x:Key="Error_MissingFfmpeg">FFmpeg y FFprobe verificados no se encontraron juntos. Instálalos en Configuración &gt; Avanzado.</sys:String>
     <sys:String x:Key="Error_RateLimited">La plataforma limitó temporalmente las solicitudes. Espera un momento e inténtalo de nuevo.</sys:String>
     <sys:String x:Key="Error_QualityUnavailable">La calidad o formato seleccionado no está disponible para este contenido.</sys:String>
+    <sys:String x:Key="Error_NoSubtitlesAvailable">No se encontraron subtítulos ni subtítulos automáticos para los idiomas configurados.</sys:String>
     <sys:String x:Key="Error_Interrupted">La descarga fue interrumpida antes de completarse.</sys:String>
     <sys:String x:Key="Error_Unknown">No se pudo completar la operación. Revisa los detalles técnicos.</sys:String>
 </ResourceDictionary>

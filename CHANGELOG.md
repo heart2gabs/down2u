@@ -4,6 +4,28 @@ All notable changes to **down2u** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0] - 2026-12-06
+
+### Added — Desktop App (`down2u` v2.0)
+- **Clip / Trim & Chapters**: Added start/end timestamp selectors (`HH:MM:SS` / `MM:SS`) and clickable chapter chips on the analysis preview card, powered by `yt-dlp --download-sections` + `--force-keyframes-at-cuts` (plus local FFmpeg trim support for direct HTTP streams).
+- **Native Drag-Out to Video Editors & Explorer (`FileDragOutHelper`)**: Drag any completed file from **Downloads**, **Recent downloads**, **History**, or **Converter** directly into Premiere Pro, DaVinci Resolve, After Effects, CapCut, File Explorer, or WhatsApp via `DragDrop.DoDragDrop` (`DataFormats.FileDrop`).
+- **Thumbnail-Only & Subtitles-Only Quick Actions**: One-click actions in the preview card to save only the full-resolution thumbnail (`JPG`/`PNG`) or only subtitles (`.srt`, `.vtt`, or timestamp-free clean `.txt` via `SubtitleCleaner`).
+- **Offline Local FFmpeg Converter & Compressor (`ConverterView` / `LocalMediaConverterService`)**: New dedicated **Converter** tab (`Ctrl+K`) and global window drag-and-drop for local video/audio files: compress to Discord (`< 10 MB`), WhatsApp (`< 25 MB`), or custom MB target size, lossless remux to `.mp4`, extract audio, strip audio (mute), or convert to animated GIF / WebP — strictly offline with `-protocol_whitelist file,pipe` and GPU-with-CPU-fallback encoding.
+- **SQLite Duplicate Detection (`MediaIdentityHelper` + `SqliteHistoryRepository`)**: Automatically normalizes URLs & extracts canonical platform media IDs (safe idempotent `MediaId`/`NormalizedUrl` column migration), showing a discreet *"Já baixado em DD/MM/YYYY"* banner with **Open file** / **Open folder** actions on single links and a **Skip already downloaded** filter + per-item badges on playlists/carousels.
+- **Post-Queue Completion Actions**: Added optional selector in **Downloads** (*Do nothing*, *Open folder*, *Sleep PC*, *Shut down PC*) with a cancellable 30-second countdown modal before putting the PC to sleep (`powrprof.dll`) or shutting down (`shutdown.exe`).
+- **Official `winget` Package Manifests & Release Automation**: Added WinGet 1.6 manifests (`installer/winget/manifests/h/heart2gabs/down2u/2.0.0/`) for `winget install heart2gabs.down2u` and automated PR submission via `winget-releaser` in `.github/workflows/release.yml`.
+- **Windows 11 Snap Layouts on Custom Maximize Button**: Added pre-WindowChrome `WndProc` hook in `MainWindow` returning `HTMAXBUTTON` (9) over the custom rounded Maximize button with synchronized pill hover/press animations (`CaptionButtonState`).
+
+### Added — Companion Extension (`down2u Companion` v2.0 — Edge, Chromium & Firefox)
+- **Live Player In / Out Clipping**: Capture start/end timestamps from the active `<video>` element (or pick chapters) inside the floating popover and send only that clip to `down2u`.
+- **Live Queue Progress in Popup + Toolbar Badge**: Real-time download progress bars inside the popup with **Pause**, **Resume**, and **Open folder** actions, plus a live active-downloads badge counter on the extension icon (`GET /api/queue`, `POST /api/job/*`).
+- **Customizable Browser Keyboard Shortcuts**: `Alt+I` (mark start), `Alt+O` (mark end), and `Alt+D` (download clip), configurable in the popup and strictly ignored inside text inputs/editable fields.
+- **"✓ Baixado" Duplicate Badge on Page**: Queries local SQLite history via `POST /api/history/check` and displays a discreet `✓ Baixado` badge on the floating button and popover when already saved.
+- **Thumbnail-Only & Subtitles-Only Extras**: New **Extras** tab (`JPG`, `PNG`, `SRT`, `VTT`, clean `TXT`) in both the floating popover and toolbar popup, plus right-click context menu shortcuts.
+- **Draggable Floating Button + Disable Per Site**: Drag the floating pill anywhere on screen (position persisted locally) and disable on specific domains via popup toggle or popover footer.
+- **Smart Playlist / Carousel Detection**: Detects playlists and multi-media posts, offering **Baixar só este** or **Abrir seleção no down2u** (`POST /api/open-analyze`).
+- **Zero Extra Permissions**: Preserves lean store permissions (`activeTab`, `storage`, `contextMenus`, `http://127.0.0.1:47291/*`).
+
 ## [1.1.5] - 2026-12-04
 
 ### Fixed

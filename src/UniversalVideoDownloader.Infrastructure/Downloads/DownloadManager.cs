@@ -118,12 +118,32 @@ public sealed class DownloadManager : IDownloadManager
             request.MediaId,
             request.UploadDate);
 
+        if (request.HasClipRange && request.Mode is DownloadMode.QuickMp4 or DownloadMode.Video or DownloadMode.AudioOnly)
+        {
+            var clipTag = ByteFormatter.FormatClipFilenameTag(request.ClipStartSeconds, request.ClipEndSeconds);
+            baseName = FilenameSanitizer.SanitizeSegment($"{baseName} [{clipTag}]", baseName, 150);
+        }
+
         var targetDir = FilenameSanitizer.ResolveTargetDirectory(
             request.OutputDirectory,
             request.OrganizeByPlatform,
             request.PlatformName);
 
         var localThumb = await _thumbnailCache.GetOrDownloadAsync(request.ThumbnailUrl, cancellationToken).ConfigureAwait(false);
+
+        var qualityLabel = request.Mode switch
+        {
+            DownloadMode.ThumbnailOnly => "Thumbnail",
+            DownloadMode.SubtitlesOnly => "Subtitles",
+            _ => string.IsNullOrWhiteSpace(request.QualityLabel) ? "Best" : request.QualityLabel
+        };
+
+        if (request.HasClipRange && request.Mode is DownloadMode.QuickMp4 or DownloadMode.Video or DownloadMode.AudioOnly)
+        {
+            var fromLbl = ByteFormatter.FormatTimestamp(request.ClipStartSeconds ?? 0);
+            var toLbl = request.ClipEndSeconds.HasValue ? ByteFormatter.FormatTimestamp(request.ClipEndSeconds.Value) : "end";
+            qualityLabel = $"{qualityLabel} · {fromLbl}–{toLbl}";
+        }
 
         var job = new DownloadJob
         {
@@ -136,7 +156,7 @@ public sealed class DownloadManager : IDownloadManager
             LocalThumbnailPath = localThumb,
             FileName = $"{baseName}.{ext}",
             OutputFilePath = Path.Combine(targetDir, $"{baseName}.{ext}"),
-            QualityLabel = string.IsNullOrWhiteSpace(request.QualityLabel) ? "Best" : request.QualityLabel,
+            QualityLabel = qualityLabel,
             FormatLabel = string.IsNullOrWhiteSpace(request.FormatLabel) ? ext.ToUpperInvariant() : request.FormatLabel,
             CodecLabel = request.CodecLabel,
             Status = DownloadStatus.Queued,
@@ -410,7 +430,15 @@ public sealed class DownloadManager : IDownloadManager
             await PersistAndNotifyAsync(job).ConfigureAwait(false);
 
             string finalFilePath;
-            if (!string.IsNullOrWhiteSpace(request.DirectMediaUrl))
+            if (request.Mode == DownloadMode.ThumbnailOnly)
+            {
+                finalFilePath = await ExecuteThumbnailOnlyDownloadAsync(job, request, resolvedPath, control.Cts.Token).ConfigureAwait(false);
+            }
+            else if (request.Mode == DownloadMode.SubtitlesOnly)
+            {
+                finalFilePath = await ExecuteSubtitlesOnlyDownloadAsync(job, request, resolvedPath, control.Cts.Token).ConfigureAwait(false);
+            }
+            else if (!string.IsNullOrWhiteSpace(request.DirectMediaUrl))
             {
                 finalFilePath = await ExecuteDirectHttpDownloadAsync(job, request, resolvedPath, control.Cts.Token).ConfigureAwait(false);
             }
@@ -439,6 +467,7 @@ public sealed class DownloadManager : IDownloadManager
             await _historyRepo.AddAsync(new HistoryEntry
             {
                 Url = job.Url,
+                MediaId = request.MediaId,
                 Title = job.Title,
                 Author = job.Author,
                 PlatformId = job.PlatformId,
@@ -753,11 +782,12 @@ public sealed class DownloadManager : IDownloadManager
         await output.FlushAsync(cancellationToken).ConfigureAwait(false);
         output.Close();
 
-        // If user requested Audio extraction or format conversion on a direct video (e.g. Threads/Kwai MP4 -> MP3), run FFmpeg
+        // If user requested Audio extraction, format conversion, or clip trim on a direct video, run FFmpeg locally
         var sourceExt = (request.DirectMediaExtension ?? "mp4").TrimStart('.').ToLowerInvariant();
         var targetExt = Path.GetExtension(plannedOutputPath).TrimStart('.').ToLowerInvariant();
 
         if (request.Mode == DownloadMode.AudioOnly ||
+            request.HasClipRange ||
             (request.Mode == DownloadMode.Video && !string.Equals(sourceExt, targetExt, StringComparison.OrdinalIgnoreCase)))
         {
             var ffmpegPath = _dependencies.ResolveToolPath("ffmpeg.exe");
@@ -771,9 +801,28 @@ public sealed class DownloadManager : IDownloadManager
                 var ffArgs = new List<string>
                 {
                     "-y", "-hide_banner", "-loglevel", "error",
-                    "-protocol_whitelist", "file,pipe",
-                    "-i", partPath
+                    "-protocol_whitelist", "file,pipe"
                 };
+
+                if (request.ClipStartSeconds is > 0)
+                {
+                    ffArgs.Add("-ss");
+                    ffArgs.Add(ByteFormatter.FormatYtDlpSectionTime(request.ClipStartSeconds.Value));
+                }
+
+                ffArgs.Add("-i");
+                ffArgs.Add(partPath);
+
+                if (request.ClipEndSeconds.HasValue)
+                {
+                    var dur = request.ClipEndSeconds.Value - Math.Max(0, request.ClipStartSeconds ?? 0);
+                    if (dur > 0)
+                    {
+                        ffArgs.Add("-t");
+                        ffArgs.Add(dur.ToString("0.###", CultureInfo.InvariantCulture));
+                    }
+                }
+
                 if (request.Mode == DownloadMode.AudioOnly)
                 {
                     ffArgs.Add("-vn");
@@ -782,6 +831,10 @@ public sealed class DownloadManager : IDownloadManager
                         ffArgs.Add("-b:a");
                         ffArgs.Add($"{(int)request.AudioBitrate}k");
                     }
+                }
+                else if (request.HasClipRange)
+                {
+                    ffArgs.AddRange(["-c:v", "libx264", "-preset", "fast", "-crf", "20", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"]);
                 }
                 else
                 {
@@ -803,6 +856,240 @@ public sealed class DownloadManager : IDownloadManager
 
         File.Move(partPath, plannedOutputPath, overwrite: true);
         return plannedOutputPath;
+    }
+
+    private async Task<string> ExecuteThumbnailOnlyDownloadAsync(
+        DownloadJob job,
+        DownloadRequest request,
+        string plannedOutputPath,
+        CancellationToken cancellationToken)
+    {
+        var partPath = plannedOutputPath + ".part";
+        var wantPng = request.ThumbnailFormat == ThumbnailImageFormat.Png;
+
+        // 1. Fast path: fetch direct thumbnail URL via hardened PublicNetworkAddress HttpClient
+        if (!string.IsNullOrWhiteSpace(request.ThumbnailUrl) && UrlValidator.Validate(request.ThumbnailUrl).IsValid)
+        {
+            try
+            {
+                using var req = new HttpRequestMessage(HttpMethod.Get, request.ThumbnailUrl);
+                req.Headers.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36");
+                using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+                if (resp.IsSuccessStatusCode)
+                {
+                    var bytes = await resp.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
+                    if (bytes.Length >= 32)
+                    {
+                        await File.WriteAllBytesAsync(partPath, bytes, cancellationToken).ConfigureAwait(false);
+                        job.DownloadedBytes = bytes.Length;
+                        job.TotalBytes = bytes.Length;
+                        job.ProgressPercent = 70;
+                        JobUpdated?.Invoke(this, job);
+
+                        var isPng = bytes.Length >= 8 && bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47;
+                        var isJpg = bytes.Length >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF;
+
+                        if ((wantPng && isPng) || (!wantPng && isJpg))
+                        {
+                            File.Move(partPath, plannedOutputPath, overwrite: true);
+                            return plannedOutputPath;
+                        }
+
+                        var ffmpegPath = _dependencies.ResolveToolPath("ffmpeg.exe");
+                        if (File.Exists(ffmpegPath))
+                        {
+                            job.Status = DownloadStatus.Converting;
+                            JobUpdated?.Invoke(this, job);
+
+                            var ffArgs = new List<string>
+                            {
+                                "-y", "-hide_banner", "-loglevel", "error",
+                                "-protocol_whitelist", "file,pipe",
+                                "-i", partPath,
+                                "-frames:v", "1"
+                            };
+                            if (!wantPng)
+                            {
+                                ffArgs.AddRange(["-q:v", "2"]);
+                            }
+                            ffArgs.Add(plannedOutputPath);
+
+                            var conv = await _runner.RunBufferedAsync(ffmpegPath, ffArgs, cancellationToken: cancellationToken).ConfigureAwait(false);
+                            if (conv.ExitCode == 0 && File.Exists(plannedOutputPath))
+                            {
+                                try { File.Delete(partPath); } catch { }
+                                return plannedOutputPath;
+                            }
+                        }
+                    }
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logger.Warn("DownloadManager", $"Direct thumbnail fetch fallback to yt-dlp: {ex.Message}");
+            }
+            finally
+            {
+                if (File.Exists(partPath))
+                    try { File.Delete(partPath); } catch { }
+            }
+        }
+
+        // 2. Fallback: yt-dlp --skip-download --write-thumbnail --convert-thumbnails
+        var ytDlpPath = _dependencies.ResolveToolPath("yt-dlp.exe");
+        if (!File.Exists(ytDlpPath))
+        {
+            throw new DownloadFailureException(new ClassifiedError(
+                DownloadErrorKind.OutdatedDependencies,
+                "Error_MissingYtDlp",
+                "yt-dlp executable was not found."));
+        }
+
+        var ffmpegBin = _dependencies.ResolveToolPath("ffmpeg.exe");
+        var ffprobeBin = _dependencies.ResolveToolPath("ffprobe.exe");
+        var ffmpegDir = (File.Exists(ffmpegBin) && File.Exists(ffprobeBin) &&
+                         string.Equals(Path.GetDirectoryName(ffmpegBin), Path.GetDirectoryName(ffprobeBin), StringComparison.OrdinalIgnoreCase))
+            ? Path.GetDirectoryName(ffmpegBin)
+            : null;
+
+        var workDir = Path.Combine(Path.GetDirectoryName(plannedOutputPath)!, $".d2u_thumb_{job.Id[..8]}");
+        Directory.CreateDirectory(workDir);
+        try
+        {
+            var args = YtDlpArgumentBuilder.BuildArguments(
+                request,
+                Path.Combine(workDir, "thumb"),
+                ffmpegDir,
+                hwCaps: null,
+                _settingsService.Current.ConversionPreset,
+                preferRemuxOverRecode: true);
+
+            var res = await _runner.RunBufferedAsync(ytDlpPath, args, cancellationToken: cancellationToken).ConfigureAwait(false);
+            if (res.ExitCode != 0)
+                throw new DownloadFailureException(ErrorClassifier.Classify(res.StandardError));
+
+            var targetExt = wantPng ? ".png" : ".jpg";
+            var produced = Directory.GetFiles(workDir, "thumb.*")
+                .OrderByDescending(f => f.EndsWith(targetExt, StringComparison.OrdinalIgnoreCase))
+                .ThenByDescending(f => new FileInfo(f).Length)
+                .FirstOrDefault();
+
+            if (string.IsNullOrWhiteSpace(produced) || !File.Exists(produced))
+            {
+                throw new DownloadFailureException(new ClassifiedError(
+                    DownloadErrorKind.MediaUnavailable,
+                    "Error_MediaUnavailable",
+                    "No thumbnail file was produced by extractor."));
+            }
+
+            var finalTarget = produced.EndsWith(targetExt, StringComparison.OrdinalIgnoreCase)
+                ? plannedOutputPath
+                : Path.ChangeExtension(plannedOutputPath, Path.GetExtension(produced));
+
+            File.Move(produced, finalTarget, overwrite: true);
+            return finalTarget;
+        }
+        finally
+        {
+            try { Directory.Delete(workDir, recursive: true); } catch { }
+        }
+    }
+
+    private async Task<string> ExecuteSubtitlesOnlyDownloadAsync(
+        DownloadJob job,
+        DownloadRequest request,
+        string plannedOutputPath,
+        CancellationToken cancellationToken)
+    {
+        var ytDlpPath = _dependencies.ResolveToolPath("yt-dlp.exe");
+        if (!File.Exists(ytDlpPath))
+        {
+            throw new DownloadFailureException(new ClassifiedError(
+                DownloadErrorKind.OutdatedDependencies,
+                "Error_MissingYtDlp",
+                "yt-dlp executable was not found."));
+        }
+
+        var ffmpegBin = _dependencies.ResolveToolPath("ffmpeg.exe");
+        var ffprobeBin = _dependencies.ResolveToolPath("ffprobe.exe");
+        var ffmpegDir = (File.Exists(ffmpegBin) && File.Exists(ffprobeBin) &&
+                         string.Equals(Path.GetDirectoryName(ffmpegBin), Path.GetDirectoryName(ffprobeBin), StringComparison.OrdinalIgnoreCase))
+            ? Path.GetDirectoryName(ffmpegBin)
+            : null;
+
+        var workDir = Path.Combine(Path.GetDirectoryName(plannedOutputPath)!, $".d2u_sub_{job.Id[..8]}");
+        Directory.CreateDirectory(workDir);
+        try
+        {
+            job.Status = DownloadStatus.Downloading;
+            job.ProgressPercent = 25;
+            JobUpdated?.Invoke(this, job);
+
+            var args = YtDlpArgumentBuilder.BuildArguments(
+                request,
+                Path.Combine(workDir, "subtitle"),
+                ffmpegDir,
+                hwCaps: null,
+                _settingsService.Current.ConversionPreset,
+                preferRemuxOverRecode: true);
+
+            var res = await _runner.RunBufferedAsync(ytDlpPath, args, cancellationToken: cancellationToken).ConfigureAwait(false);
+            if (res.ExitCode != 0)
+                throw new DownloadFailureException(ErrorClassifier.Classify(res.StandardError));
+
+            var subFiles = Directory.GetFiles(workDir, "subtitle.*")
+                .Where(f => f.EndsWith(".srt", StringComparison.OrdinalIgnoreCase) ||
+                            f.EndsWith(".vtt", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+
+            if (subFiles.Count == 0)
+            {
+                throw new DownloadFailureException(new ClassifiedError(
+                    DownloadErrorKind.NoSubtitlesAvailable,
+                    "Error_NoSubtitlesAvailable",
+                    "No subtitles or automatic captions were available for the requested languages."));
+            }
+
+            // Pick best matching file following user's preferred language order (e.g., pt,en,es)
+            var preferredLangs = (request.SubtitleLanguages ?? "pt,en,es")
+                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+            string? chosen = null;
+            foreach (var lang in preferredLangs)
+            {
+                chosen = subFiles.FirstOrDefault(f =>
+                {
+                    var name = Path.GetFileNameWithoutExtension(f);
+                    return name.EndsWith($".{lang}", StringComparison.OrdinalIgnoreCase) ||
+                           name.Contains($".{lang}-", StringComparison.OrdinalIgnoreCase);
+                });
+                if (chosen is not null) break;
+            }
+            chosen ??= subFiles.OrderByDescending(f => new FileInfo(f).Length).First();
+
+            if (request.SubtitleFormat == SubtitleExportFormat.Txt)
+            {
+                job.Status = DownloadStatus.Converting;
+                job.ProgressPercent = 85;
+                JobUpdated?.Invoke(this, job);
+
+                var rawSub = await File.ReadAllTextAsync(chosen, Encoding.UTF8, cancellationToken).ConfigureAwait(false);
+                var cleanText = SubtitleCleaner.ConvertToPlainText(rawSub);
+                await File.WriteAllTextAsync(plannedOutputPath, cleanText, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), cancellationToken).ConfigureAwait(false);
+                return plannedOutputPath;
+            }
+
+            File.Move(chosen, plannedOutputPath, overwrite: true);
+            return plannedOutputPath;
+        }
+        finally
+        {
+            try { Directory.Delete(workDir, recursive: true); } catch { }
+        }
     }
 
     private void HandleYtDlpOutputLine(DownloadJob job, string line, Stopwatch lastUiNotify, ref string? detectedFinalPath)
@@ -927,6 +1214,10 @@ public sealed class DownloadManager : IDownloadManager
 
     private static string ResolveExpectedExtension(DownloadRequest request)
     {
+        if (request.Mode == DownloadMode.ThumbnailOnly)
+            return request.ThumbnailFormat == ThumbnailImageFormat.Png ? "png" : "jpg";
+        if (request.Mode == DownloadMode.SubtitlesOnly)
+            return request.SubtitleFormat.ToString().ToLowerInvariant();
         if (request.Mode == DownloadMode.AudioOnly)
             return request.AudioFormat.ToString().ToLowerInvariant();
         if (request.Mode == DownloadMode.ImageOrCarousel)

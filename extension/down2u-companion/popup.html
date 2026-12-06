@@ -26,6 +26,15 @@
       </div>
     </main>
 
+    <!-- Feature #10: Live Downloads Queue Section -->
+    <section id="queue-section" class="queue-section hidden">
+      <div class="queue-header">
+        <span class="queue-title">Fila ao vivo</span>
+        <span id="queue-count" class="queue-count">0 ativos</span>
+      </div>
+      <div id="queue-list" class="queue-list"></div>
+    </section>
+
     <div id="toast" class="toast"></div>
 
     <footer class="footer">
@@ -33,6 +42,36 @@
         <input type="checkbox" id="toggle-floating" checked />
         <span>Mostrar botão flutuante nos vídeos</span>
       </label>
+
+      <!-- Feature #14: Disable only on current domain -->
+      <label id="site-toggle-row" class="toggle-row hidden">
+        <input type="checkbox" id="toggle-disable-site" />
+        <span id="toggle-disable-site-label">Desativar só neste site</span>
+      </label>
+
+      <!-- Feature #11: Configurable Keyboard Shortcuts -->
+      <details class="shortcuts-box">
+        <summary class="shortcuts-summary">Atalhos de teclado no player</summary>
+        <div class="shortcuts-body">
+          <label class="toggle-row">
+            <input type="checkbox" id="toggle-shortcuts" checked />
+            <span>Ativar atalhos rápidos</span>
+          </label>
+          <div class="shortcut-row">
+            <span>Marcar início</span>
+            <button type="button" id="sc-in" class="sc-btn" data-key="markIn">Alt+I</button>
+          </div>
+          <div class="shortcut-row">
+            <span>Marcar fim</span>
+            <button type="button" id="sc-out" class="sc-btn" data-key="markOut">Alt+O</button>
+          </div>
+          <div class="shortcut-row">
+            <span>Baixar trecho</span>
+            <button type="button" id="sc-dl" class="sc-btn" data-key="downloadClip">Alt+D</button>
+          </div>
+          <button type="button" id="sc-reset" class="sc-reset">Restaurar padrões</button>
+        </div>
+      </details>
     </footer>
   </div>
   <script src="popup.js"></script>

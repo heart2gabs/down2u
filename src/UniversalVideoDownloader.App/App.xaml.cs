@@ -33,7 +33,14 @@ public partial class App : Application
     {
         base.OnStartup(e);
 
-        _instanceMutex = new Mutex(initiallyOwned: true, SingleInstanceMutexName, out var isFirstInstance);
+#if DEBUG
+        var isVisualQaMode = e.Args.Any(a => a.Equals("--render-qa", StringComparison.OrdinalIgnoreCase));
+#else
+        var isVisualQaMode = false;
+#endif
+
+        var effectiveMutexName = isVisualQaMode ? SingleInstanceMutexName + "_qa" : SingleInstanceMutexName;
+        _instanceMutex = new Mutex(initiallyOwned: true, effectiveMutexName, out var isFirstInstance);
         if (!isFirstInstance)
         {
             // Signal a genuinely running instance to pop to foreground; if an old instance is
@@ -99,10 +106,13 @@ public partial class App : Application
         themeManager.ApplyTheme(settings.Theme, settings.AccentColorHex);
 
         var startupService = _serviceProvider.GetRequiredService<WindowsStartupService>();
-        startupService.EnsureUriProtocolRegistered();
+        if (!isVisualQaMode)
+        {
+            startupService.EnsureUriProtocolRegistered();
+        }
 
         var companionBridge = _serviceProvider.GetRequiredService<CompanionBridgeServer>();
-        if (settings.EnableBrowserCompanion)
+        if (!isVisualQaMode && settings.EnableBrowserCompanion)
         {
             companionBridge.Start(settings.BrowserCompanionPort);
         }
@@ -216,15 +226,23 @@ public partial class App : Application
             vm.SelectedTabIndex = 0;
             await SnapAsync("qa_1_home_dark.png");
 
+            vm.SelectedTabIndex = 1;
+            await Task.Delay(300);
+            await SnapAsync("qa_2_downloads_dark.png");
+
             vm.SelectedTabIndex = 3;
+            await Task.Delay(300);
+            await SnapAsync("qa_3_converter_dark.png");
+
+            vm.SelectedTabIndex = 4;
             await Task.Delay(500);
             await SnapAsync("qa_4_settings_dark.png");
 
             vm.ShowAppUpdatePrompt(new Core.Models.AppUpdateInfo(
-                "1.1.0", "1.2.0", true,
-                "- Extensão Chromium Companion integrada\n- Atualizador automático verificado via SHA-256\n- Melhorias de segurança e estabilidade",
+                "2.0.0", "2.1.0", true,
+                "- Recorte de trecho & capítulos\n- Conversor local offline FFmpeg\n- Drag-out nativo e Snap Layouts",
                 "https://github.com/heart2gabs/down2u/releases",
-                "down2u-Setup-1.2.0-win-x64.exe",
+                "down2u-Setup-2.1.0-win-x64.exe",
                 null, null, false));
             await Task.Delay(350);
             await SnapAsync("qa_7_update_modal_dark.png");
@@ -233,6 +251,9 @@ public partial class App : Application
             themeManager.ApplyTheme(Core.Enums.AppThemeMode.Light, "#A7CCF7", window);
             vm.SelectedTabIndex = 0;
             await SnapAsync("qa_5_home_light.png");
+            vm.SelectedTabIndex = 3;
+            await Task.Delay(250);
+            await SnapAsync("qa_6_converter_light.png");
         }
         finally
         {
@@ -367,6 +388,7 @@ public partial class App : Application
         services.AddSingleton<IMediaAnalysisService, MediaAnalysisService>();
 
         services.AddSingleton<IDownloadManager, DownloadManager>();
+        services.AddSingleton<ILocalMediaConverterService, LocalMediaConverterService>();
         services.AddSingleton<IAppUpdateService, AppUpdateService>();
         services.AddSingleton<CompanionBridgeServer>();
 
@@ -382,6 +404,7 @@ public partial class App : Application
         services.AddSingleton<HomeViewModel>();
         services.AddSingleton<DownloadsViewModel>();
         services.AddSingleton<HistoryViewModel>();
+        services.AddSingleton<ConverterViewModel>();
         services.AddSingleton<SettingsViewModel>();
         services.AddSingleton<MainViewModel>();
         services.AddSingleton<MainWindow>();

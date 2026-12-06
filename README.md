@@ -48,9 +48,14 @@
 - **Lossless Remux & Verified GPU Acceleration**: Prioritizes direct stream copy / lossless remux; when transcoding is needed, live-probes and uses **NVIDIA NVENC**, **AMD AMF**, or **Intel QSV** with automatic CPU fallback.
 - **Resilient Download Manager**: Real-time progress telemetry, batch links, selectable playlists/carousels, pause & resume (`.part` + `--continue` / HTTP `Range`), clean cancellation via Windows Job Objects (zero orphan processes), speed limits, concurrency control, duplicate policies, and automatic SQLite queue recovery on restart.
 - **Persistent SQLite History**: Instant search, platform & format filters, sorting, native File Explorer reveal (`SHOpenFolderAndSelectItems`), and one-click re-download.
-- **Native Windows Integrations**: Dark / Light / System themes, customizable accent colors, System Tray, Taskbar progress indicator, native Toast notifications, Drag & Drop, optional privacy-first clipboard monitor (disabled by default), keyboard shortcuts (`Ctrl+V`, `Ctrl+N`, `Ctrl+J`, `Ctrl+H`, `Ctrl+F`, `Ctrl+,`), and live language switching (`pt-BR`, `en-US`, `es-ES`).
-- **Built-In GitHub Self-Updater**: Displays the running app version in the sidebar and Settings, checks official GitHub Releases automatically (optional), asks before upgrading (with SHA-256 verification against `CHECKSUMS.txt`), and updates both Installed and Portable builds seamlessly.
-- **Browser Companion Extension (Chromium & Firefox)**: Included Manifest V3 extensions for **Chrome, Edge, Brave, Opera, Vivaldi, Arc** (`extension/down2u-companion`) and **Mozilla Firefox** (`extension/down2u-companion-firefox`) — activates **strictly on compatible video sites** (never cluttering unrelated web pages), detects real playable videos, displays a floating format & resolution picker (Video resolutions & Audio formats), and sends chosen downloads straight to `down2u` over a hardened localhost bridge (`127.0.0.1:47291`).
+- **Clip / Trim & Chapters**: Pick exact start/end timestamps (`HH:MM:SS`) or click detected video chapters to download only the exact segment via `yt-dlp --download-sections` + keyframe-accurate FFmpeg cuts without downloading the entire video.
+- **Native Drag-Out to Video Editors & Explorer**: Drag any completed file from **Downloads**, **Recent downloads**, **History**, or **Converter** straight into Premiere Pro, DaVinci Resolve, After Effects, CapCut, File Explorer, or WhatsApp.
+- **Thumbnail-Only & Subtitles-Only Quick Actions**: Save full-resolution thumbnails (`JPG`/`PNG`) or clean subtitles (`.srt`, `.vtt`, or timestamp-free `.txt`) in one click.
+- **Offline Local FFmpeg Converter & Compressor**: Drop local video/audio files onto the window (or use the dedicated **Converter** tab) to compress for Discord (`< 10 MB`), WhatsApp (`< 25 MB`), or custom MB targets, remux lossless to `.mp4`, extract audio, strip audio (mute), or convert to animated GIF / WebP — 100% offline.
+- **SQLite Duplicate Detection & Post-Queue Power Actions**: Automatically flags links already present in SQLite history (*Open file* / *Download again* / *Skip duplicates in playlists*), plus optional post-queue actions (*Open folder*, *Sleep PC*, *Shut down PC* with a cancellable 30-second countdown modal).
+- **Native Windows 11 Polish**: Dark / Light / System themes, customizable accent colors, Windows 11 **Snap Layouts** on the custom rounded Maximize button (`HTMAXBUTTON`), System Tray, Taskbar progress, Toast notifications, optional privacy-first clipboard monitor, keyboard shortcuts (`Ctrl+V`, `Ctrl+N`, `Ctrl+J`, `Ctrl+H`, `Ctrl+K`, `Ctrl+F`, `Ctrl+,`), and live localization (`pt-BR`, `en-US`, `es-ES`).
+- **Built-In GitHub Self-Updater & `winget` Support**: SHA-256 verified updates for Installed & Portable builds, plus official `winget` manifests (`winget install heart2gabs.down2u`).
+- **Browser Companion Extension v2.0 (Chromium, Edge & Firefox)**: Included Manifest V3 extensions for **Chrome, Edge, Brave, Opera, Vivaldi, Arc** (`extension/down2u-companion`) and **Mozilla Firefox** (`extension/down2u-companion-firefox`) — activates **strictly on compatible video sites** with In/Out player clipping, live popup queue progress & toolbar badge, customizable shortcuts (`Alt+I`/`Alt+O`/`Alt+D`), `"✓ Baixado"` history badge, thumbnail/subtitle-only extras, draggable floating button with per-site disable, and smart playlist/carousel detection — all with minimal store permissions and zero telemetry.
 
 ---
 
@@ -84,6 +89,17 @@ Inside **down2u → Settings → General**, click **Open extension folder** to f
 - **Mozilla Firefox (109+)**: open `about:debugging#/runtime/this-firefox` → **Load Temporary Add-on…** and select `extension/down2u-companion-firefox/manifest.json`. See [extension/down2u-companion-firefox/README.md](extension/down2u-companion-firefox/README.md).
 
 The floating download button only activates on compatible video platforms (all 26 priority sites plus major verified media hosts) and never injects into unrelated web pages.
+
+---
+
+## Quick Install (Windows)
+
+```powershell
+# Install via Windows Package Manager (winget)
+winget install heart2gabs.down2u
+```
+
+Or download the latest Windows Setup (`.exe`) or Portable `.zip` (x64 / ARM64) directly from [GitHub Releases](https://github.com/heart2gabs/down2u/releases).
 
 ---
 

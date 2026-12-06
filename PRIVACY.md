@@ -1,6 +1,6 @@
 # Privacy Policy — down2u & down2u Companion
 
-**Last updated:** December 4, 2026
+**Last updated:** December 6, 2026
 
 **down2u** (the Windows desktop application) and **down2u Companion** (the browser extension for Microsoft Edge, Chromium browsers, and Mozilla Firefox) are built to be 100% local and private.
 
@@ -12,8 +12,8 @@
 ## How the Browser Extension Works
 
 - **Compatible sites only:** The floating download picker only activates on explicitly supported video sites declared in `manifest.json`.
-- **Local-only communication:** When you click the floating button, toolbar popup, or context menu action, the extension sends only the page URL and your chosen format/resolution to your own local `down2u` desktop app over the loopback address (`http://127.0.0.1:47291`). Nothing is sent to external servers by the extension.
-- **Local preference storage:** The extension uses `browser.storage.local` / `chrome.storage.local` solely to store a single boolean preference (`showFloatingButton`) on your device.
+- **Local-only communication:** When you interact with the floating button, toolbar popup, keyboard shortcuts, or context menu, the extension communicates exclusively with your own local `down2u` desktop app over the loopback address (`http://127.0.0.1:47291`) to analyze formats, check local download history, display live local queue progress, or enqueue downloads. Nothing is sent to external servers by the extension.
+- **Local preference storage:** The extension uses `browser.storage.local` / `chrome.storage.local` solely to store local UI preferences on your device (`showFloatingButton`, `disabledDomains`, `fabPosition`, and `shortcuts`).
 
 ## Open Source Verification
 

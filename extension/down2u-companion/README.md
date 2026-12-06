@@ -1,14 +1,19 @@
-# down2u Companion (Chromium Extension)
+# down2u Companion v2.0 (Chromium Extension)
 
 Official Manifest V3 browser companion extension for **down2u** — compatible with **Google Chrome, Microsoft Edge, Brave, Opera, Vivaldi, and Arc**. *(For Mozilla Firefox, use `extension/down2u-companion-firefox`.)*
 
-## What it does
+## What's New in v2.0
 
-- **Compatible Video Sites Only**: Content scripts are scoped strictly to **down2u's verified video & media platforms** (YouTube, Instagram, TikTok, Facebook, X/Twitter, Bluesky, Pinterest, Reddit, Vimeo, Dailymotion, Bilibili, Internet Archive, Streamable, Tumblr, VK Video, Threads, Rumble, Odysee, Kwai, Twitch, Kick, Snapchat Spotlight, PeerTube, BitChute, Medal.tv, Niconico, SoundCloud, Bandcamp, Loom, TED, Imgur, Coub) — and on mixed text/photo feeds, only activates when a playable video is actually present.
-- **Real Resolutions & Formats**: Click the floating **Baixar** button (or toolbar icon) to pick **Quick MP4**, any real detected video resolution (`8K`, `4K`, `1440p`, `1080p 60fps`, `720p`, `480p`, `360p` in `MP4`, `MKV`, or `WebM`), or audio (`MP3 320/192 kbps`, `M4A`, `FLAC`, `WAV`, `Opus`).
-- **Instant One-Click Send**: Sends the chosen format directly to your local `down2u` app over its hardened loopback bridge (`127.0.0.1:47291`).
+- **In / Out Player Clipping**: Click **[ Início** and **Fim ]** directly in the floating popover (or tap any detected chapter chip) to capture the live `<video>` timestamp and download only the exact clip.
+- **Live Queue Progress + Toolbar Badge**: Watch active download progress directly inside the popup with **Pause**, **Resume**, and **Open folder** actions, plus a live active-downloads badge counter on the extension icon.
+- **Customizable Keyboard Shortcuts**: Use `Alt+I` (mark start), `Alt+O` (mark end), and `Alt+D` (download clip) — customizable in the popup and strictly inactive while typing inside inputs.
+- **"✓ Baixado" Duplicate Badge**: Checks your local `down2u` SQLite history via the loopback bridge and displays a discreet `✓ Baixado` badge on videos you already saved.
+- **Thumbnail-Only & Subtitles-Only Quick Actions**: Save full-resolution cover art (`JPG` / `PNG`) or clean subtitles (`.SRT`, `.VTT`, or timestamp-free `.TXT`) directly from the **Extras** tab or right-click menu.
+- **Draggable Floating Button + Disable Per Site**: Drag the floating pill to any corner (position saved locally) and silence specific domains with one toggle.
+- **Smart Playlist / Carousel Detection**: Choose between **Baixar só este** or **Abrir seleção no down2u** when viewing playlists or multi-media posts.
+- **Zero Extra Permissions**: Keeps store-minimal permissions (`activeTab`, `storage`, `contextMenus`, `http://127.0.0.1:47291/*`). 100% local, zero telemetry.
 
-## How to Install (Chromium)
+## How to Install (Chromium / Edge)
 
 1. Open `chrome://extensions` (Chrome/Brave/Opera/Vivaldi/Arc) or `edge://extensions` (Edge).
 2. Enable **Developer mode**.

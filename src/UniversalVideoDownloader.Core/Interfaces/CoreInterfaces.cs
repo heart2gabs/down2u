@@ -51,6 +51,14 @@ public interface IHistoryRepository
         string sortBy = "date_desc",
         int limit = 500,
         CancellationToken cancellationToken = default);
+    Task<HistoryEntry?> FindDuplicateAsync(
+        string? url,
+        string? mediaId = null,
+        string? platformId = null,
+        CancellationToken cancellationToken = default);
+    Task<IReadOnlyDictionary<string, HistoryEntry>> FindDuplicatesBatchAsync(
+        IEnumerable<(string Key, string? Url, string? MediaId, string? PlatformId)> items,
+        CancellationToken cancellationToken = default);
     Task DeleteAsync(string id, CancellationToken cancellationToken = default);
     Task ClearAsync(CancellationToken cancellationToken = default);
 }
@@ -111,5 +119,14 @@ public interface IAppUpdateService
     Task<bool> DownloadAndApplyUpdateAsync(
         AppUpdateInfo update,
         IProgress<(double Percent, string Message)>? progress = null,
+        CancellationToken cancellationToken = default);
+}
+
+public interface ILocalMediaConverterService
+{
+    Task<LocalMediaProbeResult?> ProbeAsync(string filePath, CancellationToken cancellationToken = default);
+    Task<LocalConversionResult> ConvertAsync(
+        LocalConversionRequest request,
+        IProgress<(double Percent, string Status)>? progress = null,
         CancellationToken cancellationToken = default);
 }

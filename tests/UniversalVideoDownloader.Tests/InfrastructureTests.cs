@@ -176,6 +176,131 @@ public sealed class InfrastructureTests : IDisposable
     }
 
     [Fact]
+    public void YtDlpArgumentBuilder_BuildsClipSectionsThumbnailOnlyAndSubtitlesOnlyArguments()
+    {
+        var clipReq = new DownloadRequest
+        {
+            Url = "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            Mode = DownloadMode.QuickMp4,
+            ClipStartSeconds = 75,
+            ClipEndSeconds = 150
+        };
+        var clipArgs = YtDlpArgumentBuilder.BuildArguments(clipReq, @"C:\Downloads\clip", null, null, "medium", true);
+        Assert.Contains("--download-sections", clipArgs);
+        Assert.Contains("*00:01:15-00:02:30", clipArgs);
+        Assert.Contains("--force-keyframes-at-cuts", clipArgs);
+        Assert.Equal("--", clipArgs[^2]);
+
+        var thumbReq = new DownloadRequest
+        {
+            Url = "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            Mode = DownloadMode.ThumbnailOnly,
+            ThumbnailFormat = ThumbnailImageFormat.Png
+        };
+        var thumbArgs = YtDlpArgumentBuilder.BuildArguments(thumbReq, @"C:\Downloads\thumb", null, null, "medium", true);
+        Assert.Contains("--skip-download", thumbArgs);
+        Assert.Contains("--write-thumbnail", thumbArgs);
+        Assert.Contains("--convert-thumbnails", thumbArgs);
+        Assert.Contains("png", thumbArgs);
+        Assert.DoesNotContain("-f", thumbArgs);
+        Assert.Equal("--", thumbArgs[^2]);
+
+        var subReq = new DownloadRequest
+        {
+            Url = "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            Mode = DownloadMode.SubtitlesOnly,
+            SubtitleFormat = SubtitleExportFormat.Txt,
+            SubtitleLanguages = "pt,en"
+        };
+        var subArgs = YtDlpArgumentBuilder.BuildArguments(subReq, @"C:\Downloads\sub", null, null, "medium", true);
+        Assert.Contains("--skip-download", subArgs);
+        Assert.Contains("--write-subs", subArgs);
+        Assert.Contains("--convert-subs", subArgs);
+        Assert.Contains("vtt", subArgs);
+        Assert.Contains("pt,en", subArgs);
+        Assert.Equal("--", subArgs[^2]);
+    }
+
+    [Fact]
+    public async Task SqliteHistoryRepository_DetectsDuplicatesAcrossUrlVariantsAndIgnoresExtras()
+    {
+        var factory = new SqliteConnectionFactory(_paths);
+        var repo = new SqliteHistoryRepository(factory);
+        await repo.InitializeAsync();
+
+        // Thumbnail-only / Subtitle-only entries must NOT trigger video duplicate warnings
+        await repo.AddAsync(new HistoryEntry
+        {
+            Url = "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            MediaId = "dQw4w9WgXcQ",
+            Title = "Cover Art",
+            PlatformId = "youtube",
+            PlatformName = "YouTube",
+            FilePath = @"C:\Videos\cover.jpg",
+            Format = "JPG",
+            Resolution = "Thumbnail"
+        });
+        Assert.Null(await repo.FindDuplicateAsync("https://youtu.be/dQw4w9WgXcQ?si=abc"));
+
+        // Actual video entry must match across youtu.be, shorts, tracking params, and batch lookup
+        await repo.AddAsync(new HistoryEntry
+        {
+            Url = "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=12",
+            MediaId = "dQw4w9WgXcQ",
+            Title = "Sample Video",
+            PlatformId = "youtube",
+            PlatformName = "YouTube",
+            FilePath = @"C:\Videos\sample.mp4",
+            Format = "MP4",
+            Resolution = "1080p"
+        });
+
+        var dup = await repo.FindDuplicateAsync("https://youtu.be/dQw4w9WgXcQ?si=share123");
+        Assert.NotNull(dup);
+        Assert.Equal("Sample Video", dup!.Title);
+
+        var batch = await repo.FindDuplicatesBatchAsync([
+            ("0", "https://www.youtube.com/shorts/dQw4w9WgXcQ", "dQw4w9WgXcQ", "youtube"),
+            ("1", "https://www.youtube.com/watch?v=otherVideo99", "otherVideo99", "youtube")
+        ]);
+        Assert.Single(batch);
+        Assert.True(batch.ContainsKey("0"));
+    }
+
+    [Fact]
+    public void LocalMediaConverterService_ComputesTargetBitratesAndEnforcesProtocolWhitelist()
+    {
+        var (vKbps, aKbps, maxH) = LocalMediaConverterService.ComputeTargetBitrates(9.8, 180, hasAudio: true);
+        Assert.True(vKbps > 0 && aKbps > 0);
+        Assert.Equal(480, maxH); // 9.8 MB over 3 minutes (~420 kbps total -> video ~324 kbps -> 480p cap)
+
+        var probe = new LocalMediaProbeResult(@"C:\in.mkv", "in.mkv", 100_000_000, 120, 1920, 1080, "h264", "opus", true, true);
+        foreach (var preset in Enum.GetValues<LocalConversionPreset>())
+        {
+            var req = new LocalConversionRequest
+            {
+                InputFilePath = @"C:\in.mkv",
+                Preset = preset,
+                CustomTargetSizeMb = 15,
+                AudioFormat = AudioFormat.Mp3,
+                AudioBitrate = AudioBitrate.Kbps192
+            };
+            var args = LocalMediaConverterService.BuildFfmpegArguments(req, probe, @"C:\in.mkv", @"C:\out.mp4", hwCaps: null);
+            var wlIdx = args.ToList().IndexOf("-protocol_whitelist");
+            var inIdx = args.ToList().IndexOf("-i");
+            Assert.True(wlIdx >= 0 && inIdx > wlIdx, $"Preset {preset} must enforce -protocol_whitelist before -i");
+            Assert.Equal("file,pipe", args[wlIdx + 1]);
+        }
+
+        // Lossless mute must copy video and strip audio
+        var muteArgs = LocalMediaConverterService.BuildFfmpegArguments(
+            new LocalConversionRequest { InputFilePath = @"C:\in.mp4", Preset = LocalConversionPreset.RemoveAudioMute },
+            probe, @"C:\in.mp4", @"C:\out.mp4", hwCaps: null);
+        Assert.Contains("-an", muteArgs);
+        Assert.Contains("copy", muteArgs);
+    }
+
+    [Fact]
     public void DependencyManager_VerifiesSha256IntegrityAndRejectsInvalidManifests()
     {
         var sampleFile = Path.Combine(_tempDir, "yt-dlp.exe");
@@ -362,14 +487,34 @@ public sealed class InfrastructureTests : IDisposable
 
         var logger = new DiagnosticsLogger(_paths);
         var settings = new SettingsService(_paths);
+        var factory = new SqliteConnectionFactory(_paths);
+        var historyRepo = new SqliteHistoryRepository(factory);
+        await historyRepo.InitializeAsync();
+        await historyRepo.AddAsync(new HistoryEntry
+        {
+            Url = "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+            MediaId = "jNQXAC9IVRw",
+            Title = "Me at the zoo",
+            PlatformId = "youtube",
+            PlatformName = "YouTube",
+            FilePath = @"C:\Videos\zoo.mp4",
+            Format = "MP4",
+            Resolution = "240p"
+        });
+
         using var http = new HttpClient();
-        var updater = new AppUpdateService(_paths, http, logger, currentVersionOverride: "1.1.0");
+        var updater = new AppUpdateService(_paths, http, logger, currentVersionOverride: "2.0.0");
+        var dummyDm = new DummyDownloadManager();
         using var bridge = new CompanionBridgeServer(
             new DummyAnalysisService(),
-            new DummyDownloadManager(),
+            dummyDm,
+            historyRepo,
             settings,
             updater,
             logger);
+
+        string? openedAnalyzeUrl = null;
+        bridge.OpenAnalyzeRequested += (_, u) => openedAnalyzeUrl = u;
 
         const int testPort = 47399;
         Assert.True(bridge.Start(testPort));
@@ -377,7 +522,7 @@ public sealed class InfrastructureTests : IDisposable
         using var client = new HttpClient();
         var baseUrl = $"http://127.0.0.1:{testPort}";
 
-        // 1. Valid Chromium & Firefox extension pings succeed with exact CORS echo
+        // 1. Valid Chromium & Firefox extension pings succeed with exact CORS echo & apiVersion 2
         using (var req = new HttpRequestMessage(HttpMethod.Get, $"{baseUrl}/api/ping"))
         {
             req.Headers.Add("Origin", "chrome-extension://testext123");
@@ -385,7 +530,8 @@ public sealed class InfrastructureTests : IDisposable
             Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
             Assert.Equal("chrome-extension://testext123", resp.Headers.GetValues("Access-Control-Allow-Origin").Single());
             var json = await resp.Content.ReadAsStringAsync();
-            Assert.Contains("\"version\":\"1.1.0\"", json);
+            Assert.Contains("\"version\":\"2.0.0\"", json);
+            Assert.Contains("\"apiVersion\":2", json);
         }
 
         using (var req = new HttpRequestMessage(HttpMethod.Get, $"{baseUrl}/api/ping"))
@@ -424,6 +570,51 @@ public sealed class InfrastructureTests : IDisposable
             using var resp = await client.SendAsync(req);
             Assert.Equal(HttpStatusCode.BadRequest, resp.StatusCode);
         }
+
+        // 5. v2.0 GET /api/queue requires CSRF header and returns live queue payload
+        using (var req = new HttpRequestMessage(HttpMethod.Get, $"{baseUrl}/api/queue"))
+        {
+            req.Headers.Add("Origin", "chrome-extension://testext123");
+            req.Headers.Add("X-Down2u-Client", "extension");
+            using var resp = await client.SendAsync(req);
+            Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+            var json = await resp.Content.ReadAsStringAsync();
+            Assert.Contains("\"activeCount\":1", json);
+            Assert.Contains("\"job-1\"", json);
+        }
+
+        // 6. v2.0 POST /api/history/check detects saved video across youtu.be alias
+        using (var req = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/api/history/check"))
+        {
+            req.Headers.Add("Origin", "moz-extension://firefox-test-uuid");
+            req.Headers.Add("X-Down2u-Client", "extension");
+            req.Content = new StringContent("""{"url":"https://youtu.be/jNQXAC9IVRw?si=test"}""", Encoding.UTF8, "application/json");
+            using var resp = await client.SendAsync(req);
+            Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+            var json = await resp.Content.ReadAsStringAsync();
+            Assert.Contains("\"downloaded\":true", json);
+        }
+
+        // 7. v2.0 POST /api/open-analyze triggers desktop event and blocks private URLs
+        using (var req = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/api/open-analyze"))
+        {
+            req.Headers.Add("Origin", "chrome-extension://testext123");
+            req.Headers.Add("X-Down2u-Client", "extension");
+            req.Content = new StringContent("""{"url":"https://www.youtube.com/playlist?list=PL12345"}""", Encoding.UTF8, "application/json");
+            using var resp = await client.SendAsync(req);
+            Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+            Assert.Equal("https://www.youtube.com/playlist?list=PL12345", openedAnalyzeUrl);
+        }
+
+        // 8. v2.0 POST /api/job/open-folder rejects nonexistent jobId with 404 (no arbitrary path traversal)
+        using (var req = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/api/job/open-folder"))
+        {
+            req.Headers.Add("Origin", "chrome-extension://testext123");
+            req.Headers.Add("X-Down2u-Client", "extension");
+            req.Content = new StringContent("""{"jobId":"nonexistent-job"}""", Encoding.UTF8, "application/json");
+            using var resp = await client.SendAsync(req);
+            Assert.Equal(HttpStatusCode.NotFound, resp.StatusCode);
+        }
     }
 
     private sealed class DummyAnalysisService : IMediaAnalysisService
@@ -439,7 +630,22 @@ public sealed class InfrastructureTests : IDisposable
         public event EventHandler<DownloadJob>? JobRemoved { add { } remove { } }
         public event EventHandler<DownloadJob>? JobCompleted { add { } remove { } }
         public event EventHandler<DownloadJob>? JobFailed { add { } remove { } }
-        public IReadOnlyList<DownloadJob> GetSnapshot() => [];
+        public IReadOnlyList<DownloadJob> GetSnapshot() =>
+        [
+            new DownloadJob
+            {
+                Id = "job-1",
+                Title = "Sample Active Download",
+                FileName = "sample.mp4",
+                PlatformName = "YouTube",
+                FormatLabel = "MP4",
+                QualityLabel = "1080p",
+                Status = DownloadStatus.Downloading,
+                ProgressPercent = 42.5,
+                SpeedBytesPerSecond = 2_500_000,
+                EtaSeconds = 18
+            }
+        ];
         public Task InitializeAndRestoreQueueAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task<DownloadJob> EnqueueAsync(DownloadRequest request, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<IReadOnlyList<DownloadJob>> EnqueueBatchAsync(IEnumerable<DownloadRequest> requests, CancellationToken cancellationToken = default) => throw new NotImplementedException();

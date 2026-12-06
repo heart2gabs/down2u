@@ -58,6 +58,33 @@ public static class YtDlpArgumentBuilder
             args.Add($"{request.SpeedLimitKbps}K");
         }
 
+        if (request.Mode == DownloadMode.ThumbnailOnly)
+        {
+            var thumbFmt = request.ThumbnailFormat == ThumbnailImageFormat.Png ? "png" : "jpg";
+            args.Add("--skip-download");
+            args.Add("--write-thumbnail");
+            args.Add("--convert-thumbnails");
+            args.Add(thumbFmt);
+            args.Add("--");
+            args.Add(request.Url);
+            return args;
+        }
+
+        if (request.Mode == DownloadMode.SubtitlesOnly)
+        {
+            var subConvert = request.SubtitleFormat == SubtitleExportFormat.Srt ? "srt" : "vtt";
+            args.Add("--skip-download");
+            args.Add("--write-subs");
+            args.Add("--write-auto-subs");
+            args.Add("--sub-langs");
+            args.Add(string.IsNullOrWhiteSpace(request.SubtitleLanguages) ? "pt,en,es" : request.SubtitleLanguages.Trim());
+            args.Add("--convert-subs");
+            args.Add(subConvert);
+            args.Add("--");
+            args.Add(request.Url);
+            return args;
+        }
+
         var selector = !string.IsNullOrWhiteSpace(request.FormatSelectorOverride)
             ? request.FormatSelectorOverride
             : FormatSelectionEngine.Evaluate(
@@ -169,6 +196,21 @@ public static class YtDlpArgumentBuilder
         if (request.PreserveMetadata)
         {
             args.Add("--embed-metadata");
+        }
+
+        if (request.HasClipRange &&
+            request.Mode is DownloadMode.QuickMp4 or DownloadMode.Video or DownloadMode.AudioOnly)
+        {
+            var startSec = Math.Max(0, request.ClipStartSeconds ?? 0);
+            var endSec = request.ClipEndSeconds;
+            if (!endSec.HasValue || endSec.Value > startSec)
+            {
+                var startToken = ByteFormatter.FormatYtDlpSectionTime(startSec);
+                var endToken = endSec.HasValue ? ByteFormatter.FormatYtDlpSectionTime(endSec.Value) : "inf";
+                args.Add("--download-sections");
+                args.Add($"*{startToken}-{endToken}");
+                args.Add("--force-keyframes-at-cuts");
+            }
         }
 
         // Security barrier: stop option parsing before passing user URL

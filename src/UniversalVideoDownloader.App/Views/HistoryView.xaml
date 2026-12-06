@@ -3,6 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:svc="clr-namespace:UniversalVideoDownloader.App.Services"
              mc:Ignorable="d">
     <Grid Margin="44,24,44,28">
         <Grid.RowDefinitions>
@@ -81,7 +82,9 @@
 
             <ListBox.ItemTemplate>
                 <DataTemplate>
-                    <Border Style="{StaticResource SurfacePanel}" Padding="16,13">
+                    <Border Style="{StaticResource SurfacePanel}" Padding="16,13"
+                            svc:FileDragOutHelper.FilePath="{Binding FilePath}"
+                            ToolTip="{DynamicResource DragOut_Tooltip}">
                         <Border.ContextMenu>
                             <ContextMenu>
                                 <MenuItem Header="{DynamicResource Action_OpenFile}"

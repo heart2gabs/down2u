@@ -5,6 +5,9 @@ const CLIENT_HEADERS = {
   "X-Down2u-Client": "extension"
 };
 
+let queuePollTimer = null;
+let lastActiveCount = 0;
+
 async function bridgePing() {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 2500);
@@ -23,12 +26,15 @@ async function bridgePing() {
   }
 }
 
-async function bridgeAnalyze(url) {
+async function bridgePost(endpoint, payload, timeoutMs = 45000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(`${BRIDGE_BASE}/api/analyze`, {
+    const res = await fetch(`${BRIDGE_BASE}${endpoint}`, {
       method: "POST",
       headers: CLIENT_HEADERS,
-      body: JSON.stringify({ url })
+      body: JSON.stringify(payload),
+      signal: controller.signal
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -37,36 +43,119 @@ async function bridgeAnalyze(url) {
     return { ok: true, data };
   } catch {
     return { ok: false, offline: true, error: "down2u offline" };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function bridgeQueue() {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3000);
+  try {
+    const res = await fetch(`${BRIDGE_BASE}/api/queue`, {
+      method: "GET",
+      headers: { "X-Down2u-Client": "extension" },
+      signal: controller.signal
+    });
+    if (!res.ok) return { ok: false, offline: false };
+    const data = await res.json();
+    updateBadgeFromQueue(data.activeCount || 0);
+    return { ok: true, data };
+  } catch {
+    return { ok: false, offline: true };
+  } finally {
+    clearTimeout(timer);
   }
 }
 
 async function bridgeDownload(payload) {
+  const result = await bridgePost("/api/download", payload, 45000);
+  if (result.ok) {
+    startBadgePolling();
+  }
+  return result;
+}
+
+async function bridgeJobAction(action, jobId) {
+  const allowed = new Set(["pause", "resume", "cancel", "open-folder"]);
+  if (!allowed.has(action) || !jobId) {
+    return { ok: false, error: "Invalid action" };
+  }
+  const result = await bridgePost(`/api/job/${action}`, { jobId }, 5000);
+  if (result.ok && action !== "open-folder") {
+    void bridgeQueue();
+  }
+  return result;
+}
+
+function setBadge(text, color) {
   try {
-    const res = await fetch(`${BRIDGE_BASE}/api/download`, {
-      method: "POST",
-      headers: CLIENT_HEADERS,
-      body: JSON.stringify(payload)
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      return { ok: false, offline: false, error: data.error || `HTTP ${res.status}` };
+    if (color) {
+      ext.action.setBadgeBackgroundColor({ color });
     }
-    flashBadge("✓", "#6EE7B7");
-    return { ok: true, data };
+    if (ext.action.setBadgeTextColor) {
+      ext.action.setBadgeTextColor({ color: "#111218" });
+    }
+    ext.action.setBadgeText({ text });
   } catch {
-    return { ok: false, offline: true, error: "down2u offline" };
+    // Ignore badge errors
   }
 }
 
 function flashBadge(text, color) {
-  try {
-    ext.action.setBadgeBackgroundColor({ color });
-    ext.action.setBadgeText({ text });
-    setTimeout(() => {
-      ext.action.setBadgeText({ text: "" });
-    }, 2600);
-  } catch {
-    // Ignore badge errors
+  setBadge(text, color);
+  setTimeout(() => {
+    if (lastActiveCount === 0) {
+      setBadge("", null);
+    }
+  }, 2400);
+}
+
+function updateBadgeFromQueue(activeCount) {
+  const count = Math.max(0, Number(activeCount) || 0);
+  if (count > 0) {
+    setBadge(String(count > 99 ? "99+" : count), "#A7CCF7");
+    if (!queuePollTimer) {
+      scheduleNextPoll();
+    }
+  } else {
+    stopBadgePolling();
+    if (lastActiveCount > 0) {
+      flashBadge("✓", "#6EE7B7");
+    } else {
+      setBadge("", null);
+    }
+  }
+  lastActiveCount = count;
+}
+
+function startBadgePolling() {
+  if (lastActiveCount === 0) {
+    setBadge("1", "#A7CCF7");
+    lastActiveCount = 1;
+  }
+  void bridgeQueue();
+  if (!queuePollTimer) {
+    scheduleNextPoll();
+  }
+}
+
+function scheduleNextPoll() {
+  stopBadgePolling();
+  queuePollTimer = setTimeout(async () => {
+    queuePollTimer = null;
+    const res = await bridgeQueue();
+    if (!res.ok) {
+      lastActiveCount = 0;
+      setBadge("", null);
+    }
+  }, 2200);
+}
+
+function stopBadgePolling() {
+  if (queuePollTimer) {
+    clearTimeout(queuePollTimer);
+    queuePollTimer = null;
   }
 }
 
@@ -77,9 +166,17 @@ ext.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg.type === "DOWN2U_PING") {
     task = bridgePing();
   } else if (msg.type === "DOWN2U_ANALYZE") {
-    task = bridgeAnalyze(msg.url);
+    task = bridgePost("/api/analyze", { url: msg.url }, 60000);
   } else if (msg.type === "DOWN2U_DOWNLOAD") {
     task = bridgeDownload(msg.payload);
+  } else if (msg.type === "DOWN2U_QUEUE") {
+    task = bridgeQueue();
+  } else if (msg.type === "DOWN2U_JOB_ACTION") {
+    task = bridgeJobAction(msg.action, msg.jobId);
+  } else if (msg.type === "DOWN2U_HISTORY_CHECK") {
+    task = bridgePost("/api/history/check", { url: msg.url }, 4000);
+  } else if (msg.type === "DOWN2U_OPEN_ANALYZE") {
+    task = bridgePost("/api/open-analyze", { url: msg.url }, 5000);
   }
 
   if (!task) return false;
@@ -105,6 +202,16 @@ function setupContextMenus() {
         id: "down2u-audio-mp3",
         title: "Baixar áudio com down2u (MP3 320 kbps)",
         contexts: ["video", "audio", "link", "page"]
+      });
+      ext.contextMenus.create({
+        id: "down2u-thumb-jpg",
+        title: "Baixar apenas miniatura (JPG)",
+        contexts: ["video", "link", "page"]
+      });
+      ext.contextMenus.create({
+        id: "down2u-sub-txt",
+        title: "Baixar apenas legenda limpa (.TXT)",
+        contexts: ["video", "link", "page"]
       });
     });
   } catch {
@@ -134,6 +241,18 @@ ext.contextMenus.onClicked.addListener(async (info, tab) => {
       mode: "AudioOnly",
       audioFormat: "Mp3",
       audioBitrate: "Kbps320"
+    });
+  } else if (info.menuItemId === "down2u-thumb-jpg") {
+    await bridgeDownload({
+      url: targetUrl,
+      mode: "ThumbnailOnly",
+      thumbnailFormat: "Jpg"
+    });
+  } else if (info.menuItemId === "down2u-sub-txt") {
+    await bridgeDownload({
+      url: targetUrl,
+      mode: "SubtitlesOnly",
+      subtitleFormat: "Txt"
     });
   }
 });

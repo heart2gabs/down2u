@@ -117,6 +117,18 @@
                                        Visibility="{Binding IsCompactSidebar, Converter={StaticResource InverseBoolToVis}}" />
                         </StackPanel>
                     </RadioButton>
+
+                    <RadioButton Style="{StaticResource NavItemStyle}" GroupName="PrimaryNav"
+                                 IsChecked="{Binding IsConverterSelected, Mode=OneWay}"
+                                 Command="{Binding NavigateConverterCommand}"
+                                 ToolTip="{DynamicResource Nav_Converter}"
+                                 AutomationProperties.Name="{DynamicResource Nav_Converter}">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE8AB;" Style="{StaticResource GlyphIcon}" FontSize="15" Width="22" />
+                            <TextBlock Text="{DynamicResource Nav_Converter}" Margin="12,0,0,0" VerticalAlignment="Center"
+                                       Visibility="{Binding IsCompactSidebar, Converter={StaticResource InverseBoolToVis}}" />
+                        </StackPanel>
+                    </RadioButton>
                 </StackPanel>
 
                 <!-- Settings + subtle dynamic version label anchored cleanly at bottom -->
@@ -165,6 +177,8 @@
                                          Visibility="{Binding DataContext.IsDownloadsSelected, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVis}}" />
                     <views:HistoryView x:Name="HistoryViewControl" DataContext="{Binding History}"
                                        Visibility="{Binding DataContext.IsHistorySelected, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVis}}" />
+                    <views:ConverterView x:Name="ConverterViewControl" DataContext="{Binding Converter}"
+                                         Visibility="{Binding DataContext.IsConverterSelected, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVis}}" />
                     <views:SettingsView x:Name="SettingsViewControl" DataContext="{Binding Settings}"
                                         Visibility="{Binding DataContext.IsSettingsSelected, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVis}}" />
                 </Grid>
@@ -180,7 +194,7 @@
                 <StackPanel HorizontalAlignment="Center">
                     <Image Source="pack://application:,,,/Assets/logo-mark.png" Width="50" Height="50"
                            RenderOptions.BitmapScalingMode="HighQuality" Margin="0,0,0,12" />
-                    <TextBlock Text="{DynamicResource Home_DropHint}" FontSize="14.5" FontWeight="SemiBold"
+                    <TextBlock x:Name="DropOverlayText" Text="{DynamicResource Home_DropHint}" FontSize="14.5" FontWeight="SemiBold"
                                Foreground="{DynamicResource TextPrimaryBrush}" />
                 </StackPanel>
             </Border>
@@ -272,6 +286,40 @@
                                     Content="{DynamicResource Update_InstallNow}" />
                         </StackPanel>
                     </Grid>
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <!-- v2.0 Cancellable 30s Post-Queue Power Countdown Modal (Sleep / Shutdown) -->
+        <Grid Grid.ColumnSpan="2" Background="{DynamicResource OverlayBackdropBrush}" Panel.ZIndex="22"
+              Visibility="{Binding IsPowerCountdownVisible, Converter={StaticResource BoolToVis}}">
+            <Border Style="{StaticResource SurfacePanel}" Background="{DynamicResource SurfaceElevatedBrush}"
+                    Width="430" Padding="26,24" HorizontalAlignment="Center" VerticalAlignment="Center">
+                <StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                        <Border Width="38" Height="38" CornerRadius="9"
+                                Background="{DynamicResource WarningBgBrush}"
+                                BorderBrush="{DynamicResource WarningBrush}" BorderThickness="1">
+                            <TextBlock Text="&#xE7E8;" Style="{StaticResource GlyphIcon}" FontSize="16"
+                                       Foreground="{DynamicResource WarningBrush}" />
+                        </Border>
+                        <TextBlock Text="{Binding PowerCountdownTitle}" FontSize="16" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" Margin="12,0,0,0" />
+                    </StackPanel>
+
+                    <TextBlock Text="{Binding PowerCountdownMessage}" Style="{StaticResource SecondaryText}"
+                               TextWrapping="Wrap" Margin="0,0,0,14" />
+
+                    <ProgressBar Value="{Binding PowerCountdownProgress}" Maximum="100" Margin="0,0,0,18" />
+
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                        <Button Style="{StaticResource SecondaryButton}" Margin="0,0,10,0"
+                                Command="{Binding ExecutePowerActionNowCommand}"
+                                Content="{DynamicResource PowerModal_ExecuteNow}" />
+                        <Button Style="{StaticResource PrimaryButton}"
+                                Command="{Binding CancelPowerCountdownCommand}"
+                                Content="{DynamicResource Action_Cancel}" />
+                    </StackPanel>
                 </StackPanel>
             </Border>
         </Grid>

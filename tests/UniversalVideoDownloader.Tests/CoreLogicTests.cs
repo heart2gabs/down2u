@@ -259,4 +259,97 @@ public sealed class CoreLogicTests
         Assert.False(defaults.AutoCheckDependencyUpdates);
         Assert.False(defaults.EnableClipboardMonitor);
     }
+
+    [Fact]
+    public void ByteFormatter_ParsesAndFormatsTimestampsAndClipTags()
+    {
+        Assert.True(ByteFormatter.TryParseTimestamp("45", out var s1));
+        Assert.Equal(45, s1);
+
+        Assert.True(ByteFormatter.TryParseTimestamp("02:15", out var s2));
+        Assert.Equal(135, s2);
+
+        Assert.True(ByteFormatter.TryParseTimestamp("01:02:03.5", out var s3));
+        Assert.Equal(3723.5, s3);
+
+        Assert.False(ByteFormatter.TryParseTimestamp("", out _));
+        Assert.False(ByteFormatter.TryParseTimestamp("01:75", out _));
+        Assert.False(ByteFormatter.TryParseTimestamp("-5", out _));
+        Assert.False(ByteFormatter.TryParseTimestamp("1:2:3:4", out _));
+
+        Assert.Equal("00:02:15", ByteFormatter.FormatYtDlpSectionTime(135));
+        Assert.Equal("01:02:03.50", ByteFormatter.FormatYtDlpSectionTime(3723.5));
+        Assert.Equal("01m15s-02m30s", ByteFormatter.FormatClipFilenameTag(75, 150));
+        Assert.Equal("00m30s-end", ByteFormatter.FormatClipFilenameTag(30, null));
+    }
+
+    [Fact]
+    public void SubtitleCleaner_StripsVttAndSrtMetadataTimestampsTagsAndRollingDuplicates()
+    {
+        const string sampleVtt = """
+            WEBVTT
+            Kind: captions
+            Language: pt
+
+            NOTE Auto generated sample
+
+            00:00:01.000 --> 00:00:03.000 align:start position:0%
+            Olá<00:00:01.500><c> mundo</c>
+
+            00:00:03.000 --> 00:00:05.000
+            Olá mundo &amp; bem-vindos!
+
+            00:00:05.000 --> 00:00:07.000
+            Olá mundo &amp; bem-vindos!
+            {\an8}<i>Segunda linha</i>
+            """;
+
+        var plain = SubtitleCleaner.ConvertToPlainText(sampleVtt);
+        Assert.DoesNotContain("WEBVTT", plain);
+        Assert.DoesNotContain("-->", plain);
+        Assert.DoesNotContain("<c>", plain);
+        Assert.DoesNotContain("NOTE", plain);
+        Assert.DoesNotContain(@"{\an8}", plain);
+        Assert.Contains("Olá mundo & bem-vindos!", plain);
+        Assert.Contains("Segunda linha", plain);
+        Assert.Equal(2, plain.Split('\n', StringSplitOptions.RemoveEmptyEntries).Length);
+    }
+
+    [Fact]
+    public void MediaIdentityHelper_NormalizesUrlsExtractsCanonicalIdsAndDetectsPlaylists()
+    {
+        var (n1, id1, p1) = MediaIdentityHelper.ExtractIdentity("https://youtu.be/dQw4w9WgXcQ?si=track123&t=42");
+        var (n2, id2, p2) = MediaIdentityHelper.ExtractIdentity("https://www.youtube.com/watch?v=dQw4w9WgXcQ&feature=share");
+        var (n3, id3, p3) = MediaIdentityHelper.ExtractIdentity("https://www.youtube.com/shorts/dQw4w9WgXcQ");
+
+        Assert.Equal("youtube", p1);
+        Assert.Equal("dQw4w9WgXcQ", id1);
+        Assert.Equal(id1, id2);
+        Assert.Equal(id1, id3);
+        Assert.Equal(n1, n2);
+        Assert.Equal(n1, n3);
+        Assert.Equal(p1, p2);
+        Assert.Equal(p1, p3);
+
+        Assert.True(MediaIdentityHelper.IsLikelyPlaylistUrl("https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL123456"));
+        Assert.False(MediaIdentityHelper.IsLikelyPlaylistUrl("https://www.youtube.com/watch?v=dQw4w9WgXcQ"));
+        Assert.Equal("https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            MediaIdentityHelper.BuildSingleVideoUrlIfPlaylist("https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL123456"));
+    }
+
+    [Fact]
+    public void FormatSelectionEngine_EvaluatesThumbnailAndSubtitleModes()
+    {
+        var thumb = FormatSelectionEngine.Evaluate(
+            DownloadMode.ThumbnailOnly, VideoQualityPreset.Best, VideoContainer.Mp4,
+            AudioFormat.Mp3, AudioBitrate.Original, VideoCodecPreference.Auto, false, true, null);
+        Assert.False(thumb.RequiresReencode);
+        Assert.Equal("Thumbnail", thumb.EffectiveQualityLabel);
+
+        var sub = FormatSelectionEngine.Evaluate(
+            DownloadMode.SubtitlesOnly, VideoQualityPreset.Best, VideoContainer.Mp4,
+            AudioFormat.Mp3, AudioBitrate.Original, VideoCodecPreference.Auto, false, true, null);
+        Assert.False(sub.RequiresReencode);
+        Assert.Equal("Subtitles", sub.EffectiveQualityLabel);
+    }
 }

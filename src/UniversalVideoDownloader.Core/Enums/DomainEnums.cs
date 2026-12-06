@@ -15,7 +15,42 @@ public enum DownloadMode
     QuickMp4,
     Video,
     AudioOnly,
-    ImageOrCarousel
+    ImageOrCarousel,
+    ThumbnailOnly,
+    SubtitlesOnly
+}
+
+public enum ThumbnailImageFormat
+{
+    Jpg,
+    Png
+}
+
+public enum SubtitleExportFormat
+{
+    Srt,
+    Vtt,
+    Txt
+}
+
+public enum PostQueueAction
+{
+    None,
+    OpenFolder,
+    SleepPc,
+    ShutdownPc
+}
+
+public enum LocalConversionPreset
+{
+    CompressDiscord10Mb,
+    CompressWhatsApp25Mb,
+    CompressCustomTargetMb,
+    RemuxToMp4,
+    ExtractAudio,
+    RemoveAudioMute,
+    ConvertToGif,
+    ConvertToWebP
 }
 
 public enum VideoQualityPreset
@@ -128,6 +163,7 @@ public enum DownloadErrorKind
     OutdatedDependencies,
     RateLimited,
     QualityUnavailable,
+    NoSubtitlesAvailable,
     Interrupted,
     Unknown
 }

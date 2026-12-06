@@ -1,7 +1,9 @@
 using System.Windows;
+using System.Windows.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using UniversalVideoDownloader.App.Services;
+using UniversalVideoDownloader.Core.Enums;
 using UniversalVideoDownloader.Core.Interfaces;
 using UniversalVideoDownloader.Core.Models;
 using UniversalVideoDownloader.Infrastructure.Companion;
@@ -17,10 +19,13 @@ public sealed partial class MainViewModel : ObservableObject
     private readonly CompanionBridgeServer _companionBridge;
     private readonly NotificationService _notifications;
     private readonly ShellService _shell;
+    private DispatcherTimer? _powerTimer;
+    private PostQueueAction _pendingPowerAction = PostQueueAction.None;
 
     public HomeViewModel Home { get; }
     public DownloadsViewModel Downloads { get; }
     public HistoryViewModel History { get; }
+    public ConverterViewModel Converter { get; }
     public SettingsViewModel Settings { get; }
 
     public string AppVersionLabel => $"v{_appUpdateService.CurrentVersion}";
@@ -40,17 +45,27 @@ public sealed partial class MainViewModel : ObservableObject
     [ObservableProperty] private double _appUpdateProgressPercent;
     [ObservableProperty] private string _appUpdateStatusText = string.Empty;
 
+    // v2.0 Post-Queue Power Countdown Modal (30s cancellable)
+    [ObservableProperty] private bool _isPowerCountdownVisible;
+    [ObservableProperty] private string _powerCountdownTitle = string.Empty;
+    [ObservableProperty] private string _powerCountdownMessage = string.Empty;
+    [ObservableProperty] private int _powerCountdownSeconds = 30;
+    [ObservableProperty] private double _powerCountdownProgress = 100;
+
     public event EventHandler? RequestAppExitForUpdate;
+    public event EventHandler? BringToForegroundRequested;
 
     public bool IsHomeSelected => SelectedTabIndex == 0;
     public bool IsDownloadsSelected => SelectedTabIndex == 1;
     public bool IsHistorySelected => SelectedTabIndex == 2;
-    public bool IsSettingsSelected => SelectedTabIndex == 3;
+    public bool IsConverterSelected => SelectedTabIndex == 3;
+    public bool IsSettingsSelected => SelectedTabIndex == 4;
 
     public MainViewModel(
         HomeViewModel home,
         DownloadsViewModel downloads,
         HistoryViewModel history,
+        ConverterViewModel converter,
         SettingsViewModel settings,
         ISettingsService settingsService,
         IDownloadManager downloadManager,
@@ -63,6 +78,7 @@ public sealed partial class MainViewModel : ObservableObject
         Home = home;
         Downloads = downloads;
         History = history;
+        Converter = converter;
         Settings = settings;
         _settingsService = settingsService;
         _downloadManager = downloadManager;
@@ -79,12 +95,29 @@ public sealed partial class MainViewModel : ObservableObject
             await Home.AnalyzeUrlExternalAsync(url);
         };
 
+        Downloads.PostQueueActionTriggered += (_, eArgs) => HandlePostQueueAction(eArgs.Action, eArgs.LastOutputPath);
+
         Settings.AppUpdateAvailable += (_, info) => ShowAppUpdatePrompt(info);
 
         _companionBridge.DownloadEnqueuedFromBrowser += (_, job) =>
         {
             _notifications.ShowBrowserDownloadStarted(job.Title, job.FormatLabel, job.QualityLabel);
             _ = Home.RefreshRecentDownloadsAsync();
+        };
+
+        _companionBridge.OpenAnalyzeRequested += (_, url) =>
+        {
+            Application.Current?.Dispatcher.BeginInvoke(async () =>
+            {
+                BringToForegroundRequested?.Invoke(this, EventArgs.Empty);
+                SelectedTabIndex = 0;
+                await Home.AnalyzeUrlExternalAsync(url);
+            });
+        };
+
+        _companionBridge.OpenJobFolderRequested += (_, path) =>
+        {
+            Application.Current?.Dispatcher.BeginInvoke(() => _shell.OpenInExplorer(path));
         };
 
         _downloadManager.JobCompleted += (_, job) =>
@@ -107,11 +140,12 @@ public sealed partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(IsHomeSelected));
         OnPropertyChanged(nameof(IsDownloadsSelected));
         OnPropertyChanged(nameof(IsHistorySelected));
+        OnPropertyChanged(nameof(IsConverterSelected));
         OnPropertyChanged(nameof(IsSettingsSelected));
 
         if (value == 2)
             _ = History.RefreshAsync();
-        else if (value == 3)
+        else if (value == 4)
             _ = Settings.InitializeDiagnosticsAsync();
     }
 
@@ -285,6 +319,90 @@ public sealed partial class MainViewModel : ObservableObject
         }
     }
 
+    private void HandlePostQueueAction(PostQueueAction action, string? lastOutputPath)
+    {
+        if (action == PostQueueAction.OpenFolder)
+        {
+            var target = !string.IsNullOrWhiteSpace(lastOutputPath)
+                ? lastOutputPath
+                : _settingsService.Current.OutputDirectory;
+            _shell.OpenInExplorer(target);
+            return;
+        }
+
+        if (action is PostQueueAction.SleepPc or PostQueueAction.ShutdownPc)
+        {
+            StartPowerCountdown(action);
+        }
+    }
+
+    public void StartPowerCountdown(PostQueueAction action)
+    {
+        Application.Current?.Dispatcher.BeginInvoke(() =>
+        {
+            StopPowerTimer();
+            _pendingPowerAction = action;
+            PowerCountdownSeconds = 30;
+            PowerCountdownProgress = 100;
+            UpdatePowerCountdownTexts();
+            IsPowerCountdownVisible = true;
+            BringToForegroundRequested?.Invoke(this, EventArgs.Empty);
+
+            _powerTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+            _powerTimer.Tick += (_, _) =>
+            {
+                PowerCountdownSeconds--;
+                PowerCountdownProgress = Math.Clamp(PowerCountdownSeconds / 30.0 * 100.0, 0, 100);
+                UpdatePowerCountdownTexts();
+
+                if (PowerCountdownSeconds <= 0)
+                {
+                    ExecutePowerActionNow();
+                }
+            };
+            _powerTimer.Start();
+        });
+    }
+
+    private void UpdatePowerCountdownTexts()
+    {
+        var loc = LocalizationService.Instance;
+        var isSleep = _pendingPowerAction == PostQueueAction.SleepPc;
+        PowerCountdownTitle = loc[isSleep ? "PowerModal_SleepTitle" : "PowerModal_ShutdownTitle"];
+        PowerCountdownMessage = loc.Format(isSleep ? "PowerModal_SleepDesc" : "PowerModal_ShutdownDesc", Math.Max(0, PowerCountdownSeconds));
+    }
+
+    private void StopPowerTimer()
+    {
+        if (_powerTimer is not null)
+        {
+            _powerTimer.Stop();
+            _powerTimer = null;
+        }
+    }
+
+    [RelayCommand]
+    private void CancelPowerCountdown()
+    {
+        StopPowerTimer();
+        _pendingPowerAction = PostQueueAction.None;
+        IsPowerCountdownVisible = false;
+    }
+
+    [RelayCommand]
+    private void ExecutePowerActionNow()
+    {
+        var action = _pendingPowerAction;
+        StopPowerTimer();
+        _pendingPowerAction = PostQueueAction.None;
+        IsPowerCountdownVisible = false;
+
+        if (action == PostQueueAction.SleepPc)
+            _shell.SleepComputer();
+        else if (action == PostQueueAction.ShutdownPc)
+            _shell.ShutdownComputer();
+    }
+
     private void SetBanner(string message)
     {
         Application.Current?.Dispatcher.BeginInvoke(() => DependencyBannerMessage = message);
@@ -293,5 +411,6 @@ public sealed partial class MainViewModel : ObservableObject
     [RelayCommand] private void NavigateHome() => SelectedTabIndex = 0;
     [RelayCommand] private void NavigateDownloads() => SelectedTabIndex = 1;
     [RelayCommand] private void NavigateHistory() => SelectedTabIndex = 2;
-    [RelayCommand] private void NavigateSettings() => SelectedTabIndex = 3;
+    [RelayCommand] private void NavigateConverter() => SelectedTabIndex = 3;
+    [RelayCommand] private void NavigateSettings() => SelectedTabIndex = 4;
 }

@@ -120,10 +120,17 @@ public sealed partial class DownloadsViewModel : ObservableObject
     private readonly IDownloadManager _manager;
     private readonly ShellService _shell;
     private readonly Dictionary<string, DownloadItemViewModel> _index = new();
+    private bool _sawActiveSincePostActionArmed;
+    private bool _completedAnyInCurrentRun;
+    private string? _lastCompletedOutputPath;
+
+    public event EventHandler<(PostQueueAction Action, string? LastOutputPath)>? PostQueueActionTriggered;
 
     public ObservableCollection<DownloadItemViewModel> AllItems { get; } = [];
     public ObservableCollection<DownloadItemViewModel> FilteredItems { get; } = [];
+    public IReadOnlyList<PostQueueAction> PostQueueActions { get; } = Enum.GetValues<PostQueueAction>();
 
+    [ObservableProperty] private PostQueueAction _selectedPostQueueAction = PostQueueAction.None;
     [ObservableProperty] private string _activeFilter = "all";
     [ObservableProperty] private string _searchQuery = string.Empty;
     [ObservableProperty] private int _totalCount;
@@ -144,10 +151,17 @@ public sealed partial class DownloadsViewModel : ObservableObject
         _manager.JobAdded += (_, job) => RunOnUi(() => UpsertItem(job));
         _manager.JobUpdated += (_, job) => RunOnUi(() => UpsertItem(job));
         _manager.JobRemoved += (_, job) => RunOnUi(() => RemoveItem(job.Id));
+        _manager.JobCompleted += (_, job) => RunOnUi(() =>
+        {
+            _completedAnyInCurrentRun = true;
+            _lastCompletedOutputPath = job.OutputFilePath;
+            CheckPostQueueCompletion();
+        });
         LocalizationService.Instance.LanguageChanged += (_, _) => RunOnUi(() =>
         {
             foreach (var item in AllItems)
                 item.RefreshLocalizedStatus();
+            OnPropertyChanged(nameof(PostQueueActions));
         });
     }
 
@@ -169,6 +183,42 @@ public sealed partial class DownloadsViewModel : ObservableObject
 
     partial void OnActiveFilterChanged(string value) => RebuildFilterAndMetrics();
     partial void OnSearchQueryChanged(string value) => RebuildFilterAndMetrics();
+
+    partial void OnSelectedPostQueueActionChanged(PostQueueAction value)
+    {
+        if (value == PostQueueAction.None)
+        {
+            _sawActiveSincePostActionArmed = false;
+            _completedAnyInCurrentRun = false;
+        }
+        else
+        {
+            _sawActiveSincePostActionArmed = ActiveCount > 0;
+            _completedAnyInCurrentRun = false;
+        }
+    }
+
+    private void CheckPostQueueCompletion()
+    {
+        if (SelectedPostQueueAction == PostQueueAction.None)
+            return;
+
+        if (ActiveCount > 0)
+        {
+            _sawActiveSincePostActionArmed = true;
+            return;
+        }
+
+        if (_sawActiveSincePostActionArmed && _completedAnyInCurrentRun)
+        {
+            var action = SelectedPostQueueAction;
+            var lastPath = _lastCompletedOutputPath;
+            SelectedPostQueueAction = PostQueueAction.None;
+            _sawActiveSincePostActionArmed = false;
+            _completedAnyInCurrentRun = false;
+            PostQueueActionTriggered?.Invoke(this, (action, lastPath));
+        }
+    }
 
     [RelayCommand] private void SetFilter(string filter) => ActiveFilter = filter;
     [RelayCommand] private Task PauseAllAsync() => _manager.PauseAllAsync();
@@ -246,7 +296,10 @@ public sealed partial class DownloadsViewModel : ObservableObject
         }
 
         IsEmpty = FilteredItems.Count == 0;
+        if (ActiveCount > 0 && SelectedPostQueueAction != PostQueueAction.None)
+            _sawActiveSincePostActionArmed = true;
         UpdateTaskbarProgress();
+        CheckPostQueueCompletion();
     }
 
     private void UpdateTaskbarProgress()

@@ -188,7 +188,37 @@ public sealed class EnumFriendlyNameConverter : IValueConverter
                 DownloadMode.Video => loc["Preview_ModeVideo"],
                 DownloadMode.AudioOnly => loc["Preview_ModeAudio"],
                 DownloadMode.ImageOrCarousel => loc["Preview_ModeMedia"],
+                DownloadMode.ThumbnailOnly => loc["Preview_ThumbnailOnly"],
+                DownloadMode.SubtitlesOnly => loc["Preview_SubtitlesOnly"],
                 _ => dm.ToString()
+            },
+            ThumbnailImageFormat tf => tf.ToString().ToUpperInvariant(),
+            SubtitleExportFormat sf => sf switch
+            {
+                SubtitleExportFormat.Srt => "SRT",
+                SubtitleExportFormat.Vtt => "VTT",
+                SubtitleExportFormat.Txt => "TXT",
+                _ => sf.ToString().ToUpperInvariant()
+            },
+            PostQueueAction pqa => pqa switch
+            {
+                PostQueueAction.None => loc["PostQueue_None"],
+                PostQueueAction.OpenFolder => loc["PostQueue_OpenFolder"],
+                PostQueueAction.SleepPc => loc["PostQueue_SleepPc"],
+                PostQueueAction.ShutdownPc => loc["PostQueue_ShutdownPc"],
+                _ => pqa.ToString()
+            },
+            LocalConversionPreset lcp => lcp switch
+            {
+                LocalConversionPreset.CompressDiscord10Mb => loc["Converter_PresetDiscord"],
+                LocalConversionPreset.CompressWhatsApp25Mb => loc["Converter_PresetWhatsApp"],
+                LocalConversionPreset.CompressCustomTargetMb => loc["Converter_PresetCustom"],
+                LocalConversionPreset.RemuxToMp4 => loc["Converter_PresetRemux"],
+                LocalConversionPreset.ExtractAudio => loc["Converter_PresetExtractAudio"],
+                LocalConversionPreset.RemoveAudioMute => loc["Converter_PresetMute"],
+                LocalConversionPreset.ConvertToGif => loc["Converter_PresetGif"],
+                LocalConversionPreset.ConvertToWebP => loc["Converter_PresetWebP"],
+                _ => lcp.ToString()
             },
             AppThemeMode tm => tm switch
             {

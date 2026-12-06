@@ -31,6 +31,32 @@ public static class FormatSelectionEngine
                 EstimatedBytes: formats.FirstOrDefault()?.FileSizeBytes);
         }
 
+        if (mode == DownloadMode.ThumbnailOnly)
+        {
+            return new ConversionAssessment(
+                RequiresReencode: false,
+                RequiresRemux: false,
+                ReasonCode: "ThumbnailOnly",
+                OutputExtension: "jpg",
+                FormatSelector: "best",
+                EffectiveQualityLabel: "Thumbnail",
+                EffectiveCodecLabel: "IMG",
+                EstimatedBytes: null);
+        }
+
+        if (mode == DownloadMode.SubtitlesOnly)
+        {
+            return new ConversionAssessment(
+                RequiresReencode: false,
+                RequiresRemux: false,
+                ReasonCode: "SubtitlesOnly",
+                OutputExtension: "srt",
+                FormatSelector: "best",
+                EffectiveQualityLabel: "Subtitles",
+                EffectiveCodecLabel: "SUB",
+                EstimatedBytes: null);
+        }
+
         if (mode == DownloadMode.AudioOnly)
         {
             return EvaluateAudio(audioFormat, audioBitrate, formats);

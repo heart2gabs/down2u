@@ -19,6 +19,9 @@ public sealed class ShellService
     [DllImport("ole32.dll")]
     private static extern void CoTaskMemFree(IntPtr pv);
 
+    [DllImport("powrprof.dll", SetLastError = true)]
+    private static extern bool SetSuspendState(bool hibernate, bool forceCritical, bool disableWakeEvent);
+
     public ShellService(ClipboardMonitorService clipboardMonitor)
     {
         _clipboardMonitor = clipboardMonitor;
@@ -188,5 +191,56 @@ public sealed class ShellService
         };
 
         return dialog.ShowDialog() == true ? dialog.FileName : null;
+    }
+
+    public string[] PickMediaFiles(string title)
+    {
+        var dialog = new OpenFileDialog
+        {
+            Title = title,
+            Multiselect = true,
+            Filter = "Media files (*.mp4;*.mkv;*.mov;*.webm;*.avi;*.flv;*.wmv;*.m4v;*.ts;*.mp3;*.wav;*.flac;*.m4a;*.ogg;*.opus;*.aac)|*.mp4;*.mkv;*.mov;*.webm;*.avi;*.flv;*.wmv;*.m4v;*.ts;*.mp3;*.wav;*.flac;*.m4a;*.ogg;*.opus;*.aac|All files (*.*)|*.*",
+            CheckFileExists = true
+        };
+
+        return dialog.ShowDialog() == true ? dialog.FileNames : [];
+    }
+
+    public bool SleepComputer()
+    {
+        try
+        {
+            return SetSuspendState(hibernate: false, forceCritical: false, disableWakeEvent: false);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public bool ShutdownComputer()
+    {
+        try
+        {
+            var shutdownExe = Path.Combine(Environment.SystemDirectory, "shutdown.exe");
+            if (!File.Exists(shutdownExe))
+                return false;
+
+            var psi = new ProcessStartInfo
+            {
+                FileName = shutdownExe,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+            psi.ArgumentList.Add("/s");
+            psi.ArgumentList.Add("/t");
+            psi.ArgumentList.Add("0");
+            Process.Start(psi);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
     }
 }

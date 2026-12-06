@@ -3,6 +3,7 @@ using Microsoft.Data.Sqlite;
 using UniversalVideoDownloader.Core.Enums;
 using UniversalVideoDownloader.Core.Interfaces;
 using UniversalVideoDownloader.Core.Models;
+using UniversalVideoDownloader.Core.Services;
 
 namespace UniversalVideoDownloader.Infrastructure.Storage;
 
@@ -50,6 +51,8 @@ public sealed class SqliteHistoryRepository : IHistoryRepository
             CREATE TABLE IF NOT EXISTS DownloadHistory (
                 Id TEXT PRIMARY KEY,
                 Url TEXT NOT NULL,
+                MediaId TEXT,
+                NormalizedUrl TEXT,
                 Title TEXT NOT NULL,
                 Author TEXT NOT NULL DEFAULT '',
                 PlatformId TEXT NOT NULL,
@@ -64,22 +67,58 @@ public sealed class SqliteHistoryRepository : IHistoryRepository
             );
             CREATE INDEX IF NOT EXISTS IX_DownloadHistory_Date ON DownloadHistory(DownloadedAtUtc DESC);
             CREATE INDEX IF NOT EXISTS IX_DownloadHistory_Platform ON DownloadHistory(PlatformId);
+            CREATE INDEX IF NOT EXISTS IX_DownloadHistory_Url ON DownloadHistory(Url);
             """;
         await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+
+        // Safe idempotent migration for v1.x databases missing MediaId / NormalizedUrl columns
+        var columns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        await using (var infoCmd = conn.CreateCommand())
+        {
+            infoCmd.CommandText = "PRAGMA table_info(DownloadHistory);";
+            await using var reader = await infoCmd.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                columns.Add(reader.GetString(1));
+        }
+
+        if (!columns.Contains("MediaId"))
+        {
+            await using var alter = conn.CreateCommand();
+            alter.CommandText = "ALTER TABLE DownloadHistory ADD COLUMN MediaId TEXT;";
+            await alter.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        if (!columns.Contains("NormalizedUrl"))
+        {
+            await using var alter = conn.CreateCommand();
+            alter.CommandText = "ALTER TABLE DownloadHistory ADD COLUMN NormalizedUrl TEXT;";
+            await alter.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        await using var idxCmd = conn.CreateCommand();
+        idxCmd.CommandText = """
+            CREATE INDEX IF NOT EXISTS IX_DownloadHistory_MediaId ON DownloadHistory(PlatformId, MediaId);
+            CREATE INDEX IF NOT EXISTS IX_DownloadHistory_NormUrl ON DownloadHistory(NormalizedUrl);
+            """;
+        await idxCmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
     public async Task AddAsync(HistoryEntry entry, CancellationToken cancellationToken = default)
     {
+        var (normUrl, canonicalMediaId, _) = MediaIdentityHelper.ExtractIdentity(entry.Url, entry.MediaId, entry.PlatformId);
+
         await using var conn = await _factory.OpenAsync(cancellationToken).ConfigureAwait(false);
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = """
             INSERT OR REPLACE INTO DownloadHistory
-            (Id, Url, Title, Author, PlatformId, PlatformName, ThumbnailPath, FilePath, FileSizeBytes, Format, Resolution, DurationSeconds, DownloadedAtUtc)
+            (Id, Url, MediaId, NormalizedUrl, Title, Author, PlatformId, PlatformName, ThumbnailPath, FilePath, FileSizeBytes, Format, Resolution, DurationSeconds, DownloadedAtUtc)
             VALUES
-            ($id, $url, $title, $author, $platformId, $platformName, $thumb, $filePath, $size, $format, $res, $dur, $date);
+            ($id, $url, $mediaId, $normUrl, $title, $author, $platformId, $platformName, $thumb, $filePath, $size, $format, $res, $dur, $date);
             """;
         cmd.Parameters.AddWithValue("$id", entry.Id);
         cmd.Parameters.AddWithValue("$url", entry.Url);
+        cmd.Parameters.AddWithValue("$mediaId", (object?)canonicalMediaId ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$normUrl", string.IsNullOrWhiteSpace(normUrl) ? DBNull.Value : normUrl);
         cmd.Parameters.AddWithValue("$title", entry.Title);
         cmd.Parameters.AddWithValue("$author", entry.Author ?? string.Empty);
         cmd.Parameters.AddWithValue("$platformId", entry.PlatformId);
@@ -134,7 +173,7 @@ public sealed class SqliteHistoryRepository : IHistoryRepository
         };
 
         cmd.CommandText = $"""
-            SELECT Id, Url, Title, Author, PlatformId, PlatformName, ThumbnailPath, FilePath, FileSizeBytes, Format, Resolution, DurationSeconds, DownloadedAtUtc
+            SELECT Id, Url, MediaId, Title, Author, PlatformId, PlatformName, ThumbnailPath, FilePath, FileSizeBytes, Format, Resolution, DurationSeconds, DownloadedAtUtc
             FROM DownloadHistory
             {where}
             ORDER BY {orderBy}
@@ -146,28 +185,154 @@ public sealed class SqliteHistoryRepository : IHistoryRepository
         await using var reader = await cmd.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
-            list.Add(new HistoryEntry
-            {
-                Id = reader.GetString(0),
-                Url = reader.GetString(1),
-                Title = reader.GetString(2),
-                Author = reader.GetString(3),
-                PlatformId = reader.GetString(4),
-                PlatformName = reader.GetString(5),
-                ThumbnailPath = reader.IsDBNull(6) ? null : reader.GetString(6),
-                FilePath = reader.GetString(7),
-                FileSizeBytes = reader.GetInt64(8),
-                Format = reader.GetString(9),
-                Resolution = reader.GetString(10),
-                DurationSeconds = reader.IsDBNull(11) ? null : reader.GetInt32(11),
-                DownloadedAtUtc = DateTime.TryParse(reader.GetString(12), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var dt)
-                    ? dt
-                    : DateTime.UtcNow
-            });
+            list.Add(ReadHistoryEntry(reader));
         }
 
         return list;
     }
+
+    public async Task<HistoryEntry?> FindDuplicateAsync(
+        string? url,
+        string? mediaId = null,
+        string? platformId = null,
+        CancellationToken cancellationToken = default)
+    {
+        var (normUrl, canonicalId, resolvedPlatform) = MediaIdentityHelper.ExtractIdentity(url, mediaId, platformId);
+        if (string.IsNullOrWhiteSpace(url) && string.IsNullOrWhiteSpace(canonicalId))
+            return null;
+
+        await using var conn = await _factory.OpenAsync(cancellationToken).ConfigureAwait(false);
+        return await FindDuplicateWithConnectionAsync(conn, url?.Trim(), normUrl, canonicalId, resolvedPlatform, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    public async Task<IReadOnlyDictionary<string, HistoryEntry>> FindDuplicatesBatchAsync(
+        IEnumerable<(string Key, string? Url, string? MediaId, string? PlatformId)> items,
+        CancellationToken cancellationToken = default)
+    {
+        var results = new Dictionary<string, HistoryEntry>(StringComparer.OrdinalIgnoreCase);
+        var list = items.ToList();
+        if (list.Count == 0)
+            return results;
+
+        await using var conn = await _factory.OpenAsync(cancellationToken).ConfigureAwait(false);
+        foreach (var item in list)
+        {
+            if (string.IsNullOrWhiteSpace(item.Key) || results.ContainsKey(item.Key))
+                continue;
+
+            var (normUrl, canonicalId, resolvedPlatform) = MediaIdentityHelper.ExtractIdentity(item.Url, item.MediaId, item.PlatformId);
+            var match = await FindDuplicateWithConnectionAsync(conn, item.Url?.Trim(), normUrl, canonicalId, resolvedPlatform, cancellationToken)
+                .ConfigureAwait(false);
+            if (match is not null)
+                results[item.Key] = match;
+        }
+
+        return results;
+    }
+
+    private static async Task<HistoryEntry?> FindDuplicateWithConnectionAsync(
+        SqliteConnection conn,
+        string? rawUrl,
+        string normUrl,
+        string? canonicalId,
+        string? platformId,
+        CancellationToken cancellationToken)
+    {
+        // 1. Fast indexed lookup by exact Url, NormalizedUrl, or (PlatformId, MediaId)
+        await using (var cmd = conn.CreateCommand())
+        {
+            var predicates = new List<string>();
+            if (!string.IsNullOrWhiteSpace(rawUrl))
+            {
+                predicates.Add("LOWER(Url) = LOWER($rawUrl)");
+                cmd.Parameters.AddWithValue("$rawUrl", rawUrl);
+            }
+            if (!string.IsNullOrWhiteSpace(normUrl))
+            {
+                predicates.Add("LOWER(NormalizedUrl) = LOWER($normUrl)");
+                predicates.Add("LOWER(Url) = LOWER($normUrl)");
+                cmd.Parameters.AddWithValue("$normUrl", normUrl);
+            }
+            if (!string.IsNullOrWhiteSpace(canonicalId))
+            {
+                if (!string.IsNullOrWhiteSpace(platformId))
+                {
+                    predicates.Add("(LOWER(PlatformId) = LOWER($pid) AND LOWER(MediaId) = LOWER($mid))");
+                    cmd.Parameters.AddWithValue("$pid", platformId);
+                }
+                else
+                {
+                    predicates.Add("LOWER(MediaId) = LOWER($mid)");
+                }
+                cmd.Parameters.AddWithValue("$mid", canonicalId);
+            }
+
+            if (predicates.Count == 0)
+                return null;
+
+            cmd.CommandText = $"""
+                SELECT Id, Url, MediaId, Title, Author, PlatformId, PlatformName, ThumbnailPath, FilePath, FileSizeBytes, Format, Resolution, DurationSeconds, DownloadedAtUtc
+                FROM DownloadHistory
+                WHERE ({string.Join(" OR ", predicates)})
+                  AND Resolution NOT IN ('Thumbnail', 'Subtitles')
+                ORDER BY DownloadedAtUtc DESC
+                LIMIT 1;
+                """;
+
+            await using var reader = await cmd.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            if (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                return ReadHistoryEntry(reader);
+        }
+
+        // 2. Fallback for legacy v1.x rows whose MediaId/NormalizedUrl weren't populated yet
+        if (!string.IsNullOrWhiteSpace(canonicalId))
+        {
+            await using var legacyCmd = conn.CreateCommand();
+            legacyCmd.CommandText = """
+                SELECT Id, Url, MediaId, Title, Author, PlatformId, PlatformName, ThumbnailPath, FilePath, FileSizeBytes, Format, Resolution, DurationSeconds, DownloadedAtUtc
+                FROM DownloadHistory
+                WHERE MediaId IS NULL AND Url LIKE $likePattern AND Resolution NOT IN ('Thumbnail', 'Subtitles')
+                ORDER BY DownloadedAtUtc DESC
+                LIMIT 10;
+                """;
+            legacyCmd.Parameters.AddWithValue("$likePattern", $"%{canonicalId}%");
+
+            await using var reader = await legacyCmd.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                var candidate = ReadHistoryEntry(reader);
+                var (_, candId, candPlat) = MediaIdentityHelper.ExtractIdentity(candidate.Url, candidate.MediaId, candidate.PlatformId);
+                if (string.Equals(candId, canonicalId, StringComparison.OrdinalIgnoreCase) &&
+                    (string.IsNullOrWhiteSpace(platformId) || string.Equals(candPlat, platformId, StringComparison.OrdinalIgnoreCase)))
+                {
+                    return candidate;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private static HistoryEntry ReadHistoryEntry(SqliteDataReader reader) => new()
+    {
+        Id = reader.GetString(0),
+        Url = reader.GetString(1),
+        MediaId = reader.IsDBNull(2) ? null : reader.GetString(2),
+        Title = reader.GetString(3),
+        Author = reader.GetString(4),
+        PlatformId = reader.GetString(5),
+        PlatformName = reader.GetString(6),
+        ThumbnailPath = reader.IsDBNull(7) ? null : reader.GetString(7),
+        FilePath = reader.GetString(8),
+        FileSizeBytes = reader.GetInt64(9),
+        Format = reader.GetString(10),
+        Resolution = reader.GetString(11),
+        DurationSeconds = reader.IsDBNull(12) ? null : reader.GetInt32(12),
+        DownloadedAtUtc = DateTime.TryParse(reader.GetString(13), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var dt)
+            ? dt
+            : DateTime.UtcNow
+    };
 
     public async Task DeleteAsync(string id, CancellationToken cancellationToken = default)
     {

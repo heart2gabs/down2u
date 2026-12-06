@@ -1,0 +1,31 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
+
+PackageIdentifier: heart2gabs.down2u
+PackageVersion: 2.0.0
+PackageLocale: en-US
+Publisher: heart2gabs
+PublisherUrl: https://github.com/heart2gabs
+PublisherSupportUrl: https://github.com/heart2gabs/down2u/issues
+PrivacyUrl: https://github.com/heart2gabs/down2u/blob/main/PRIVACY.md
+Author: heart2gabs
+PackageName: down2u
+PackageUrl: https://github.com/heart2gabs/down2u
+License: MIT
+LicenseUrl: https://github.com/heart2gabs/down2u/blob/main/LICENSE
+Copyright: Copyright (c) 2026 down2u
+ShortDescription: Native, privacy-first Windows media downloader and offline FFmpeg converter.
+Description: |-
+  down2u is a fast, native, 100% local Windows 10/11 desktop media downloader and offline FFmpeg converter built with C# and .NET 10 (WPF + Windows 11 Mica).
+  Features include 26 priority platforms + 1,700+ sites via yt-dlp, clip/trim & chapters, native drag-out to editors, thumbnail/subtitle-only downloads, offline Discord/WhatsApp compression & lossless remux, SQLite duplicate detection, post-queue actions, and Chromium/Firefox companion extensions.
+Moniker: down2u
+Tags:
+  - video-downloader
+  - audio-downloader
+  - yt-dlp
+  - ffmpeg
+  - media-converter
+  - windows
+  - open-source
+ReleaseNotesUrl: https://github.com/heart2gabs/down2u/releases/tag/v2.0.0
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0

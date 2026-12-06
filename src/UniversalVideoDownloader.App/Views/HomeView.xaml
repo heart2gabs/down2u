@@ -3,6 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:svc="clr-namespace:UniversalVideoDownloader.App.Services"
              mc:Ignorable="d">
     <UserControl.Resources>
         <!-- Crisp Rounded-Square Platform Tile Style -->
@@ -336,6 +337,31 @@
                             </StackPanel>
                         </Grid>
 
+                        <!-- v2.0 Duplicate Detection Banner (SQLite History) -->
+                        <Border Margin="0,12,0,0" Padding="11,8" CornerRadius="8"
+                                Background="{DynamicResource SuccessBgBrush}"
+                                BorderBrush="{DynamicResource SuccessBrush}" BorderThickness="1"
+                                Visibility="{Binding HasDuplicateWarning, Converter={StaticResource BoolToVis}}">
+                            <Grid>
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock Text="&#xE73E;" Style="{StaticResource GlyphIcon}" FontSize="12"
+                                               Foreground="{DynamicResource SuccessBrush}" Margin="0,0,8,0" />
+                                    <TextBlock Text="{Binding DuplicateWarningText}" FontSize="12.5" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
+                                </StackPanel>
+
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                    <Button Style="{StaticResource GhostButton}" Padding="9,3" MinHeight="24"
+                                            Visibility="{Binding DuplicateFileExists, Converter={StaticResource BoolToVis}}"
+                                            Command="{Binding OpenDuplicateFileCommand}"
+                                            Content="{DynamicResource Action_OpenFile}" />
+                                    <Button Style="{StaticResource GhostButton}" Padding="9,3" MinHeight="24" Margin="4,0,0,0"
+                                            Command="{Binding OpenDuplicateFolderCommand}"
+                                            Content="{DynamicResource Action_OpenFolder}" />
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+
                         <!-- Playlist / Carousel Selectable Items -->
                         <Border Margin="0,14,0,0" Padding="10" CornerRadius="8"
                                 Background="{DynamicResource InputFillBrush}"
@@ -349,6 +375,11 @@
                                         <Run Text="{Binding CollectionItems.Count, Mode=OneWay}" />
                                     </TextBlock>
                                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                        <Button Style="{StaticResource GhostButton}" Padding="8,3" MinHeight="24" Margin="0,0,4,0"
+                                                Visibility="{Binding HasCollectionDuplicates, Converter={StaticResource BoolToVis}}"
+                                                Command="{Binding SkipDuplicateItemsCommand}">
+                                            <TextBlock Text="{Binding SkipDuplicatesText}" FontSize="11.5" Foreground="{DynamicResource SuccessBrush}" />
+                                        </Button>
                                         <Button Style="{StaticResource GhostButton}" Padding="8,3" MinHeight="24"
                                                 Command="{Binding SelectAllItemsCommand}" Content="{DynamicResource Preview_SelectAll}" />
                                         <Button Style="{StaticResource GhostButton}" Padding="8,3" MinHeight="24" Margin="4,0,0,0"
@@ -382,15 +413,21 @@
                                                     <ColumnDefinition Width="*" />
                                                     <ColumnDefinition Width="Auto" />
                                                     <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="Auto" />
                                                 </Grid.ColumnDefinitions>
                                                 <CheckBox Grid.Column="0" IsChecked="{Binding IsSelected}" VerticalAlignment="Center" />
                                                 <TextBlock Grid.Column="1" Text="{Binding Title}" TextTrimming="CharacterEllipsis"
                                                            Foreground="{DynamicResource TextPrimaryBrush}"
                                                            VerticalAlignment="Center" Margin="6,0,10,0" FontSize="12.5" />
-                                                <Border Grid.Column="2" Padding="5,1" CornerRadius="3" Background="{DynamicResource BadgeNeutralBgBrush}" Margin="0,0,8,0">
+                                                <Border Grid.Column="2" Padding="6,1" CornerRadius="3" Background="{DynamicResource SuccessBgBrush}" Margin="0,0,6,0"
+                                                        Visibility="{Binding IsAlreadyDownloaded, Converter={StaticResource BoolToVis}}">
+                                                    <TextBlock Text="{Binding AlreadyDownloadedText}" FontSize="10.5" FontWeight="SemiBold"
+                                                               Foreground="{DynamicResource SuccessBrush}" />
+                                                </Border>
+                                                <Border Grid.Column="3" Padding="5,1" CornerRadius="3" Background="{DynamicResource BadgeNeutralBgBrush}" Margin="0,0,8,0">
                                                     <TextBlock Text="{Binding KindBadge}" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}" />
                                                 </Border>
-                                                <TextBlock Grid.Column="3" Text="{Binding DurationText}" Style="{StaticResource CaptionText}" VerticalAlignment="Center" />
+                                                <TextBlock Grid.Column="4" Text="{Binding DurationText}" Style="{StaticResource CaptionText}" VerticalAlignment="Center" />
                                             </Grid>
                                         </DataTemplate>
                                     </ListBox.ItemTemplate>
@@ -401,25 +438,126 @@
                         <!-- Divider -->
                         <Border Height="1" Background="{DynamicResource HairlineBorderBrush}" Margin="0,16,0,14" />
 
-                        <!-- Output Mode Switcher -->
-                        <Border Background="{DynamicResource InputFillBrush}" CornerRadius="7" Padding="3" HorizontalAlignment="Left" Margin="0,0,0,14">
-                            <StackPanel Orientation="Horizontal">
-                                <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="OutputMode"
-                                             IsChecked="{Binding IsQuickMode, Mode=OneWay}"
-                                             Command="{Binding SetModeCommand}" CommandParameter="QuickMp4"
-                                             Content="{DynamicResource Preview_ModeQuick}" />
-                                <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="OutputMode"
-                                             IsChecked="{Binding IsVideoMode, Mode=OneWay}"
-                                             Command="{Binding SetModeCommand}" CommandParameter="Video"
-                                             Content="{DynamicResource Preview_ModeVideo}" />
-                                <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="OutputMode"
-                                             IsChecked="{Binding IsAudioMode, Mode=OneWay}"
-                                             Command="{Binding SetModeCommand}" CommandParameter="AudioOnly"
-                                             Content="{DynamicResource Preview_ModeAudio}" />
-                                <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="OutputMode"
-                                             IsChecked="{Binding IsImageMode, Mode=OneWay}"
-                                             Command="{Binding SetModeCommand}" CommandParameter="ImageOrCarousel"
-                                             Content="{DynamicResource Preview_ModeMedia}" />
+                        <!-- Output Mode Switcher + Contextual Clip / Trim Toggle -->
+                        <Grid Margin="0,0,0,14">
+                            <Border Background="{DynamicResource InputFillBrush}" CornerRadius="7" Padding="3" HorizontalAlignment="Left">
+                                <StackPanel Orientation="Horizontal">
+                                    <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="OutputMode"
+                                                 IsChecked="{Binding IsQuickMode, Mode=OneWay}"
+                                                 Command="{Binding SetModeCommand}" CommandParameter="QuickMp4"
+                                                 Content="{DynamicResource Preview_ModeQuick}" />
+                                    <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="OutputMode"
+                                                 IsChecked="{Binding IsVideoMode, Mode=OneWay}"
+                                                 Command="{Binding SetModeCommand}" CommandParameter="Video"
+                                                 Content="{DynamicResource Preview_ModeVideo}" />
+                                    <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="OutputMode"
+                                                 IsChecked="{Binding IsAudioMode, Mode=OneWay}"
+                                                 Command="{Binding SetModeCommand}" CommandParameter="AudioOnly"
+                                                 Content="{DynamicResource Preview_ModeAudio}" />
+                                    <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="OutputMode"
+                                                 IsChecked="{Binding IsImageMode, Mode=OneWay}"
+                                                 Command="{Binding SetModeCommand}" CommandParameter="ImageOrCarousel"
+                                                 Content="{DynamicResource Preview_ModeMedia}" />
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Clip / Trim Pill Button -->
+                            <Button HorizontalAlignment="Right" Padding="11,5" MinHeight="32"
+                                    Visibility="{Binding CanUseClip, Converter={StaticResource BoolToVis}}"
+                                    Command="{Binding ToggleClipPanelCommand}">
+                                <Button.Style>
+                                    <Style TargetType="Button" BasedOn="{StaticResource SecondaryButton}">
+                                        <Setter Property="FontSize" Value="12" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsClipPanelOpen}" Value="True">
+                                                <Setter Property="Background" Value="{DynamicResource AccentSubtleBrush}" />
+                                                <Setter Property="BorderBrush" Value="{DynamicResource AccentSubtleBorderBrush}" />
+                                                <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Button.Style>
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock Text="&#xE8C6;" Style="{StaticResource GlyphIcon}" FontSize="12" Margin="0,0,6,0"
+                                               Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                                    <TextBlock Text="{DynamicResource Preview_ClipToggle}" FontSize="12" FontWeight="Medium"
+                                               Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                                    <Border Margin="7,0,0,0" Padding="6,1" CornerRadius="4"
+                                            Background="{DynamicResource AccentSubtleBrush}"
+                                            Visibility="{Binding ClipRangeBadgeText, Converter={StaticResource StringToVis}}">
+                                        <TextBlock Text="{Binding ClipRangeBadgeText}" FontSize="10.5" FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource AccentBrush}" />
+                                    </Border>
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+
+                        <!-- Expandable Clip / Trim & Chapters Panel -->
+                        <Border Margin="0,0,0,14" Padding="12" CornerRadius="8"
+                                Background="{DynamicResource InputFillBrush}"
+                                BorderBrush="{DynamicResource HairlineBorderBrush}" BorderThickness="1"
+                                Visibility="{Binding IsClipPanelOpen, Converter={StaticResource BoolToVis}}">
+                            <StackPanel>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="136" />
+                                        <ColumnDefinition Width="136" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <StackPanel Grid.Column="0" Margin="0,0,10,0">
+                                        <TextBlock Text="{DynamicResource Preview_ClipStart}" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                                        <TextBox Text="{Binding ClipStartText, UpdateSourceTrigger=PropertyChanged}"
+                                                 Tag="00:00:00" MinHeight="32" Padding="10,4" />
+                                    </StackPanel>
+
+                                    <StackPanel Grid.Column="1" Margin="0,0,12,0">
+                                        <TextBlock Text="{DynamicResource Preview_ClipEnd}" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                                        <TextBox Text="{Binding ClipEndText, UpdateSourceTrigger=PropertyChanged}"
+                                                 Tag="00:01:30" MinHeight="32" Padding="10,4" />
+                                    </StackPanel>
+
+                                    <TextBlock Grid.Column="2" Text="{DynamicResource Preview_ClipHint}" Style="{StaticResource CaptionText}"
+                                               VerticalAlignment="Bottom" Margin="0,0,10,7" TextWrapping="Wrap" />
+
+                                    <Button Grid.Column="3" Style="{StaticResource GhostButton}" VerticalAlignment="Bottom"
+                                            Padding="8,5" MinHeight="30"
+                                            Command="{Binding ClearClipCommand}"
+                                            Content="{DynamicResource Preview_ClipClear}" />
+                                </Grid>
+
+                                <TextBlock Text="{Binding ClipValidationError}" FontSize="11.5"
+                                           Foreground="{DynamicResource ErrorBrush}" Margin="0,6,0,0"
+                                           Visibility="{Binding ClipValidationError, Converter={StaticResource StringToVis}}" />
+
+                                <!-- Clickable Chapters Strip -->
+                                <StackPanel Margin="0,10,0,0" Visibility="{Binding HasChapters, Converter={StaticResource BoolToVis}}">
+                                    <TextBlock Text="{Binding ChaptersHeaderText}" Style="{StaticResource CaptionText}" FontWeight="SemiBold" Margin="0,0,0,6" />
+                                    <ScrollViewer MaxHeight="92" VerticalScrollBarVisibility="Auto">
+                                        <ItemsControl ItemsSource="{Binding Chapters}">
+                                            <ItemsControl.ItemsPanel>
+                                                <ItemsPanelTemplate>
+                                                    <WrapPanel />
+                                                </ItemsPanelTemplate>
+                                            </ItemsControl.ItemsPanel>
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Button Style="{StaticResource SecondaryButton}" Padding="8,4" MinHeight="26" Margin="0,0,6,6"
+                                                            Command="{Binding DataContext.SelectChapterCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                            CommandParameter="{Binding}"
+                                                            ToolTip="{Binding RangeLabel}">
+                                                        <StackPanel Orientation="Horizontal">
+                                                            <TextBlock Text="{Binding StartLabel}" FontSize="11" FontWeight="SemiBold"
+                                                                       Foreground="{DynamicResource AccentBrush}" Margin="0,0,6,0" />
+                                                            <TextBlock Text="{Binding Title}" FontSize="11.5" MaxWidth="180" TextTrimming="CharacterEllipsis" />
+                                                        </StackPanel>
+                                                    </Button>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </ScrollViewer>
+                                </StackPanel>
                             </StackPanel>
                         </Border>
 
@@ -516,6 +654,34 @@
                                       Content="{DynamicResource Preview_Metadata}" />
                         </WrapPanel>
 
+                        <!-- v2.0 Quick Thumbnail-Only & Subtitle-Only Actions -->
+                        <WrapPanel Margin="0,8,0,2" VerticalAlignment="Center">
+                            <TextBlock Text="{DynamicResource Preview_QuickExtras}" Style="{StaticResource CaptionText}"
+                                       VerticalAlignment="Center" Margin="0,0,10,4" />
+
+                            <StackPanel Orientation="Horizontal" Margin="0,0,12,4"
+                                        Visibility="{Binding HasPreviewThumbnail, Converter={StaticResource BoolToVis}}">
+                                <TextBlock Text="{DynamicResource Preview_ThumbnailOnly}" Style="{StaticResource CaptionText}"
+                                           Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                <Button Style="{StaticResource SecondaryButton}" Padding="8,2" MinHeight="24" FontSize="11"
+                                        Command="{Binding DownloadThumbnailOnlyCommand}" CommandParameter="Jpg" Content="JPG" />
+                                <Button Style="{StaticResource SecondaryButton}" Padding="8,2" MinHeight="24" FontSize="11" Margin="4,0,0,0"
+                                        Command="{Binding DownloadThumbnailOnlyCommand}" CommandParameter="Png" Content="PNG" />
+                            </StackPanel>
+
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,4"
+                                        Visibility="{Binding HasSubtitlesOption, Converter={StaticResource BoolToVis}}">
+                                <TextBlock Text="{DynamicResource Preview_SubtitlesOnly}" Style="{StaticResource CaptionText}"
+                                           Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                <Button Style="{StaticResource SecondaryButton}" Padding="8,2" MinHeight="24" FontSize="11"
+                                        Command="{Binding DownloadSubtitlesOnlyCommand}" CommandParameter="Srt" Content="SRT" />
+                                <Button Style="{StaticResource SecondaryButton}" Padding="8,2" MinHeight="24" FontSize="11" Margin="4,0,0,0"
+                                        Command="{Binding DownloadSubtitlesOnlyCommand}" CommandParameter="Vtt" Content="VTT" />
+                                <Button Style="{StaticResource SecondaryButton}" Padding="8,2" MinHeight="24" FontSize="11" Margin="4,0,0,0"
+                                        Command="{Binding DownloadSubtitlesOnlyCommand}" CommandParameter="Txt" Content="TXT" />
+                            </StackPanel>
+                        </WrapPanel>
+
                         <!-- Honest Conversion / Remux Status Line -->
                         <Border Margin="0,10,0,0" Padding="10,7" CornerRadius="6"
                                 Background="{DynamicResource WarningBgBrush}"
@@ -593,6 +759,8 @@
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
                                 <Border Style="{StaticResource SurfacePanel}" Padding="16,13" Margin="0,0,0,12"
+                                        svc:FileDragOutHelper.FilePath="{Binding FilePath}"
+                                        ToolTip="{DynamicResource DragOut_Tooltip}"
                                         Tag="{Binding DataContext, RelativeSource={RelativeSource AncestorType=UserControl}}">
                                     <Border.ContextMenu>
                                         <ContextMenu>

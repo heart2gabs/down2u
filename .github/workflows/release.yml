@@ -60,3 +60,31 @@ jobs:
             dist/*.exe
             dist/*.zip
             dist/CHECKSUMS.txt
+
+  publish-winget:
+    name: Submit Winget Package Update
+    needs: package-windows
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: windows-latest
+
+    steps:
+      - name: Check WINGET_TOKEN availability
+        id: check-token
+        shell: pwsh
+        env:
+          WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:WINGET_TOKEN)) {
+            Write-Host "WINGET_TOKEN secret is not configured; skipping automated winget-pkgs PR."
+            "configured=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          } else {
+            "configured=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          }
+
+      - name: Publish to microsoft/winget-pkgs via winget-releaser
+        if: steps.check-token.outputs.configured == 'true'
+        uses: vedantmgoyal9/winget-releaser@v2
+        with:
+          identifier: heart2gabs.down2u
+          installers-regex: 'down2u-Setup-.*-win-x64\.exe$'
+          token: ${{ secrets.WINGET_TOKEN }}
