@@ -47,7 +47,7 @@ public sealed class DownloadManager : IDownloadManager
     private int _activeCount;
     private int _maxConcurrent = 3;
     private int _autoRetries = 2;
-    private bool _shuttingDown;
+    private volatile bool _shuttingDown;
 
     public event EventHandler<DownloadJob>? JobAdded;
     public event EventHandler<DownloadJob>? JobUpdated;
@@ -859,6 +859,11 @@ public sealed class DownloadManager : IDownloadManager
             enriched.QualityLabel,
             enriched.MediaId,
             enriched.UploadDate);
+        if (enriched.HasClipRange && enriched.Mode is DownloadMode.QuickMp4 or DownloadMode.Video or DownloadMode.AudioOnly)
+        {
+            var clipTag = ByteFormatter.FormatClipFilenameTag(enriched.ClipStartSeconds, enriched.ClipEndSeconds);
+            baseName = FilenameSanitizer.SanitizeSegment($"{baseName} [{clipTag}]", baseName, 150);
+        }
 
         string? localThumb = item.LocalThumbnailPath;
         if (string.IsNullOrWhiteSpace(localThumb) && !string.IsNullOrWhiteSpace(enriched.ThumbnailUrl))
@@ -1016,6 +1021,16 @@ public sealed class DownloadManager : IDownloadManager
 
                 stderr.Clear();
                 tracker = new YtDlpProgressTracker();
+                lock (_jobStateLock)
+                {
+                    job.ProgressPercent = request.HasClipRange ? -1 : 0;
+                    job.SpeedBytesPerSecond = 0;
+                    job.EtaSeconds = null;
+                    job.Status = DownloadStatus.Downloading;
+                    job.UpdatedAtUtc = DateTime.UtcNow;
+                }
+                JobUpdated?.Invoke(this, SnapshotJob(job));
+
                 exitCode = await _runner.RunStreamingAsync(
                     ytDlpPath,
                     cpuArgs,
@@ -1121,10 +1136,14 @@ public sealed class DownloadManager : IDownloadManager
             _ => acodec.Contains("aac", StringComparison.OrdinalIgnoreCase) || acodec.Contains("mp4a", StringComparison.OrdinalIgnoreCase) || acodec.Contains("mp3", StringComparison.OrdinalIgnoreCase)
         };
 
-        if (videoMatches && audioMatches)
+        var currentExt = Path.GetExtension(filePath).TrimStart('.').ToLowerInvariant();
+        var targetExt = targetContainer.ToString().ToLowerInvariant();
+        var containerMatches = string.Equals(currentExt, targetExt, StringComparison.OrdinalIgnoreCase);
+
+        if (videoMatches && audioMatches && containerMatches)
             return filePath;
 
-        _logger.Info("DownloadManager", $"Post-download FFmpeg transcode required ({vcodec}/{acodec} -> {desiredVideoCodec}/{targetContainer}).");
+        _logger.Info("DownloadManager", $"Post-download FFmpeg transcode required ({vcodec}/{acodec}.{currentExt} -> {desiredVideoCodec}/{targetContainer}).");
         lock (_jobStateLock)
         {
             job.Status = DownloadStatus.Converting;
@@ -1136,7 +1155,6 @@ public sealed class DownloadManager : IDownloadManager
         JobUpdated?.Invoke(this, SnapshotJob(job));
 
         var dir = Path.GetDirectoryName(filePath)!;
-        var targetExt = targetContainer.ToString().ToLowerInvariant();
         var tempOut = Path.Combine(dir, $".d2u_recode_{Guid.NewGuid():N}.{targetExt}");
 
         List<string> BuildPostArgs(HardwareEncoderCapabilities? caps)
@@ -1252,6 +1270,16 @@ public sealed class DownloadManager : IDownloadManager
             }
 
             var finalPath = Path.ChangeExtension(filePath, "." + targetExt);
+            if (!string.Equals(filePath, finalPath, StringComparison.OrdinalIgnoreCase) &&
+                File.Exists(finalPath) &&
+                request.DuplicatePolicy != DuplicateFilePolicy.Overwrite)
+            {
+                (finalPath, _) = FilenameSanitizer.ResolveUniqueFilePath(
+                    dir,
+                    Path.GetFileNameWithoutExtension(filePath),
+                    targetExt,
+                    DuplicateFilePolicy.AutoRename);
+            }
             File.Move(tempOut, finalPath, overwrite: true);
             if (!string.Equals(filePath, finalPath, StringComparison.OrdinalIgnoreCase) && File.Exists(filePath))
             {
@@ -1474,12 +1502,13 @@ public sealed class DownloadManager : IDownloadManager
             resp.Dispose();
         }
 
-        // If user requested Audio extraction, format conversion, or clip trim on a direct video, run FFmpeg locally
+        // If user requested Audio extraction, format/codec conversion, or clip trim on a direct video, run FFmpeg locally
         var sourceExt = (request.DirectMediaExtension ?? "mp4").TrimStart('.').ToLowerInvariant();
         var targetExt = Path.GetExtension(plannedOutputPath).TrimStart('.').ToLowerInvariant();
         var needsFfmpegPostProcess =
             request.Mode == DownloadMode.AudioOnly ||
             request.HasClipRange ||
+            (request.RequiresConversion && request.Mode is DownloadMode.QuickMp4 or DownloadMode.Video) ||
             (request.Mode == DownloadMode.Video && !string.Equals(sourceExt, targetExt, StringComparison.OrdinalIgnoreCase)) ||
             (request.Mode == DownloadMode.QuickMp4 && !string.Equals(sourceExt, "mp4", StringComparison.OrdinalIgnoreCase));
 
@@ -1563,18 +1592,37 @@ public sealed class DownloadManager : IDownloadManager
                         break;
                 }
             }
-            else if (request.HasClipRange || targetExt is "webm" or "avi")
+            else if (request.HasClipRange || request.RequiresConversion || targetExt is "webm" or "avi")
             {
+                var targetContainer = request.Mode == DownloadMode.QuickMp4 ? VideoContainer.Mp4 : request.VideoContainer;
+                var codecForEncode = request.Mode == DownloadMode.QuickMp4
+                    ? VideoCodecPreference.H264
+                    : request.CodecPreference != VideoCodecPreference.Auto
+                        ? request.CodecPreference
+                        : targetExt == "webm" ? VideoCodecPreference.Vp9 : VideoCodecPreference.H264;
+
+                var hwCaps = request.HardwareAcceleration != HardwareAccelerationMode.CpuOnly
+                    ? await _hwDetector.DetectAsync(ffmpegPath, cancellationToken).ConfigureAwait(false)
+                    : null;
+
+                if (codecForEncode is VideoCodecPreference.H264 or VideoCodecPreference.H265)
+                    ffArgs.AddRange(["-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2"]);
+
+                var encArgs = YtDlpArgumentBuilder.BuildFfmpegVideoEncoderArgs(
+                    codecForEncode,
+                    request.HardwareAcceleration,
+                    hwCaps,
+                    _settingsService.Current.ConversionPreset,
+                    targetContainer).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                ffArgs.AddRange(encArgs);
+
                 if (targetExt == "webm")
-                {
-                    ffArgs.AddRange(["-c:v", "libvpx-vp9", "-crf", "30", "-b:v", "0", "-row-mt", "1", "-c:a", "libopus", "-b:a", "160k"]);
-                }
+                    ffArgs.AddRange(["-c:a", "libopus", "-b:a", "160k"]);
                 else
-                {
-                    ffArgs.AddRange(["-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:v", "libx264", "-preset", "fast", "-crf", "20", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k"]);
-                    if (targetExt is "mp4" or "mov")
-                        ffArgs.AddRange(["-movflags", "+faststart"]);
-                }
+                    ffArgs.AddRange(["-c:a", "aac", "-b:a", "192k"]);
+
+                if (targetExt is "mp4" or "mov")
+                    ffArgs.AddRange(["-movflags", "+faststart"]);
             }
             else
             {
@@ -1646,10 +1694,14 @@ public sealed class DownloadManager : IDownloadManager
                     if (bytes.Length >= 32)
                     {
                         await File.WriteAllBytesAsync(partPath, bytes, cancellationToken).ConfigureAwait(false);
-                        job.DownloadedBytes = bytes.Length;
-                        job.TotalBytes = bytes.Length;
-                        job.ProgressPercent = 70;
-                        JobUpdated?.Invoke(this, job);
+                        lock (_jobStateLock)
+                        {
+                            job.DownloadedBytes = bytes.Length;
+                            job.TotalBytes = bytes.Length;
+                            job.ProgressPercent = 70;
+                            job.UpdatedAtUtc = DateTime.UtcNow;
+                        }
+                        JobUpdated?.Invoke(this, SnapshotJob(job));
 
                         var isPng = bytes.Length >= 8 && bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47;
                         var isJpg = bytes.Length >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF;
@@ -1663,8 +1715,12 @@ public sealed class DownloadManager : IDownloadManager
                         var ffmpegPath = _dependencies.ResolveToolPath("ffmpeg.exe");
                         if (File.Exists(ffmpegPath))
                         {
-                            job.Status = DownloadStatus.Converting;
-                            JobUpdated?.Invoke(this, job);
+                            lock (_jobStateLock)
+                            {
+                                job.Status = DownloadStatus.Converting;
+                                job.UpdatedAtUtc = DateTime.UtcNow;
+                            }
+                            JobUpdated?.Invoke(this, SnapshotJob(job));
 
                             var ffArgs = new List<string>
                             {
@@ -1753,7 +1809,7 @@ public sealed class DownloadManager : IDownloadManager
 
             var finalTarget = produced.EndsWith(targetExt, StringComparison.OrdinalIgnoreCase)
                 ? plannedOutputPath
-                : Path.ChangeExtension(plannedOutputPath, Path.GetExtension(produced));
+                : ResolveAlternativeExtensionPath(plannedOutputPath, Path.GetExtension(produced), request.DuplicatePolicy);
 
             File.Move(produced, finalTarget, overwrite: true);
             return finalTarget;
@@ -1790,9 +1846,13 @@ public sealed class DownloadManager : IDownloadManager
         Directory.CreateDirectory(workDir);
         try
         {
-            job.Status = DownloadStatus.Downloading;
-            job.ProgressPercent = 25;
-            JobUpdated?.Invoke(this, job);
+            lock (_jobStateLock)
+            {
+                job.Status = DownloadStatus.Downloading;
+                job.ProgressPercent = 25;
+                job.UpdatedAtUtc = DateTime.UtcNow;
+            }
+            JobUpdated?.Invoke(this, SnapshotJob(job));
 
             var args = YtDlpArgumentBuilder.BuildArguments(
                 request,
@@ -1838,9 +1898,13 @@ public sealed class DownloadManager : IDownloadManager
 
             if (request.SubtitleFormat == SubtitleExportFormat.Txt)
             {
-                job.Status = DownloadStatus.Converting;
-                job.ProgressPercent = 85;
-                JobUpdated?.Invoke(this, job);
+                lock (_jobStateLock)
+                {
+                    job.Status = DownloadStatus.Converting;
+                    job.ProgressPercent = 85;
+                    job.UpdatedAtUtc = DateTime.UtcNow;
+                }
+                JobUpdated?.Invoke(this, SnapshotJob(job));
 
                 var rawSub = await File.ReadAllTextAsync(chosen, Encoding.UTF8, cancellationToken).ConfigureAwait(false);
                 var cleanText = SubtitleCleaner.ConvertToPlainText(rawSub);
@@ -1848,8 +1912,15 @@ public sealed class DownloadManager : IDownloadManager
                 return plannedOutputPath;
             }
 
-            File.Move(chosen, plannedOutputPath, overwrite: true);
-            return plannedOutputPath;
+            // Preserve actual subtitle format extension if yt-dlp could not convert (e.g. .vtt when FFmpeg is absent)
+            var chosenExt = Path.GetExtension(chosen);
+            var plannedExt = Path.GetExtension(plannedOutputPath);
+            var finalSubPath = string.Equals(chosenExt, plannedExt, StringComparison.OrdinalIgnoreCase)
+                ? plannedOutputPath
+                : ResolveAlternativeExtensionPath(plannedOutputPath, chosenExt, request.DuplicatePolicy);
+
+            File.Move(chosen, finalSubPath, overwrite: true);
+            return finalSubPath;
         }
         finally
         {
@@ -2059,6 +2130,23 @@ public sealed class DownloadManager : IDownloadManager
         catch
         {
             // Best-effort temp cleanup
+        }
+    }
+
+    private string ResolveAlternativeExtensionPath(string plannedOutputPath, string actualExtension, DuplicateFilePolicy policy)
+    {
+        var dir = Path.GetDirectoryName(plannedOutputPath)!;
+        var baseName = Path.GetFileNameWithoutExtension(plannedOutputPath);
+        var cleanExt = FilenameSanitizer.SanitizeExtension(actualExtension);
+        lock (_pathReservationLock)
+        {
+            var (candidate, _) = FilenameSanitizer.ResolveUniqueFilePath(
+                dir,
+                baseName,
+                cleanExt,
+                policy == DuplicateFilePolicy.Overwrite ? DuplicateFilePolicy.Overwrite : DuplicateFilePolicy.AutoRename,
+                path => File.Exists(path) || _reservedOutputPaths.ContainsKey(path));
+            return candidate;
         }
     }
 

@@ -87,7 +87,7 @@ public sealed partial class ThreadsExtractor : IMediaExtractor
         var videoUrls = new List<string>();
         var seenUrls = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        if (meta.TryGetValue("og:video", out var ogVideo) || meta.TryGetValue("og:video:secure_url", out ogVideo))
+        if (meta.TryGetValue("og:video:secure_url", out var ogVideo) || meta.TryGetValue("og:video", out ogVideo))
         {
             var clean = UnescapeJsonUrl(ogVideo);
             if (!string.IsNullOrWhiteSpace(clean) && seenUrls.Add(clean))
@@ -131,7 +131,7 @@ public sealed partial class ThreadsExtractor : IMediaExtractor
             {
                 Id = totalMediaCount > 1 ? $"threads_{postId}_v{idx}" : $"threads_{postId}",
                 SourceUrl = uri.AbsoluteUri,
-                Title = videoUrls.Count + imageUrls.Count > 1 ? $"{title} ({idx})" : title,
+                Title = videoUrls.Count > 1 ? $"{title} ({idx})" : title,
                 Author = author,
                 PlatformId = platform.Id,
                 PlatformName = platform.DisplayName,

@@ -30,6 +30,9 @@ public sealed partial class KwaiExtractor : IMediaExtractor
     [GeneratedRegex("""<meta\s+(?:property|name)=["'](?<key>og:[^"']+|twitter:[^"']+)["']\s+content=["'](?<val>[^"']+)["']""", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
     private static partial Regex MetaTagRegex();
 
+    [GeneratedRegex("""<meta\s+content=["'](?<val>[^"']+)["']\s+(?:property|name)=["'](?<key>og:[^"']+|twitter:[^"']+)["']""", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    private static partial Regex MetaTagReversedRegex();
+
     [GeneratedRegex(@"\\?""(?:photoUrl|mp4Url|srcNoMark|playUrl|contentUrl)\\?""\s*:\s*\\?""(?<url>https?:[^""]+?\.mp4[^""]*?)\\?""", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
     private static partial Regex VideoFieldRegex();
 
@@ -71,6 +74,8 @@ public sealed partial class KwaiExtractor : IMediaExtractor
 
             var meta = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (Match m in MetaTagRegex().Matches(html))
+                meta.TryAdd(m.Groups["key"].Value, WebUtility.HtmlDecode(m.Groups["val"].Value));
+            foreach (Match m in MetaTagReversedRegex().Matches(html))
                 meta.TryAdd(m.Groups["key"].Value, WebUtility.HtmlDecode(m.Groups["val"].Value));
 
             var videoCandidates = new List<(string Url, bool IsNoMark)>();

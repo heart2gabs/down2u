@@ -60,10 +60,11 @@ public sealed class MediaAnalysisService : IMediaAnalysisService
             catch (MediaExtractionException ex)
             {
                 primaryFailure ??= ex;
-                // Only continue to fallback extractor if failure indicates no video formats or unsupported post type
-                if (ex.ErrorKind is DownloadErrorKind.PrivateOrProtected
-                    or DownloadErrorKind.InsufficientDiskSpace
-                    or DownloadErrorKind.NetworkFailure)
+                // Stop immediately on DRM, disk space, or network failures; for auth/empty-media errors
+                // from yt-dlp on platforms with public photo/carousel APIs, allow fallback extractors to try
+                // public endpoints (if nothing public exists, primaryFailure is rethrown).
+                if (ex.ErrorKind is DownloadErrorKind.InsufficientDiskSpace or DownloadErrorKind.NetworkFailure ||
+                    string.Equals(ex.ResourceKey, "Error_DrmProtected", StringComparison.Ordinal))
                 {
                     throw;
                 }

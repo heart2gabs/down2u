@@ -700,8 +700,9 @@ public sealed partial class HomeViewModel : ObservableObject
         catch
         {
             // Fall back to direct queue if quick analysis fails transiently
+            var fallbackContainer = mode == DownloadMode.QuickMp4 ? VideoContainer.Mp4 : settings.DefaultVideoContainer;
             var eval = FormatSelectionEngine.Evaluate(
-                mode, settings.DefaultVideoQuality, settings.DefaultVideoContainer,
+                mode, settings.DefaultVideoQuality, fallbackContainer,
                 settings.DefaultAudioFormat, settings.DefaultAudioBitrate, settings.DefaultVideoCodec,
                 true, settings.PreferRemuxOverRecode, null);
 
@@ -713,9 +714,10 @@ public sealed partial class HomeViewModel : ObservableObject
                 PlatformName = platform.DisplayName,
                 Mode = mode,
                 VideoQuality = settings.DefaultVideoQuality,
-                VideoContainer = settings.DefaultVideoContainer,
+                VideoContainer = fallbackContainer,
                 AudioFormat = settings.DefaultAudioFormat,
                 AudioBitrate = settings.DefaultAudioBitrate,
+                CodecPreference = settings.DefaultVideoCodec,
                 OutputDirectory = settings.OutputDirectory,
                 OrganizeByPlatform = settings.OrganizeByPlatform,
                 FilenameTemplate = settings.FilenameTemplate,
@@ -726,7 +728,8 @@ public sealed partial class HomeViewModel : ObservableObject
                 RequiresConversion = eval.RequiresReencode,
                 QualityLabel = eval.EffectiveQualityLabel,
                 FormatLabel = eval.OutputExtension.ToUpperInvariant(),
-                CodecLabel = eval.EffectiveCodecLabel
+                CodecLabel = eval.EffectiveCodecLabel,
+                NeedsPreAnalysis = true
             });
         }
     }
@@ -1231,10 +1234,14 @@ public sealed partial class HomeViewModel : ObservableObject
             ? DownloadMode.ImageOrCarousel
             : mode;
 
+        var effectiveContainer = effectiveMode == DownloadMode.QuickMp4
+            ? VideoContainer.Mp4
+            : SelectedVideoContainer;
+
         var eval = FormatSelectionEngine.Evaluate(
             effectiveMode,
             SelectedQuality,
-            SelectedVideoContainer,
+            effectiveContainer,
             SelectedAudioFormat,
             SelectedAudioBitrate,
             SelectedCodec,
@@ -1266,7 +1273,7 @@ public sealed partial class HomeViewModel : ObservableObject
             DirectMediaExtension = item.DirectMediaExtension,
             Mode = effectiveMode,
             VideoQuality = SelectedQuality,
-            VideoContainer = SelectedVideoContainer,
+            VideoContainer = effectiveContainer,
             AudioFormat = SelectedAudioFormat,
             AudioBitrate = SelectedAudioBitrate,
             CodecPreference = SelectedCodec,

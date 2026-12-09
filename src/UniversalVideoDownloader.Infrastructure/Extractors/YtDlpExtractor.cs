@@ -330,8 +330,10 @@ public sealed class YtDlpExtractor : IMediaExtractor
 
             var filesize = GetLong(f, "filesize") ?? GetLong(f, "filesize_approx");
             var tbr = GetDouble(f, "tbr");
-            var vbr = GetDouble(f, "vbr") ?? tbr;
-            var abr = GetDouble(f, "abr");
+            var fmtHasVideo = !string.IsNullOrWhiteSpace(vcodec) && !vcodec.Equals("none", StringComparison.OrdinalIgnoreCase);
+            var fmtHasAudio = !string.IsNullOrWhiteSpace(acodec) && !acodec.Equals("none", StringComparison.OrdinalIgnoreCase);
+            var vbr = GetDouble(f, "vbr") ?? (fmtHasVideo ? tbr : null);
+            var abr = GetDouble(f, "abr") ?? (!fmtHasVideo && fmtHasAudio ? tbr : null);
 
             if (!filesize.HasValue && durationSec is > 0 && tbr is > 0)
             {
@@ -459,7 +461,9 @@ public sealed class YtDlpExtractor : IMediaExtractor
             {
                 var url = GetString(item, "url");
                 if (string.IsNullOrWhiteSpace(url)) continue;
-                var score = (GetInt(item, "width") ?? 0) * (GetInt(item, "height") ?? 1);
+                var w = GetInt(item, "width") ?? 0;
+                var h = GetInt(item, "height") ?? 0;
+                var score = w > 0 && h > 0 ? w * h : Math.Max(w, h);
                 if (score >= bestScore)
                 {
                     bestScore = score;

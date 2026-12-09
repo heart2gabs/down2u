@@ -433,8 +433,12 @@ public sealed class SqliteDownloadQueueRepository : IDownloadQueueRepository
              $qlabel, $flabel, $clabel, $status, $prog, $dlbytes, $totbytes, $reqconv,
              $ekind, $emsg, $etech, $retries, $created, $updated, $completed, $reqjson)
             ON CONFLICT(Id) DO UPDATE SET
+                Url = excluded.Url,
                 Title = excluded.Title,
                 Author = excluded.Author,
+                PlatformId = excluded.PlatformId,
+                PlatformName = excluded.PlatformName,
+                ThumbnailUrl = excluded.ThumbnailUrl,
                 LocalThumbnailPath = excluded.LocalThumbnailPath,
                 FileName = excluded.FileName,
                 OutputFilePath = excluded.OutputFilePath,

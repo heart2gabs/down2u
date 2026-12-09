@@ -15,7 +15,10 @@ Official Manifest V3 companion extension for **down2u** ported natively for **Mo
 
 ## How to Install in Firefox
 
-### Quick Load (Firefox / Zen / Floorp / LibreWolf)
+### Official Store (Recommended)
+Install directly from **[Firefox Add-ons (AMO)](https://addons.mozilla.org/en-US/firefox/addon/down2u-companion/versions/)**.
+
+### Quick Load (Developer / Manual)
 1. Open `about:debugging#/runtime/this-firefox` in Firefox.
 2. Click **Load Temporary Add-on...** (*Carregar extensão temporária...*).
 3. Select `manifest.json` inside `extension/down2u-companion-firefox`.

@@ -547,7 +547,7 @@ public sealed class DependencyManager : IDependencyManager
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeoutCts.CancelAfter(MetadataRequestTimeout);
         using var req = new HttpRequestMessage(HttpMethod.Get, url);
-        req.Headers.UserAgent.ParseAdd("UniversalVideoDownloader/1.0");
+        req.Headers.UserAgent.ParseAdd("down2u/2.0 (+https://github.com/heart2gabs/down2u)");
         req.Headers.Accept.ParseAdd("application/vnd.github+json");
         using var resp = await _http.SendAsync(req, timeoutCts.Token).ConfigureAwait(false);
         resp.EnsureSuccessStatusCode();
@@ -560,7 +560,7 @@ public sealed class DependencyManager : IDependencyManager
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeoutCts.CancelAfter(MetadataRequestTimeout);
         using var req = new HttpRequestMessage(HttpMethod.Get, url);
-        req.Headers.UserAgent.ParseAdd("UniversalVideoDownloader/1.0");
+        req.Headers.UserAgent.ParseAdd("down2u/2.0 (+https://github.com/heart2gabs/down2u)");
         using var resp = await _http.SendAsync(req, timeoutCts.Token).ConfigureAwait(false);
         resp.EnsureSuccessStatusCode();
         return await resp.Content.ReadAsStringAsync(timeoutCts.Token).ConfigureAwait(false);
@@ -573,7 +573,7 @@ public sealed class DependencyManager : IDependencyManager
         CancellationToken cancellationToken)
     {
         using var req = new HttpRequestMessage(HttpMethod.Get, url);
-        req.Headers.UserAgent.ParseAdd("UniversalVideoDownloader/1.0");
+        req.Headers.UserAgent.ParseAdd("down2u/2.0 (+https://github.com/heart2gabs/down2u)");
 
         using var headersCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         headersCts.CancelAfter(MetadataRequestTimeout);

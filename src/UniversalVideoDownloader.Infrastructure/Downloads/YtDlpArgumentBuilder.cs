@@ -153,18 +153,10 @@ public static class YtDlpArgumentBuilder
 
             if (request.RequiresConversion)
             {
-                // Avoid yt-dlp no-op when merged container == recode target container (P1-02)
-                var intermediateMergeExt = targetExt == "mkv" ? "webm" : "mkv";
-                if (targetExt != "mkv")
-                {
-                    args.Add("--merge-output-format");
-                    args.Add(intermediateMergeExt);
-                }
-                else
-                {
-                    args.Add("--merge-output-format");
-                    args.Add("mkv");
-                }
+                // Merge into intermediate .mkv so yt-dlp's FFmpegVideoConvertorPP does not no-op on MP4/WebM/MOV/AVI targets (P1-02).
+                // For MKV targets, keep mkv for safe lossless merging of arbitrary codecs; EnsureRequestedCodecsAsync verifies & recodes if skipped.
+                args.Add("--merge-output-format");
+                args.Add("mkv");
 
                 args.Add("--recode-video");
                 args.Add(targetExt);
@@ -209,7 +201,8 @@ public static class YtDlpArgumentBuilder
 
             if (request.EmbedSubtitles &&
                 request.Mode != DownloadMode.AudioOnly &&
-                request.VideoContainer is VideoContainer.Mp4 or VideoContainer.Mkv or VideoContainer.WebM)
+                (request.Mode == DownloadMode.QuickMp4 ||
+                 request.VideoContainer is VideoContainer.Mp4 or VideoContainer.Mkv or VideoContainer.WebM))
             {
                 args.Add("--embed-subs");
             }

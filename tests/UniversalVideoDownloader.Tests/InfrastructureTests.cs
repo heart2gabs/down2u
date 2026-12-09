@@ -9,9 +9,11 @@ using System.Text.Json;
 using UniversalVideoDownloader.Core.Enums;
 using UniversalVideoDownloader.Core.Interfaces;
 using UniversalVideoDownloader.Core.Models;
+using UniversalVideoDownloader.Core.Services;
 using UniversalVideoDownloader.Infrastructure.Companion;
 using UniversalVideoDownloader.Infrastructure.Dependencies;
 using UniversalVideoDownloader.Infrastructure.Downloads;
+using UniversalVideoDownloader.Infrastructure.Extractors;
 using UniversalVideoDownloader.Infrastructure.Logging;
 using UniversalVideoDownloader.Infrastructure.Media;
 using UniversalVideoDownloader.Infrastructure.ProcessManagement;
@@ -1093,6 +1095,152 @@ public sealed class InfrastructureTests : IDisposable
         var field = typeof(ThumbnailCache).GetField("_inFlight", BindingFlags.NonPublic | BindingFlags.Instance)!;
         var dict = (System.Collections.IDictionary)field.GetValue(cache)!;
         Assert.Empty(dict);
+    }
+
+    [Fact]
+    public async Task RegressionFixes_VerifyQuickMp4EmbedSubsQueueUpsertSettingsNormalizeAndFallbackChain()
+    {
+        // 1. QuickMp4 must emit --embed-subs even if VideoContainer was left as Avi/Mov
+        var quickSubReq = new DownloadRequest
+        {
+            Url = "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+            Mode = DownloadMode.QuickMp4,
+            VideoContainer = VideoContainer.Avi,
+            DownloadSubtitles = true,
+            EmbedSubtitles = true
+        };
+        var quickArgs = YtDlpArgumentBuilder.BuildArguments(quickSubReq, @"C:\Downloads\vid", null, null, "medium", true);
+        Assert.Contains("--embed-subs", quickArgs);
+
+        // 2. SqliteDownloadQueueRepository UpsertAsync updates Url, PlatformId, PlatformName, ThumbnailUrl on conflict
+        var factory = new SqliteConnectionFactory(_paths);
+        var queueRepo = new SqliteDownloadQueueRepository(factory);
+        await queueRepo.InitializeAsync();
+        var job = new DownloadJob
+        {
+            Url = "https://youtu.be/old",
+            Title = "Initial",
+            PlatformId = "generic",
+            PlatformName = "Web",
+            ThumbnailUrl = null,
+            FileName = "init.mp4",
+            RequestJson = "{}"
+        };
+        await queueRepo.UpsertAsync(job);
+
+        job.Url = "https://www.youtube.com/watch?v=jNQXAC9IVRw";
+        job.PlatformId = "youtube";
+        job.PlatformName = "YouTube";
+        job.ThumbnailUrl = "https://i.ytimg.com/vi/jNQXAC9IVRw/hqdefault.jpg";
+        await queueRepo.UpsertAsync(job);
+
+        var reloaded = Assert.Single(await queueRepo.LoadAllAsync());
+        Assert.Equal("https://www.youtube.com/watch?v=jNQXAC9IVRw", reloaded.Url);
+        Assert.Equal("youtube", reloaded.PlatformId);
+        Assert.Equal("YouTube", reloaded.PlatformName);
+        Assert.Equal("https://i.ytimg.com/vi/jNQXAC9IVRw/hqdefault.jpg", reloaded.ThumbnailUrl);
+
+        // 3. SettingsService.Normalize sanitizes invalid port, preset, and accent hex while keeping valid values
+        var settingsSvc = new SettingsService(_paths);
+        var badSettings = AppSettings.CreateDefault();
+        badSettings.BrowserCompanionPort = 80;
+        badSettings.ConversionPreset = "invalid_preset";
+        badSettings.AccentColorHex = "not-a-color";
+        await settingsSvc.SaveAsync(badSettings);
+        Assert.Equal(47291, settingsSvc.Current.BrowserCompanionPort);
+        Assert.Equal("medium", settingsSvc.Current.ConversionPreset);
+        Assert.Equal("#A7CCF7", settingsSvc.Current.AccentColorHex);
+
+        badSettings.AccentColorHex = "System";
+        badSettings.BrowserCompanionPort = 48000;
+        badSettings.ConversionPreset = "fast";
+        await settingsSvc.SaveAsync(badSettings);
+        Assert.Equal("System", settingsSvc.Current.AccentColorHex);
+        Assert.Equal(48000, settingsSvc.Current.BrowserCompanionPort);
+        Assert.Equal("fast", settingsSvc.Current.ConversionPreset);
+
+        // 4. MediaAnalysisService allows public fallback on non-DRM auth/empty errors, but blocks fallback on DRM
+        var logger = new DiagnosticsLogger(_paths);
+        using var http = new HttpClient();
+        var thumbs = new ThumbnailCache(_paths, http);
+
+        var fallbackCalled = false;
+        var publicFallback = new FakeMediaExtractor("Fallback", 20, _ =>
+        {
+            fallbackCalled = true;
+            return new MediaAnalysisResult
+            {
+                SourceUrl = "https://www.instagram.com/p/abc123/",
+                Platform = PlatformRegistry.GetById("instagram")!,
+                Title = "Public Photo",
+                Items = [new MediaItemInfo { Id = "abc123", SourceUrl = "https://www.instagram.com/p/abc123/", Title = "Public Photo", MediaKind = MediaKind.Image }]
+            };
+        });
+
+        var nonDrmPrimary = new FakeMediaExtractor("Primary", 10, _ =>
+            throw new MediaExtractionException(DownloadErrorKind.PrivateOrProtected, "Error_PrivateOrProtected", "sent an empty media response"));
+        var svcAllowFallback = new MediaAnalysisService([nonDrmPrimary, publicFallback], thumbs, logger);
+        var fallbackRes = await svcAllowFallback.AnalyzeAsync("https://www.instagram.com/p/abc123/");
+        Assert.True(fallbackCalled);
+        Assert.Equal("Public Photo", fallbackRes.Title);
+
+        fallbackCalled = false;
+        var drmPrimary = new FakeMediaExtractor("Primary", 10, _ =>
+            throw new MediaExtractionException(DownloadErrorKind.PrivateOrProtected, "Error_DrmProtected", "protected by Widevine DRM"));
+        var svcBlockDrm = new MediaAnalysisService([drmPrimary, publicFallback], thumbs, logger);
+        var drmEx = await Assert.ThrowsAsync<MediaExtractionException>(() => svcBlockDrm.AnalyzeAsync("https://www.instagram.com/p/abc123/"));
+        Assert.Equal("Error_DrmProtected", drmEx.ResourceKey);
+        Assert.False(fallbackCalled);
+    }
+
+    [Fact]
+    public async Task ThreadsExtractor_DoesNotAppendIndexToSingleVideoWhenThumbnailImagesExist()
+    {
+        var html = """
+            <html><head>
+            <meta property="og:title" content="Single Video Post" />
+            <meta property="og:image" content="https://cdn.example.com/poster.jpg" />
+            </head><body>
+            <script>
+            {"video_versions":[{"url":"https:\/\/cdn.example.com\/video1.mp4"}],
+             "image_versions2":{"candidates":[{"url":"https:\/\/cdn.example.com\/thumb1.jpg"}]}}
+            </script>
+            </body></html>
+            """;
+
+        using var http = new HttpClient(new StubHttpMessageHandler(html));
+        var logger = new DiagnosticsLogger(_paths);
+        var extractor = new ThreadsExtractor(http, logger);
+        var uri = new Uri("https://www.threads.net/@alice/post/XYZ123");
+        var platform = PlatformRegistry.Detect(uri);
+
+        var res = await extractor.ExtractAsync(uri, platform);
+        Assert.NotNull(res);
+        Assert.Single(res!.Items);
+        Assert.Equal("Single Video Post", res.Items[0].Title);
+        Assert.DoesNotContain("(1)", res.Items[0].Title);
+    }
+
+    private sealed class FakeMediaExtractor(string name, int priority, Func<Uri, MediaAnalysisResult?> handler) : IMediaExtractor
+    {
+        public string Name => name;
+        public int Priority => priority;
+        public bool CanHandle(Uri uri, PlatformDescriptor platform) => true;
+        public Task<MediaAnalysisResult?> ExtractAsync(Uri uri, PlatformDescriptor platform, CancellationToken cancellationToken = default) =>
+            Task.FromResult(handler(uri));
+    }
+
+    private sealed class StubHttpMessageHandler(string htmlBody) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var resp = new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                RequestMessage = request,
+                Content = new StringContent(htmlBody, Encoding.UTF8, "text/html")
+            };
+            return Task.FromResult(resp);
+        }
     }
 
     private sealed class DummyAnalysisService : IMediaAnalysisService

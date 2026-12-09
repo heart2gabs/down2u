@@ -11,6 +11,7 @@ public sealed class HardwareAccelerationDetector : IHardwareAccelerationDetector
     private readonly IDiagnosticsLogger _logger;
     private readonly SemaphoreSlim _detectLock = new(1, 1);
     private HardwareEncoderCapabilities? _cached;
+    private string? _cachedFfmpegPath;
 
     public HardwareAccelerationDetector(ProcessRunner runner, IDiagnosticsLogger logger)
     {
@@ -20,13 +21,14 @@ public sealed class HardwareAccelerationDetector : IHardwareAccelerationDetector
 
     public async Task<HardwareEncoderCapabilities> DetectAsync(string ffmpegPath, CancellationToken cancellationToken = default)
     {
-        if (_cached is not null)
+        var normalizedPath = string.IsNullOrWhiteSpace(ffmpegPath) ? string.Empty : Path.GetFullPath(ffmpegPath);
+        if (_cached is not null && string.Equals(_cachedFfmpegPath, normalizedPath, StringComparison.OrdinalIgnoreCase))
             return _cached;
 
         await _detectLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            if (_cached is not null)
+            if (_cached is not null && string.Equals(_cachedFfmpegPath, normalizedPath, StringComparison.OrdinalIgnoreCase))
                 return _cached;
 
             var gpus = DetectGpuNamesViaPowerShellOrFallback();
@@ -90,6 +92,7 @@ public sealed class HardwareAccelerationDetector : IHardwareAccelerationDetector
             _cached = new HardwareEncoderCapabilities(
                 hasNvenc, hasAmf, hasQsv, gpus, recommended,
                 hasHevcNvenc, hasHevcAmf, hasHevcQsv);
+            _cachedFfmpegPath = normalizedPath;
             _logger.Info("HWAccel", $"Detected encoders: NVENC={hasNvenc}(HEVC={hasHevcNvenc}), AMF={hasAmf}(HEVC={hasHevcAmf}), QSV={hasQsv}(HEVC={hasHevcQsv}), Recommended={recommended}");
             return _cached;
         }

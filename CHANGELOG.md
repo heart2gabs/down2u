@@ -4,6 +4,21 @@ All notable changes to **down2u** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.4] - 2026-12-09
+
+### Fixed — Downloads, Conversion & Extractors
+- **`QuickMp4` Container & Embedded Subtitles (`HomeViewModel`, `YtDlpArgumentBuilder`)**: Forced `VideoContainer.Mp4` in `QuickMp4` mode (including quick-analysis fallbacks, while keeping `CodecPreference` and `NeedsPreAnalysis = true`) and ensured `--embed-subs` is passed in `QuickMp4` even when the default video container is non-MP4 (e.g., AVI/MOV).
+- **Post-Download & Direct HTTP Transcoding Safety (`DownloadManager`)**: Added target-container verification in `EnsureRequestedCodecsAsync` and collision-safe path resolution when changing extensions; applied `RequiresConversion`, GPU hardware acceleration, codec preference, conversion preset, and even-dimension scaling to direct HTTP FFmpeg post-processing; appended clip range tags to pre-analyzed clip filenames; reset job telemetry on CPU fallback retries; made `_shuttingDown` `volatile`; protected thumbnail/subtitle status updates with `_jobStateLock` snapshots; preserved actual fallback extensions for thumbnails/subtitles with reserved-path collision guards.
+- **Public Fallback & Extractor Hardening (`MediaAnalysisService`, `PublicMediaFallbackExtractor`, `KwaiExtractor`, `ThreadsExtractor`, `YtDlpExtractor`)**: Allowed public fallback extractors on non-DRM auth/empty-media failures while continuing to short-circuit immediately on DRM, disk-space, and network errors; rejected login-wall redirects and login page titles in `PublicMediaFallbackExtractor`; added reversed `<meta content="..." property="...">` parsing in `KwaiExtractor`; preferred `og:video:secure_url` and stopped appending `(1)` to single-video posts with thumbnail images in `ThreadsExtractor`; fixed `vbr`/`abr` bitrate assignment and single-dimension thumbnail scoring in `YtDlpExtractor`.
+
+### Fixed — Persistence, Hardware Detection & Desktop UI
+- **SQLite Queue Upsert, Settings Validation & GPU Cache (`SqliteRepositories`, `SettingsService`, `HardwareAccelerationDetector`)**: Updated `SqliteDownloadQueueRepository.UpsertAsync` to persist enriched `Url`, `PlatformId`, `PlatformName`, and `ThumbnailUrl` on conflict; validated `AccentColorHex`, `BrowserCompanionPort`, and `ConversionPreset` during settings normalization; keyed GPU encoder cache by normalized `ffmpeg.exe` path so updated binaries are re-probed.
+- **Taskbar Progress, Tray Lifecycle & App Identity (`DownloadsViewModel`, `TrayIconService`, `DependencyManager`, `app.manifest`)**: Excluded indeterminate/negative-progress active jobs from Windows taskbar progress averaging and clamped paused progress values; unsubscribed `LanguageChanged` on `TrayIconService.Dispose()`; updated `app.manifest` identity (`down2u`) and HTTP `User-Agent` headers.
+- **Regression Test Coverage (`InfrastructureTests`)**: Added automated regression tests covering `QuickMp4 --embed-subs`, SQLite queue conflict updates, settings normalization, DRM vs. non-DRM fallback routing, and `ThreadsExtractor` single-video title formatting.
+
+### Documentation
+- **Mozilla Firefox Add-ons (AMO) Link**: Added the official [Firefox Add-ons](https://addons.mozilla.org/en-US/firefox/addon/down2u-companion/versions/) installation link and badge to `README.md` and `extension/down2u-companion-firefox/README.md`.
+
 ## [2.0.3] - 2026-12-06
 
 ### Security

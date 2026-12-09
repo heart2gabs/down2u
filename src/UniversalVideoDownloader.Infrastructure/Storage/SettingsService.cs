@@ -123,10 +123,30 @@ public sealed class SettingsService : ISettingsService
             s.FilenameTemplate = "{title}";
         if (string.IsNullOrWhiteSpace(s.SubtitleLanguages))
             s.SubtitleLanguages = "pt,en,es";
-        if (string.IsNullOrWhiteSpace(s.AccentColorHex))
+        if (string.IsNullOrWhiteSpace(s.AccentColorHex) ||
+            (!s.AccentColorHex.Equals("System", StringComparison.OrdinalIgnoreCase) && !IsValidHexColor(s.AccentColorHex)))
             s.AccentColorHex = "#A7CCF7";
+        if (s.BrowserCompanionPort is < 1024 or > 65535)
+            s.BrowserCompanionPort = 47291;
+        if (s.ConversionPreset is not ("fast" or "medium" or "slow"))
+            s.ConversionPreset = "medium";
         // Match MainWindow MinWidth=740 for Snap 50/50 at 1080p@125% (P2-13)
         s.WindowWidth = Math.Clamp(s.WindowWidth, 740, 3840);
         s.WindowHeight = Math.Clamp(s.WindowHeight, 580, 2160);
+    }
+
+    private static bool IsValidHexColor(string value)
+    {
+        var trimmed = value.Trim();
+        if (trimmed.Length is not (4 or 7 or 9) || trimmed[0] != '#')
+            return false;
+
+        for (var i = 1; i < trimmed.Length; i++)
+        {
+            if (!Uri.IsHexDigit(trimmed[i]))
+                return false;
+        }
+
+        return true;
     }
 }

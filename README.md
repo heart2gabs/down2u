@@ -14,6 +14,7 @@
   <img src="https://img.shields.io/badge/.NET-10.0%20LTS-512BD4?style=flat-square" alt=".NET 10 LTS" />
   <img src="https://img.shields.io/badge/UI-Native%20WPF%20%2B%20Mica-A7CCF7?style=flat-square" alt="Native WPF + Mica" />
   <img src="https://img.shields.io/badge/license-MIT-6EE7B7?style=flat-square" alt="MIT License" />
+  <a href="https://addons.mozilla.org/en-US/firefox/addon/down2u-companion/versions/"><img src="https://img.shields.io/badge/Firefox%20Add--on-down2u%20Companion-FF7139?style=flat-square&amp;logo=firefox-browser&amp;logoColor=white" alt="Firefox Add-on: down2u Companion" /></a>
 </p>
 
 ---
@@ -55,7 +56,7 @@
 - **SQLite Duplicate Detection & Post-Queue Power Actions**: Automatically flags links already present in SQLite history (*Open file* / *Download again* / *Skip duplicates in playlists*), plus optional post-queue actions (*Open folder*, *Sleep PC*, *Shut down PC* with a cancellable 30-second countdown modal).
 - **Native Windows 11 Polish**: Dark / Light / System themes, customizable accent colors, Windows 11 **Snap Layouts** on the custom rounded Maximize button (`HTMAXBUTTON`), System Tray, Taskbar progress, Toast notifications, optional privacy-first clipboard monitor, keyboard shortcuts (`Ctrl+V`, `Ctrl+N`, `Ctrl+J`, `Ctrl+H`, `Ctrl+K`, `Ctrl+F`, `Ctrl+,`), and live localization (`pt-BR`, `en-US`, `es-ES`).
 - **Built-In GitHub Self-Updater & `winget` Support**: SHA-256 verified updates for Installed & Portable builds, plus official `winget` manifests (`winget install heart2gabs.down2u`).
-- **Browser Companion Extension v2.0 (Chromium, Edge & Firefox)**: Included Manifest V3 extensions for **Chrome, Edge, Brave, Opera, Vivaldi, Arc** (`extension/down2u-companion`) and **Mozilla Firefox** (`extension/down2u-companion-firefox`) — activates **strictly on compatible video sites** with In/Out player clipping, live popup queue progress & toolbar badge, customizable shortcuts (`Alt+I`/`Alt+O`/`Alt+D`), `"✓ Baixado"` history badge, thumbnail/subtitle-only extras, draggable floating button with per-site disable, and smart playlist/carousel detection — all with minimal store permissions and zero telemetry.
+- **Browser Companion Extension v2.0 (Chromium, Edge & Firefox)**: Included Manifest V3 extensions for **Chrome, Edge, Brave, Opera, Vivaldi, Arc** (`extension/down2u-companion`) and [**Mozilla Firefox**](https://addons.mozilla.org/en-US/firefox/addon/down2u-companion/versions/) (`extension/down2u-companion-firefox`) — activates **strictly on compatible video sites** with In/Out player clipping, live popup queue progress & toolbar badge, customizable shortcuts (`Alt+I`/`Alt+O`/`Alt+D`), `"✓ Baixado"` history badge, thumbnail/subtitle-only extras, draggable floating button with per-site disable, and smart playlist/carousel detection — all with minimal store permissions and zero telemetry.
 
 ---
 
@@ -68,7 +69,7 @@
 ├── docs/                     # Architecture, Platform Matrix, Third-Party Licenses & screenshots
 ├── extension/
 │   ├── down2u-companion/          # Manifest V3 Chromium extension (Chrome, Edge, Brave, Opera, Vivaldi)
-│   └── down2u-companion-firefox/  # Manifest V3 Mozilla Firefox extension (Firefox 109+)
+│   └── down2u-companion-firefox/  # Manifest V3 Mozilla Firefox extension (Firefox 140+)
 ├── installer/                # Release build script, Inno Setup script (down2u.iss) & icon generator
 ├── src/
 │   ├── UniversalVideoDownloader.Core/            # Domain models, validation, format selection, error classifier
@@ -83,10 +84,8 @@
 
 ## Browser Companion Extension (Chromium & Firefox)
 
-Inside **down2u → Settings → General**, click **Open extension folder** to find both browser packages:
-
-- **Chrome / Edge / Brave / Opera / Vivaldi / Arc**: load `extension/down2u-companion/` in `chrome://extensions` (or `edge://extensions`) with **Developer mode → Load unpacked**. See [extension/down2u-companion/README.md](extension/down2u-companion/README.md).
-- **Mozilla Firefox (109+)**: open `about:debugging#/runtime/this-firefox` → **Load Temporary Add-on…** and select `extension/down2u-companion-firefox/manifest.json`. See [extension/down2u-companion-firefox/README.md](extension/down2u-companion-firefox/README.md).
+- **Mozilla Firefox (140+) / Zen / Floorp / LibreWolf**: install directly from **[Firefox Add-ons (AMO)](https://addons.mozilla.org/en-US/firefox/addon/down2u-companion/versions/)** — or load `extension/down2u-companion-firefox/manifest.json` locally via `about:debugging#/runtime/this-firefox` → **Load Temporary Add-on…**. See [extension/down2u-companion-firefox/README.md](extension/down2u-companion-firefox/README.md).
+- **Chrome / Edge / Brave / Opera / Vivaldi / Arc**: inside **down2u → Settings → General**, click **Open extension folder** and load `extension/down2u-companion/` in `chrome://extensions` (or `edge://extensions`) with **Developer mode → Load unpacked**. See [extension/down2u-companion/README.md](extension/down2u-companion/README.md).
 
 The floating download button only activates on compatible video platforms (all 26 priority sites plus major verified media hosts) and never injects into unrelated web pages.
 

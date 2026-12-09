@@ -408,7 +408,8 @@ public sealed partial class DownloadsViewModel : ObservableObject
         var active = AllItems.Where(i => i.Status is DownloadStatus.Downloading or DownloadStatus.Merging or DownloadStatus.Converting or DownloadStatus.Analyzing).ToList();
         if (active.Count > 0)
         {
-            if (active.All(i => i.IsIndeterminate))
+            var determinate = active.Where(i => !i.IsIndeterminate && i.ProgressPercent >= 0).ToList();
+            if (determinate.Count == 0)
             {
                 TaskbarProgressState = TaskbarItemProgressState.Indeterminate;
                 TaskbarProgressValue = 0;
@@ -416,7 +417,7 @@ public sealed partial class DownloadsViewModel : ObservableObject
             else
             {
                 TaskbarProgressState = TaskbarItemProgressState.Normal;
-                TaskbarProgressValue = Math.Clamp(active.Average(i => i.ProgressPercent) / 100.0, 0.01, 1.0);
+                TaskbarProgressValue = Math.Clamp(determinate.Average(i => i.ProgressPercent) / 100.0, 0.01, 1.0);
             }
             return;
         }
@@ -424,7 +425,7 @@ public sealed partial class DownloadsViewModel : ObservableObject
         if (PausedCount > 0)
         {
             TaskbarProgressState = TaskbarItemProgressState.Paused;
-            var pausedAvg = AllItems.Where(i => i.Status == DownloadStatus.Paused).Average(i => i.ProgressPercent) / 100.0;
+            var pausedAvg = AllItems.Where(i => i.Status == DownloadStatus.Paused).Average(i => Math.Max(0, i.ProgressPercent)) / 100.0;
             TaskbarProgressValue = Math.Clamp(pausedAvg, 0.05, 1.0);
             return;
         }

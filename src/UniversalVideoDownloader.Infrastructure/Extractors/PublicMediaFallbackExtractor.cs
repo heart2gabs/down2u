@@ -354,6 +354,15 @@ public sealed partial class PublicMediaFallbackExtractor : IMediaExtractor
         if (!resp.IsSuccessStatusCode)
             return null;
 
+        // Guard against login-wall redirects (e.g. private Instagram/X posts redirecting to /accounts/login)
+        var finalPath = resp.RequestMessage?.RequestUri?.AbsolutePath ?? string.Empty;
+        if (finalPath.Contains("/accounts/login", StringComparison.OrdinalIgnoreCase) ||
+            finalPath.Equals("/login", StringComparison.OrdinalIgnoreCase) ||
+            finalPath.StartsWith("/i/flow/login", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
         var html = await resp.Content.ReadAsStringAsync(timeoutCts.Token).ConfigureAwait(false);
         var meta = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (Match m in MetaTagRegex().Matches(html))
@@ -364,6 +373,15 @@ public sealed partial class PublicMediaFallbackExtractor : IMediaExtractor
         var videoUrl = meta.GetValueOrDefault("og:video:secure_url") ?? meta.GetValueOrDefault("og:video");
         var imageUrl = meta.GetValueOrDefault("og:image:secure_url") ?? meta.GetValueOrDefault("og:image") ?? meta.GetValueOrDefault("twitter:image");
         var title = meta.GetValueOrDefault("og:title") ?? meta.GetValueOrDefault("twitter:title") ?? platform.DisplayName;
+
+        // Reject generic login wall pages that expose only a site logo as og:image
+        if (string.IsNullOrWhiteSpace(videoUrl) &&
+            (title.StartsWith("Login", StringComparison.OrdinalIgnoreCase) ||
+             title.StartsWith("Log in", StringComparison.OrdinalIgnoreCase) ||
+             title.StartsWith("Entrar", StringComparison.OrdinalIgnoreCase)))
+        {
+            return null;
+        }
 
         var directUrl = !string.IsNullOrWhiteSpace(videoUrl) ? videoUrl : imageUrl;
         if (string.IsNullOrWhiteSpace(directUrl) || !Uri.TryCreate(directUrl, UriKind.Absolute, out var mediaUri))
@@ -408,7 +426,7 @@ public sealed partial class PublicMediaFallbackExtractor : IMediaExtractor
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeoutCts.CancelAfter(TimeSpan.FromSeconds(20));
         using var req = new HttpRequestMessage(HttpMethod.Get, url);
-        req.Headers.UserAgent.ParseAdd("UniversalVideoDownloader/1.0 (+https://github.com/universal-video-downloader)");
+        req.Headers.UserAgent.ParseAdd("down2u/2.0 (+https://github.com/heart2gabs/down2u)");
         req.Headers.Accept.ParseAdd("application/json");
         using var resp = await _http.SendAsync(req, timeoutCts.Token).ConfigureAwait(false);
         if (!resp.IsSuccessStatusCode)

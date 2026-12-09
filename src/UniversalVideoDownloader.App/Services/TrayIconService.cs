@@ -9,6 +9,7 @@ public sealed class TrayIconService : IDisposable
     private Forms.NotifyIcon? _notifyIcon;
     private Icon? _ownedIcon;
     private bool _disposed;
+    private bool _languageSubscribed;
 
     public event EventHandler? OpenRequested;
     public event EventHandler? PasteAnalyzeRequested;
@@ -46,8 +47,11 @@ public sealed class TrayIconService : IDisposable
 
         _notifyIcon.DoubleClick += (_, _) => OpenRequested?.Invoke(this, EventArgs.Empty);
         RebuildMenu();
-        LocalizationService.Instance.LanguageChanged += (_, _) => RebuildMenu();
+        LocalizationService.Instance.LanguageChanged += OnLanguageChanged;
+        _languageSubscribed = true;
     }
+
+    private void OnLanguageChanged(object? sender, string language) => RebuildMenu();
 
     public void RebuildMenu()
     {
@@ -85,6 +89,11 @@ public sealed class TrayIconService : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        if (_languageSubscribed)
+        {
+            LocalizationService.Instance.LanguageChanged -= OnLanguageChanged;
+            _languageSubscribed = false;
+        }
         if (_notifyIcon is not null)
         {
             var oldMenu = _notifyIcon.ContextMenuStrip;
