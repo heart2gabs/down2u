@@ -44,6 +44,16 @@ public sealed class AppSettings
     public bool PreserveMetadata { get; set; } = true;
     public DuplicateFilePolicy DuplicatePolicy { get; set; } = DuplicateFilePolicy.AutoRename;
 
+    // Images & Galleries (v2.1)
+    public ImageFormat DefaultImageFormat { get; set; } = ImageFormat.Original;
+    public int DefaultImageQuality { get; set; } = 90;
+    public bool PreserveImageMetadata { get; set; } = true;
+    public bool OrganizeByAuthor { get; set; } = false;
+    public bool OrganizeByAlbum { get; set; } = false;
+    public bool OrganizeByDate { get; set; } = false;
+    public bool ExportGalleryAsZip { get; set; } = false;
+    public bool KeepFilesAfterZip { get; set; } = true;
+
     // Advanced
     public string CustomDependenciesDirectory { get; set; } = string.Empty;
     public bool AutoCheckDependencyUpdates { get; set; } = false; // Disabled by default (no background network calls on startup)

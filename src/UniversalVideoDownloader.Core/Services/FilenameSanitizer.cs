@@ -75,7 +75,8 @@ public static partial class FilenameSanitizer
         string? uploadDate,
         string? playlistName = null,
         int? playlistIndex = null,
-        int? playlistCount = null)
+        int? playlistCount = null,
+        string? album = null)
     {
         var effectiveTemplate = string.IsNullOrWhiteSpace(template) ? "{title}" : template.Trim();
 
@@ -88,6 +89,9 @@ public static partial class FilenameSanitizer
         var safePlaylist = string.IsNullOrWhiteSpace(playlistName)
             ? string.Empty
             : SanitizeSegment(playlistName, string.Empty, 80);
+        var safeAlbum = string.IsNullOrWhiteSpace(album)
+            ? string.Empty
+            : SanitizeSegment(album, string.Empty, 80);
 
         var safeIndex = string.Empty;
         if (playlistIndex is > 0)
@@ -97,9 +101,10 @@ public static partial class FilenameSanitizer
             safeIndex = playlistIndex.Value.ToString($"D{padWidth}", CultureInfo.InvariantCulture);
         }
 
-        var hadEmptyPlaylistToken =
+        var hadEmptyOptionalToken =
             (effectiveTemplate.Contains("{playlist}", StringComparison.OrdinalIgnoreCase) && string.IsNullOrEmpty(safePlaylist)) ||
-            (effectiveTemplate.Contains("{index}", StringComparison.OrdinalIgnoreCase) && string.IsNullOrEmpty(safeIndex));
+            (effectiveTemplate.Contains("{index}", StringComparison.OrdinalIgnoreCase) && string.IsNullOrEmpty(safeIndex)) ||
+            (effectiveTemplate.Contains("{album}", StringComparison.OrdinalIgnoreCase) && string.IsNullOrEmpty(safeAlbum));
 
         var result = effectiveTemplate
             .Replace("{title}", safeTitle, StringComparison.OrdinalIgnoreCase)
@@ -109,9 +114,10 @@ public static partial class FilenameSanitizer
             .Replace("{id}", safeId, StringComparison.OrdinalIgnoreCase)
             .Replace("{date}", safeDate, StringComparison.OrdinalIgnoreCase)
             .Replace("{playlist}", safePlaylist, StringComparison.OrdinalIgnoreCase)
+            .Replace("{album}", safeAlbum, StringComparison.OrdinalIgnoreCase)
             .Replace("{index}", safeIndex, StringComparison.OrdinalIgnoreCase);
 
-        if (hadEmptyPlaylistToken)
+        if (hadEmptyOptionalToken)
         {
             result = result.Trim(' ', '-', '_', '.');
         }
@@ -123,8 +129,16 @@ public static partial class FilenameSanitizer
         string baseOutputDirectory,
         bool organizeByPlatform,
         string platformName,
-        string? playlistSubfolder = null)
+        string? playlistSubfolder = null,
+        bool organizeByAuthor = false,
+        string? authorName = null,
+        bool organizeByAlbum = false,
+        string? albumName = null,
+        bool organizeByDate = false,
+        string? uploadDate = null)
     {
+        const int MaxDirectoryPathLength = 210; // Leave headroom for filename + extension under Windows MAX_PATH
+
         var root = string.IsNullOrWhiteSpace(baseOutputDirectory)
             ? Models.AppSettings.GetDefaultDownloadsFolder()
             : baseOutputDirectory.Trim();
@@ -132,23 +146,74 @@ public static partial class FilenameSanitizer
         var fullRoot = Path.GetFullPath(root);
         var current = fullRoot;
 
+        void TryAppendSegment(string? rawSegment, string fallback, int maxLen)
+        {
+            var safeSegment = SanitizeSegment(rawSegment, fallback, maxLen);
+            if (string.IsNullOrWhiteSpace(safeSegment))
+                return;
+
+            var candidate = Path.GetFullPath(Path.Combine(current, safeSegment));
+            if (candidate.Length > MaxDirectoryPathLength)
+            {
+                var remaining = MaxDirectoryPathLength - current.Length - 1;
+                if (remaining < 6)
+                    return;
+                safeSegment = SanitizeSegment(rawSegment, fallback, Math.Min(maxLen, remaining));
+                candidate = Path.GetFullPath(Path.Combine(current, safeSegment));
+                if (candidate.Length > MaxDirectoryPathLength)
+                    return;
+            }
+
+            if (IsSubPathOf(candidate, fullRoot))
+                current = candidate;
+        }
+
         if (organizeByPlatform)
         {
-            var safePlatformFolder = SanitizeSegment(platformName, "Other", 40);
-            var withPlatform = Path.GetFullPath(Path.Combine(current, safePlatformFolder));
-            if (IsSubPathOf(withPlatform, fullRoot))
-                current = withPlatform;
+            TryAppendSegment(platformName, "Other", 40);
+        }
+
+        if (organizeByAuthor && !string.IsNullOrWhiteSpace(authorName))
+        {
+            TryAppendSegment(authorName, "Unknown", 50);
+        }
+
+        if (organizeByAlbum && !string.IsNullOrWhiteSpace(albumName))
+        {
+            TryAppendSegment(albumName, "Album", 60);
+        }
+
+        if (organizeByDate)
+        {
+            var dateFolder = NormalizeDateFolder(uploadDate);
+            TryAppendSegment(dateFolder, DateTime.Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), 16);
         }
 
         if (!string.IsNullOrWhiteSpace(playlistSubfolder))
         {
-            var safePlaylistFolder = SanitizeSegment(playlistSubfolder, "Playlist", 80);
-            var withPlaylist = Path.GetFullPath(Path.Combine(current, safePlaylistFolder));
-            if (IsSubPathOf(withPlaylist, fullRoot))
-                current = withPlaylist;
+            // Avoid duplicate subfolder when album & playlist titles are identical
+            if (!organizeByAlbum || !string.Equals(playlistSubfolder.Trim(), albumName?.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                TryAppendSegment(playlistSubfolder, "Playlist", 80);
+            }
         }
 
         return current;
+    }
+
+    private static string NormalizeDateFolder(string? rawDate)
+    {
+        if (string.IsNullOrWhiteSpace(rawDate))
+            return DateTime.Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+        var trimmed = rawDate.Trim();
+        if (trimmed.Length == 8 && trimmed.All(char.IsAsciiDigit))
+            return $"{trimmed[..4]}-{trimmed[4..6]}-{trimmed[6..8]}";
+
+        if (DateTime.TryParse(trimmed, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var parsed))
+            return parsed.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+        return SanitizeSegment(trimmed, DateTime.Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), 16);
     }
 
     private static bool IsSubPathOf(string candidate, string root)

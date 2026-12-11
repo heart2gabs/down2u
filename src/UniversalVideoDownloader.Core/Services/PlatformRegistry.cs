@@ -11,8 +11,9 @@ public static class PlatformRegistry
             PlatformSupportLevel.Verified, "yt-dlp", SupportsPlaylists: true, SupportsSubtitles: true),
 
         new("instagram", "Instagram", ["instagram.com", "instagr.am"],
-            PlatformSupportLevel.VerifiedWithLimits, "yt-dlp + PublicMedia", SupportsCarousels: true,
-            CompatibilityNote: "Public Reels, posts and videos supported; private or login-gated stories/profiles require platform authorization."),
+            PlatformSupportLevel.VerifiedWithLimits, "yt-dlp + gallery-dl + PublicMedia", SupportsCarousels: true,
+            CompatibilityNote: "Public Reels, posts, carousels and images supported; private or login-gated stories/profiles require platform authorization.",
+            SupportsImageGalleries: true),
 
         new("tiktok", "TikTok", ["tiktok.com", "vm.tiktok.com", "vt.tiktok.com", "m.tiktok.com"],
             PlatformSupportLevel.Verified, "yt-dlp", SupportsSubtitles: true, SupportsWatermarkFreeOption: true,
@@ -23,20 +24,24 @@ public static class PlatformRegistry
             CompatibilityNote: "Public videos and Reels verified live; private groups/friends-only posts require platform authorization."),
 
         new("twitter", "X (Twitter)", ["x.com", "twitter.com", "mobile.twitter.com", "mobile.x.com", "fxtwitter.com", "vxtwitter.com"],
-            PlatformSupportLevel.VerifiedWithLimits, "yt-dlp + PublicMedia", SupportsCarousels: true, SupportsSubtitles: true,
-            CompatibilityNote: "Public tweets with video/GIF supported; age-restricted or protected accounts require platform sign-in."),
+            PlatformSupportLevel.VerifiedWithLimits, "yt-dlp + gallery-dl + PublicMedia", SupportsCarousels: true, SupportsSubtitles: true,
+            CompatibilityNote: "Public tweets with video, images and GIFs supported; age-restricted or protected accounts require platform sign-in.",
+            SupportsImageGalleries: true),
 
         new("bluesky", "Bluesky", ["bsky.app", "bluesky.app"],
-            PlatformSupportLevel.VerifiedWithLimits, "yt-dlp + PublicMedia", SupportsCarousels: true, SupportsSubtitles: true,
-            CompatibilityNote: "Supports public images, carousels, and HLS videos via official public.api.bsky.app fallback."),
+            PlatformSupportLevel.VerifiedWithLimits, "yt-dlp + gallery-dl + PublicMedia", SupportsCarousels: true, SupportsSubtitles: true,
+            CompatibilityNote: "Supports public images, carousels, and HLS videos via official public.api.bsky.app fallback and gallery-dl.",
+            SupportsImageGalleries: true),
 
         new("pinterest", "Pinterest", ["pinterest.com", "pin.it", "br.pinterest.com", "pinterest.co.uk", "pinterest.de", "pinterest.fr", "pinterest.es"],
-            PlatformSupportLevel.VerifiedWithLimits, "yt-dlp + PublicMedia", SupportsCarousels: true,
-            CompatibilityNote: "Video pins via yt-dlp; image pins via public OpenGraph fallback."),
+            PlatformSupportLevel.VerifiedWithLimits, "yt-dlp + gallery-dl + PublicMedia", SupportsCarousels: true,
+            CompatibilityNote: "Video pins via yt-dlp; image pins and boards via gallery-dl or public OpenGraph fallback.",
+            SupportsImageGalleries: true),
 
         new("reddit", "Reddit", ["reddit.com", "redd.it", "old.reddit.com", "v.redd.it", "i.redd.it"],
-            PlatformSupportLevel.VerifiedWithLimits, "yt-dlp + PublicMedia", SupportsCarousels: true,
-            CompatibilityNote: "Public media links supported when not gated by Reddit anonymous authentication limits."),
+            PlatformSupportLevel.VerifiedWithLimits, "yt-dlp + gallery-dl + PublicMedia", SupportsCarousels: true,
+            CompatibilityNote: "Public media links and image galleries supported when not gated by Reddit anonymous authentication limits.",
+            SupportsImageGalleries: true),
 
         new("vimeo", "Vimeo", ["vimeo.com", "player.vimeo.com"],
             PlatformSupportLevel.Verified, "yt-dlp + Player", SupportsPlaylists: true, SupportsSubtitles: true,
@@ -56,14 +61,16 @@ public static class PlatformRegistry
             PlatformSupportLevel.Verified, "yt-dlp"),
 
         new("tumblr", "Tumblr", ["tumblr.com"],
-            PlatformSupportLevel.VerifiedWithLimits, "yt-dlp + PublicMedia", SupportsCarousels: true),
+            PlatformSupportLevel.VerifiedWithLimits, "yt-dlp + gallery-dl + PublicMedia", SupportsCarousels: true,
+            SupportsImageGalleries: true),
 
         new("vk", "VK Video", ["vk.com", "vkvideo.ru", "vk.ru", "m.vk.com", "vkplay.live"],
             PlatformSupportLevel.Verified, "yt-dlp", SupportsPlaylists: true),
 
         new("threads", "Threads", ["threads.net", "threads.com"],
-            PlatformSupportLevel.PublicExtractor, "ThreadsExtractor (Public)", SupportsCarousels: true,
-            CompatibilityNote: "Dedicated public extractor for public Threads posts, videos, images and carousels; private posts are not accessible."),
+            PlatformSupportLevel.PublicExtractor, "ThreadsExtractor + gallery-dl", SupportsCarousels: true,
+            CompatibilityNote: "Dedicated public extractor for public Threads posts, videos, images and carousels; private posts are not accessible.",
+            SupportsImageGalleries: true),
 
         new("rumble", "Rumble", ["rumble.com"],
             PlatformSupportLevel.VerifiedWithLimits, "yt-dlp", SupportsPlaylists: true,
@@ -101,7 +108,22 @@ public static class PlatformRegistry
 
         new("niconico", "Niconico", ["nicovideo.jp", "nico.ms", "sp.nicovideo.jp", "live.nicovideo.jp"],
             PlatformSupportLevel.Verified, "yt-dlp", SupportsPlaylists: true,
-            CompatibilityNote: "Verified live on public videos; member-only or region-locked videos respect platform restrictions.")
+            CompatibilityNote: "Verified live on public videos; member-only or region-locked videos respect platform restrictions."),
+
+        new("pixiv", "Pixiv", ["pixiv.net", "i.pximg.net"],
+            PlatformSupportLevel.VerifiedWithLimits, "gallery-dl", SupportsCarousels: true,
+            CompatibilityNote: "Public illustrations and multi-page works via optional gallery-dl component; R-18 or member-gated works require platform authentication.",
+            SupportsImageGalleries: true),
+
+        new("flickr", "Flickr", ["flickr.com", "flic.kr", "live.staticflickr.com"],
+            PlatformSupportLevel.VerifiedWithLimits, "gallery-dl", SupportsCarousels: true,
+            CompatibilityNote: "Public photos and albums via optional gallery-dl component; private or restricted photos respect platform permissions.",
+            SupportsImageGalleries: true),
+
+        new("deviantart", "DeviantArt", ["deviantart.com", "fav.me", "sta.sh"],
+            PlatformSupportLevel.VerifiedWithLimits, "gallery-dl", SupportsCarousels: true,
+            CompatibilityNote: "Public deviations and galleries via optional gallery-dl component; mature or subscriber-only content respects platform limits.",
+            SupportsImageGalleries: true)
     ];
 
     public static readonly PlatformDescriptor GenericYtDlpPlatform = new(

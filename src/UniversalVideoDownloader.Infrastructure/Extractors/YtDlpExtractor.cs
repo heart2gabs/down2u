@@ -27,8 +27,8 @@ public sealed class YtDlpExtractor : IMediaExtractor
 
     public bool CanHandle(Uri uri, PlatformDescriptor platform)
     {
-        // Threads and Kwai have no native yt-dlp extractor and are handled first by dedicated extractors
-        return platform.Id is not ("threads" or "kwai");
+        // Threads/Kwai have dedicated public extractors; Pixiv/Flickr/DeviantArt are image gallery platforms handled by gallery-dl
+        return platform.Id is not ("threads" or "kwai" or "pixiv" or "flickr" or "deviantart");
     }
 
     public async Task<MediaAnalysisResult?> ExtractAsync(

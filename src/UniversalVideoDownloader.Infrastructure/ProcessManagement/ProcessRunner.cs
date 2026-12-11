@@ -65,25 +65,19 @@ public sealed class ProcessRunner : IDisposable
 
         if (exeFileName.Equals("yt-dlp.exe", StringComparison.OrdinalIgnoreCase))
         {
-            // Enforce DNS public-address pre-check for any media URL passed after the final '--'
-            var separatorIndex = argList.LastIndexOf("--");
-            if (separatorIndex >= 0 && separatorIndex + 1 < argList.Count)
-            {
-                for (var i = separatorIndex + 1; i < argList.Count; i++)
-                {
-                    var validation = UrlValidator.Validate(argList[i]);
-                    if (!validation.IsValid || validation.NormalizedUri is null)
-                        throw new InvalidOperationException("Invalid media URL.");
-
-                    var addresses = await Dns.GetHostAddressesAsync(validation.NormalizedUri.IdnHost, cancellationToken).ConfigureAwait(false);
-                    if (addresses.Length == 0 || !addresses.All(PublicNetworkAddress.IsAllowed))
-                        throw new InvalidOperationException("Non-public media host blocked.");
-                }
-            }
+            await ValidateTrailingMediaUrlsAsync(argList, cancellationToken).ConfigureAwait(false);
 
             // Prevent external user config files or third-party yt-dlp plugins from executing arbitrary code
             if (!argList.Contains("--no-plugin-dirs", StringComparer.Ordinal))
                 argList.Insert(0, "--no-plugin-dirs");
+            if (!argList.Contains("--ignore-config", StringComparer.Ordinal))
+                argList.Insert(0, "--ignore-config");
+        }
+        else if (exeFileName.Equals("gallery-dl.exe", StringComparison.OrdinalIgnoreCase))
+        {
+            await ValidateTrailingMediaUrlsAsync(argList, cancellationToken).ConfigureAwait(false);
+
+            // Prevent external user gallery-dl config files from executing hooks/postprocessors
             if (!argList.Contains("--ignore-config", StringComparer.Ordinal))
                 argList.Insert(0, "--ignore-config");
         }
@@ -159,6 +153,45 @@ public sealed class ProcessRunner : IDisposable
 
         await Task.WhenAll(stdoutTask, stderrTask).ConfigureAwait(false);
         return process.ExitCode;
+    }
+
+    public static List<string> NormalizeToolArguments(string executablePath, IEnumerable<string> arguments)
+    {
+        var argList = arguments.ToList();
+        var exeFileName = Path.GetFileName(executablePath);
+
+        if (exeFileName.Equals("yt-dlp.exe", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!argList.Contains("--no-plugin-dirs", StringComparer.Ordinal))
+                argList.Insert(0, "--no-plugin-dirs");
+            if (!argList.Contains("--ignore-config", StringComparer.Ordinal))
+                argList.Insert(0, "--ignore-config");
+        }
+        else if (exeFileName.Equals("gallery-dl.exe", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!argList.Contains("--ignore-config", StringComparer.Ordinal))
+                argList.Insert(0, "--ignore-config");
+        }
+
+        return argList;
+    }
+
+    private static async Task ValidateTrailingMediaUrlsAsync(List<string> argList, CancellationToken cancellationToken)
+    {
+        var separatorIndex = argList.LastIndexOf("--");
+        if (separatorIndex < 0 || separatorIndex + 1 >= argList.Count)
+            return;
+
+        for (var i = separatorIndex + 1; i < argList.Count; i++)
+        {
+            var validation = UrlValidator.Validate(argList[i]);
+            if (!validation.IsValid || validation.NormalizedUri is null)
+                throw new InvalidOperationException("Invalid media URL.");
+
+            var addresses = await Dns.GetHostAddressesAsync(validation.NormalizedUri.IdnHost, cancellationToken).ConfigureAwait(false);
+            if (addresses.Length == 0 || !addresses.All(PublicNetworkAddress.IsAllowed))
+                throw new InvalidOperationException("Non-public media host blocked.");
+        }
     }
 
     private static async Task ReadStreamLinesAsync(

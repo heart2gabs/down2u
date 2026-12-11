@@ -477,50 +477,95 @@
                             BorderBrush="{DynamicResource HairlineBorderBrush}" BorderThickness="1"
                             CornerRadius="8" Padding="14,12" Margin="0,0,0,16"
                             Visibility="{Binding MediaInspectorError, Converter={StaticResource EmptyStringToVis}}">
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="128" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="Auto" />
-                                <RowDefinition Height="Auto" />
-                                <RowDefinition Height="Auto" />
-                                <RowDefinition Height="Auto" />
-                                <RowDefinition Height="Auto" />
-                                <RowDefinition Height="Auto" />
-                                <RowDefinition Height="Auto" />
-                                <RowDefinition Height="Auto" />
-                                <RowDefinition Height="Auto" />
-                            </Grid.RowDefinitions>
+                        <StackPanel>
+                            <!-- Video / Audio Details Grid -->
+                            <Grid Visibility="{Binding MediaInspectorIsImage, Converter={StaticResource InverseBoolToVis}}">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="128" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
 
-                            <TextBlock Grid.Row="0" Grid.Column="0" Text="{DynamicResource Inspector_Resolution}" Style="{StaticResource CaptionText}" Margin="0,0,0,7" />
-                            <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding MediaInspectorResolution}" FontSize="12.5" FontWeight="Medium" Margin="0,0,0,7" />
+                                <TextBlock Grid.Row="0" Grid.Column="0" Text="{DynamicResource Inspector_Resolution}" Style="{StaticResource CaptionText}" Margin="0,0,0,7" />
+                                <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding MediaInspectorResolution}" FontSize="12.5" FontWeight="Medium" Margin="0,0,0,7" />
 
-                            <TextBlock Grid.Row="1" Grid.Column="0" Text="{DynamicResource Inspector_FrameRate}" Style="{StaticResource CaptionText}" Margin="0,0,0,7" />
-                            <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding MediaInspectorFps}" FontSize="12.5" Margin="0,0,0,7" />
+                                <TextBlock Grid.Row="1" Grid.Column="0" Text="{DynamicResource Inspector_FrameRate}" Style="{StaticResource CaptionText}" Margin="0,0,0,7" />
+                                <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding MediaInspectorFps}" FontSize="12.5" Margin="0,0,0,7" />
 
-                            <TextBlock Grid.Row="2" Grid.Column="0" Text="{DynamicResource Inspector_VideoCodec}" Style="{StaticResource CaptionText}" Margin="0,0,0,7" />
-                            <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding MediaInspectorVideoCodec}" FontSize="12.5" Margin="0,0,0,7" />
+                                <TextBlock Grid.Row="2" Grid.Column="0" Text="{DynamicResource Inspector_VideoCodec}" Style="{StaticResource CaptionText}" Margin="0,0,0,7" />
+                                <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding MediaInspectorVideoCodec}" FontSize="12.5" Margin="0,0,0,7" />
 
-                            <TextBlock Grid.Row="3" Grid.Column="0" Text="{DynamicResource Inspector_ColorSpace}" Style="{StaticResource CaptionText}" Margin="0,0,0,7" />
-                            <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding MediaInspectorColorSpace}" FontSize="12.5" Margin="0,0,0,7" />
+                                <TextBlock Grid.Row="3" Grid.Column="0" Text="{DynamicResource Inspector_ColorSpace}" Style="{StaticResource CaptionText}" Margin="0,0,0,7" />
+                                <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding MediaInspectorColorSpace}" FontSize="12.5" Margin="0,0,0,7" />
 
-                            <TextBlock Grid.Row="4" Grid.Column="0" Text="{DynamicResource Inspector_Audio}" Style="{StaticResource CaptionText}" Margin="0,0,0,7" />
-                            <TextBlock Grid.Row="4" Grid.Column="1" Text="{Binding MediaInspectorAudio}" FontSize="12.5" Margin="0,0,0,7" />
+                                <TextBlock Grid.Row="4" Grid.Column="0" Text="{DynamicResource Inspector_Audio}" Style="{StaticResource CaptionText}" Margin="0,0,0,7" />
+                                <TextBlock Grid.Row="4" Grid.Column="1" Text="{Binding MediaInspectorAudio}" FontSize="12.5" Margin="0,0,0,7" />
 
-                            <TextBlock Grid.Row="5" Grid.Column="0" Text="{DynamicResource Inspector_Bitrate}" Style="{StaticResource CaptionText}" Margin="0,0,0,7" />
-                            <TextBlock Grid.Row="5" Grid.Column="1" Text="{Binding MediaInspectorBitrate}" FontSize="12.5" Margin="0,0,0,7" />
+                                <TextBlock Grid.Row="5" Grid.Column="0" Text="{DynamicResource Inspector_Bitrate}" Style="{StaticResource CaptionText}" Margin="0,0,0,7" />
+                                <TextBlock Grid.Row="5" Grid.Column="1" Text="{Binding MediaInspectorBitrate}" FontSize="12.5" Margin="0,0,0,7" />
 
-                            <TextBlock Grid.Row="6" Grid.Column="0" Text="{DynamicResource Inspector_Duration}" Style="{StaticResource CaptionText}" Margin="0,0,0,7" />
-                            <TextBlock Grid.Row="6" Grid.Column="1" Text="{Binding MediaInspectorDuration}" FontSize="12.5" Margin="0,0,0,7" />
+                                <TextBlock Grid.Row="6" Grid.Column="0" Text="{DynamicResource Inspector_Duration}" Style="{StaticResource CaptionText}" Margin="0,0,0,7" />
+                                <TextBlock Grid.Row="6" Grid.Column="1" Text="{Binding MediaInspectorDuration}" FontSize="12.5" Margin="0,0,0,7" />
 
-                            <TextBlock Grid.Row="7" Grid.Column="0" Text="{DynamicResource Inspector_FileSize}" Style="{StaticResource CaptionText}" Margin="0,0,0,7" />
-                            <TextBlock Grid.Row="7" Grid.Column="1" Text="{Binding MediaInspectorSize}" FontSize="12.5" Margin="0,0,0,7" />
+                                <TextBlock Grid.Row="7" Grid.Column="0" Text="{DynamicResource Inspector_FileSize}" Style="{StaticResource CaptionText}" Margin="0,0,0,7" />
+                                <TextBlock Grid.Row="7" Grid.Column="1" Text="{Binding MediaInspectorSize}" FontSize="12.5" Margin="0,0,0,7" />
 
-                            <TextBlock Grid.Row="8" Grid.Column="0" Text="{DynamicResource Inspector_Container}" Style="{StaticResource CaptionText}" />
-                            <TextBlock Grid.Row="8" Grid.Column="1" Text="{Binding MediaInspectorContainer}" FontSize="12.5" TextTrimming="CharacterEllipsis" />
-                        </Grid>
+                                <TextBlock Grid.Row="8" Grid.Column="0" Text="{DynamicResource Inspector_Container}" Style="{StaticResource CaptionText}" />
+                                <TextBlock Grid.Row="8" Grid.Column="1" Text="{Binding MediaInspectorContainer}" FontSize="12.5" TextTrimming="CharacterEllipsis" />
+                            </Grid>
+
+                            <!-- Image Technical Details Grid (v2.1 via Magick.NET) -->
+                            <Grid Visibility="{Binding MediaInspectorIsImage, Converter={StaticResource BoolToVis}}">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="138" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+
+                                <TextBlock Grid.Row="0" Grid.Column="0" Text="{DynamicResource Inspector_Resolution}" Style="{StaticResource CaptionText}" Margin="0,0,0,7" />
+                                <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding MediaInspectorResolution}" FontSize="12.5" FontWeight="Medium" Margin="0,0,0,7" />
+
+                                <TextBlock Grid.Row="1" Grid.Column="0" Text="{DynamicResource Preview_Format}" Style="{StaticResource CaptionText}" Margin="0,0,0,7" />
+                                <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding MediaInspectorContainer}" FontSize="12.5" Margin="0,0,0,7" />
+
+                                <TextBlock Grid.Row="2" Grid.Column="0" Text="{DynamicResource Inspector_ColorDepth}" Style="{StaticResource CaptionText}" Margin="0,0,0,7" />
+                                <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding MediaInspectorColorDepth}" FontSize="12.5" Margin="0,0,0,7" />
+
+                                <TextBlock Grid.Row="3" Grid.Column="0" Text="{DynamicResource Inspector_ColorSpace}" Style="{StaticResource CaptionText}" Margin="0,0,0,7" />
+                                <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding MediaInspectorColorSpace}" FontSize="12.5" Margin="0,0,0,7" />
+
+                                <TextBlock Grid.Row="4" Grid.Column="0" Text="{DynamicResource Inspector_AlphaChannel}" Style="{StaticResource CaptionText}" Margin="0,0,0,7" />
+                                <TextBlock Grid.Row="4" Grid.Column="1" Text="{Binding MediaInspectorAlpha}" FontSize="12.5" Margin="0,0,0,7" />
+
+                                <TextBlock Grid.Row="5" Grid.Column="0" Text="{DynamicResource Inspector_Frames}" Style="{StaticResource CaptionText}" Margin="0,0,0,7" />
+                                <TextBlock Grid.Row="5" Grid.Column="1" Text="{Binding MediaInspectorFrames}" FontSize="12.5" Margin="0,0,0,7" />
+
+                                <TextBlock Grid.Row="6" Grid.Column="0" Text="{DynamicResource Inspector_ExifMetadata}" Style="{StaticResource CaptionText}" Margin="0,0,0,7" />
+                                <TextBlock Grid.Row="6" Grid.Column="1" Text="{Binding MediaInspectorExif}" FontSize="12.5" Margin="0,0,0,7" />
+
+                                <TextBlock Grid.Row="7" Grid.Column="0" Text="{DynamicResource Inspector_FileSize}" Style="{StaticResource CaptionText}" />
+                                <TextBlock Grid.Row="7" Grid.Column="1" Text="{Binding MediaInspectorSize}" FontSize="12.5" />
+                            </Grid>
+                        </StackPanel>
                     </Border>
 
                     <Grid>

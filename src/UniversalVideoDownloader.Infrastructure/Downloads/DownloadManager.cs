@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
+using System.IO.Compression;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
@@ -11,6 +12,7 @@ using UniversalVideoDownloader.Core.Interfaces;
 using UniversalVideoDownloader.Core.Models;
 using UniversalVideoDownloader.Core.Services;
 using UniversalVideoDownloader.Infrastructure.Dependencies;
+using UniversalVideoDownloader.Infrastructure.Media;
 using UniversalVideoDownloader.Infrastructure.ProcessManagement;
 
 namespace UniversalVideoDownloader.Infrastructure.Downloads;
@@ -36,10 +38,12 @@ public sealed class DownloadManager : IDownloadManager
     private readonly HttpClient _http;
     private readonly IDiagnosticsLogger _logger;
     private readonly IMediaAnalysisService? _analysisService;
+    private readonly ILocalImageProcessingService? _imageProcessor;
 
     private readonly ConcurrentDictionary<string, DownloadJob> _jobs = new();
     private readonly ConcurrentDictionary<string, JobControl> _activeControls = new();
     private readonly ConcurrentDictionary<string, byte> _reservedOutputPaths = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, byte> _packagedCollectionGroups = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _schedulerLock = new();
     private readonly object _pathReservationLock = new();
     private readonly object _jobStateLock = new();
@@ -54,6 +58,7 @@ public sealed class DownloadManager : IDownloadManager
     public event EventHandler<DownloadJob>? JobRemoved;
     public event EventHandler<DownloadJob>? JobCompleted;
     public event EventHandler<DownloadJob>? JobFailed;
+    public event EventHandler<(string CollectionGroupId, string ZipPath, int FileCount)>? GalleryZipCompleted;
 
     public DownloadManager(
         IDownloadQueueRepository queueRepo,
@@ -65,7 +70,8 @@ public sealed class DownloadManager : IDownloadManager
         ProcessRunner runner,
         HttpClient httpClient,
         IDiagnosticsLogger logger,
-        IMediaAnalysisService? analysisService = null)
+        IMediaAnalysisService? analysisService = null,
+        ILocalImageProcessingService? imageProcessor = null)
     {
         _queueRepo = queueRepo;
         _historyRepo = historyRepo;
@@ -77,6 +83,7 @@ public sealed class DownloadManager : IDownloadManager
         _http = httpClient;
         _logger = logger;
         _analysisService = analysisService;
+        _imageProcessor = imageProcessor;
 
         ApplySettings(settingsService.Current);
     }
@@ -138,7 +145,8 @@ public sealed class DownloadManager : IDownloadManager
             request.UploadDate,
             request.PlaylistTitle,
             request.PlaylistIndex,
-            request.PlaylistCount);
+            request.PlaylistCount,
+            request.Album);
 
         if (request.HasClipRange && request.Mode is DownloadMode.QuickMp4 or DownloadMode.Video or DownloadMode.AudioOnly)
         {
@@ -150,7 +158,13 @@ public sealed class DownloadManager : IDownloadManager
             request.OutputDirectory,
             request.OrganizeByPlatform,
             request.PlatformName,
-            request.CreatePlaylistSubfolder ? request.PlaylistTitle : null);
+            request.CreatePlaylistSubfolder ? request.PlaylistTitle : null,
+            request.OrganizeByAuthor,
+            request.Author,
+            request.OrganizeByAlbum,
+            request.Album ?? request.PlaylistTitle,
+            request.OrganizeByDate,
+            request.UploadDate);
 
         var thumbTask = _thumbnailCache.GetOrDownloadAsync(request.ThumbnailUrl, cancellationToken);
         var localThumb = thumbTask.IsCompletedSuccessfully ? thumbTask.Result : null;
@@ -183,6 +197,8 @@ public sealed class DownloadManager : IDownloadManager
             QualityLabel = qualityLabel,
             FormatLabel = string.IsNullOrWhiteSpace(request.FormatLabel) ? ext.ToUpperInvariant() : request.FormatLabel,
             CodecLabel = request.CodecLabel,
+            MediaKind = ResolveEffectiveMediaKind(request),
+            CollectionGroupId = request.CollectionGroupId,
             Status = DownloadStatus.Queued,
             TotalBytes = request.EstimatedBytes,
             RequiresConversion = request.RequiresConversion,
@@ -329,6 +345,9 @@ public sealed class DownloadManager : IDownloadManager
         {
             CleanupPartialFiles(outputToClean);
             await PersistAndNotifyAsync(jobToPersist).ConfigureAwait(false);
+            var cancelledReq = DeserializeRequest(jobToPersist);
+            if (cancelledReq.ExportGalleryAsZip && !string.IsNullOrWhiteSpace(cancelledReq.CollectionGroupId))
+                await TryFinalizeCollectionZipAsync(cancelledReq).ConfigureAwait(false);
         }
     }
 
@@ -572,7 +591,13 @@ public sealed class DownloadManager : IDownloadManager
                 request.OutputDirectory,
                 request.OrganizeByPlatform,
                 request.PlatformName,
-                request.CreatePlaylistSubfolder ? request.PlaylistTitle : null);
+                request.CreatePlaylistSubfolder ? request.PlaylistTitle : null,
+                request.OrganizeByAuthor,
+                request.Author,
+                request.OrganizeByAlbum,
+                request.Album ?? request.PlaylistTitle,
+                request.OrganizeByDate,
+                request.UploadDate);
             Directory.CreateDirectory(targetDir);
 
             // Pre-flight disk space check (accounting for merge/conversion 2x factor + concurrent active jobs)
@@ -592,7 +617,8 @@ public sealed class DownloadManager : IDownloadManager
                     request.UploadDate,
                     request.PlaylistTitle,
                     request.PlaylistIndex,
-                    request.PlaylistCount);
+                    request.PlaylistCount,
+                    request.Album);
                 if (request.HasClipRange && request.Mode is DownloadMode.QuickMp4 or DownloadMode.Video or DownloadMode.AudioOnly)
                 {
                     var clipTag = ByteFormatter.FormatClipFilenameTag(request.ClipStartSeconds, request.ClipEndSeconds);
@@ -699,11 +725,19 @@ public sealed class DownloadManager : IDownloadManager
                 Format = Path.GetExtension(finalFilePath).TrimStart('.').ToUpperInvariant(),
                 Resolution = completedSnapshot.QualityLabel,
                 DurationSeconds = request.Duration.HasValue ? (int)Math.Round(request.Duration.Value.TotalSeconds) : null,
-                DownloadedAtUtc = DateTime.UtcNow
+                DownloadedAtUtc = DateTime.UtcNow,
+                MediaKind = ResolveEffectiveMediaKind(request),
+                OperationType = HistoryOperationType.Download,
+                CollectionGroupId = request.CollectionGroupId
             }).ConfigureAwait(false);
 
             _logger.Info("DownloadManager", $"Completed download: {completedSnapshot.FileName} ({ByteFormatter.FormatBytes(finalSize)})");
             JobCompleted?.Invoke(this, completedSnapshot);
+
+            if (request.ExportGalleryAsZip && !string.IsNullOrWhiteSpace(request.CollectionGroupId))
+            {
+                await TryFinalizeCollectionZipAsync(request).ConfigureAwait(false);
+            }
         }
         catch (OperationCanceledException) when (control.IsCancellationRequested)
         {
@@ -725,6 +759,9 @@ public sealed class DownloadManager : IDownloadManager
                     job.UpdatedAtUtc = DateTime.UtcNow;
                 }
                 await PersistAndNotifyAsync(job).ConfigureAwait(false);
+                var cancelledReq = DeserializeRequest(job);
+                if (cancelledReq.ExportGalleryAsZip && !string.IsNullOrWhiteSpace(cancelledReq.CollectionGroupId))
+                    await TryFinalizeCollectionZipAsync(cancelledReq).ConfigureAwait(false);
             }
             else
             {
@@ -812,6 +849,12 @@ public sealed class DownloadManager : IDownloadManager
                 await PersistAndNotifyAsync(job).ConfigureAwait(false);
                 if (_jobs.ContainsKey(job.Id))
                     JobFailed?.Invoke(this, failedSnapshot);
+
+                var failedReq = DeserializeRequest(job);
+                if (failedReq.ExportGalleryAsZip && !string.IsNullOrWhiteSpace(failedReq.CollectionGroupId))
+                {
+                    await TryFinalizeCollectionZipAsync(failedReq).ConfigureAwait(false);
+                }
             }
         }
         finally
@@ -849,12 +892,17 @@ public sealed class DownloadManager : IDownloadManager
         if (item is null)
             return request;
 
-        var effectiveContainer = request.Mode == DownloadMode.QuickMp4
+        var effectiveMode = item.MediaKind is MediaKind.Image or MediaKind.Gif &&
+                            request.Mode is not (DownloadMode.ThumbnailOnly or DownloadMode.SubtitlesOnly)
+            ? DownloadMode.ImageOrCarousel
+            : request.Mode;
+
+        var effectiveContainer = effectiveMode == DownloadMode.QuickMp4
             ? VideoContainer.Mp4
             : request.VideoContainer;
 
         var eval = FormatSelectionEngine.Evaluate(
-            request.Mode,
+            effectiveMode,
             request.VideoQuality,
             effectiveContainer,
             request.AudioFormat,
@@ -865,7 +913,7 @@ public sealed class DownloadManager : IDownloadManager
             item.Formats,
             request.AudioLanguage ?? _settingsService.Current.PreferredAudioLanguage);
 
-        var useDirect = request.Mode is not (DownloadMode.ThumbnailOnly or DownloadMode.SubtitlesOnly) &&
+        var useDirect = effectiveMode is not (DownloadMode.ThumbnailOnly or DownloadMode.SubtitlesOnly) &&
                         !string.IsNullOrWhiteSpace(item.DirectMediaUrl);
 
         var enriched = new DownloadRequest
@@ -882,7 +930,7 @@ public sealed class DownloadManager : IDownloadManager
             MediaKind = item.MediaKind,
             DirectMediaUrl = useDirect ? item.DirectMediaUrl : null,
             DirectMediaExtension = useDirect ? item.DirectMediaExtension : null,
-            Mode = request.Mode,
+            Mode = effectiveMode,
             VideoQuality = request.VideoQuality,
             VideoContainer = effectiveContainer,
             AudioFormat = request.AudioFormat,
@@ -902,8 +950,12 @@ public sealed class DownloadManager : IDownloadManager
             ClipEndSeconds = request.ClipEndSeconds,
             OutputDirectory = request.OutputDirectory,
             OrganizeByPlatform = request.OrganizeByPlatform,
+            OrganizeByAuthor = request.OrganizeByAuthor,
+            OrganizeByAlbum = request.OrganizeByAlbum,
+            OrganizeByDate = request.OrganizeByDate,
             CreatePlaylistSubfolder = request.CreatePlaylistSubfolder,
             PlaylistTitle = request.PlaylistTitle,
+            Album = item.Album ?? request.Album,
             PlaylistIndex = request.PlaylistIndex,
             PlaylistCount = request.PlaylistCount,
             FilenameTemplate = request.FilenameTemplate,
@@ -913,11 +965,19 @@ public sealed class DownloadManager : IDownloadManager
             FormatSelectorOverride = eval.FormatSelector,
             RequiresConversion = eval.RequiresReencode,
             QualityLabel = eval.EffectiveQualityLabel,
-            FormatLabel = request.FormatLabel,
+            FormatLabel = effectiveMode == DownloadMode.ImageOrCarousel
+                ? ResolveExpectedExtension(request).ToUpperInvariant()
+                : request.FormatLabel,
             CodecLabel = eval.EffectiveCodecLabel,
-            EstimatedBytes = eval.EstimatedBytes,
+            EstimatedBytes = eval.EstimatedBytes ?? item.EstimatedSizeBytes,
             ExtractorHint = analysis.ExtractorUsed,
-            NeedsPreAnalysis = false
+            NeedsPreAnalysis = false,
+            TargetImageFormat = request.TargetImageFormat,
+            ImageQuality = request.ImageQuality,
+            PreserveImageMetadata = request.PreserveImageMetadata,
+            ExportGalleryAsZip = request.ExportGalleryAsZip,
+            KeepFilesAfterZip = request.KeepFilesAfterZip,
+            CollectionGroupId = request.CollectionGroupId
         };
 
         var ext = ResolveExpectedExtension(enriched);
@@ -931,7 +991,8 @@ public sealed class DownloadManager : IDownloadManager
             enriched.UploadDate,
             enriched.PlaylistTitle,
             enriched.PlaylistIndex,
-            enriched.PlaylistCount);
+            enriched.PlaylistCount,
+            enriched.Album);
         if (enriched.HasClipRange && enriched.Mode is DownloadMode.QuickMp4 or DownloadMode.Video or DownloadMode.AudioOnly)
         {
             var clipTag = ByteFormatter.FormatClipFilenameTag(enriched.ClipStartSeconds, enriched.ClipEndSeconds);
@@ -1062,8 +1123,12 @@ public sealed class DownloadManager : IDownloadManager
                 ClipEndSeconds = request.ClipEndSeconds,
                 OutputDirectory = request.OutputDirectory,
                 OrganizeByPlatform = request.OrganizeByPlatform,
+                OrganizeByAuthor = request.OrganizeByAuthor,
+                OrganizeByAlbum = request.OrganizeByAlbum,
+                OrganizeByDate = request.OrganizeByDate,
                 CreatePlaylistSubfolder = request.CreatePlaylistSubfolder,
                 PlaylistTitle = request.PlaylistTitle,
+                Album = request.Album,
                 PlaylistIndex = request.PlaylistIndex,
                 PlaylistCount = request.PlaylistCount,
                 FilenameTemplate = request.FilenameTemplate,
@@ -1077,7 +1142,13 @@ public sealed class DownloadManager : IDownloadManager
                 CodecLabel = request.CodecLabel,
                 EstimatedBytes = request.EstimatedBytes,
                 ExtractorHint = request.ExtractorHint,
-                NeedsPreAnalysis = request.NeedsPreAnalysis
+                NeedsPreAnalysis = request.NeedsPreAnalysis,
+                TargetImageFormat = request.TargetImageFormat,
+                ImageQuality = request.ImageQuality,
+                PreserveImageMetadata = request.PreserveImageMetadata,
+                ExportGalleryAsZip = request.ExportGalleryAsZip,
+                KeepFilesAfterZip = request.KeepFilesAfterZip,
+                CollectionGroupId = request.CollectionGroupId
             }
             : request;
 
@@ -1629,15 +1700,69 @@ public sealed class DownloadManager : IDownloadManager
             resp.Dispose();
         }
 
+        // Atomic post-download image format conversion / EXIF stripping via offline Magick.NET processor (v2.1)
+        var isImageJob = request.Mode == DownloadMode.ImageOrCarousel ||
+                         request.MediaKind is MediaKind.Image or MediaKind.Gif;
+        var needsImagePostProcess = isImageJob &&
+                                    _imageProcessor is not null &&
+                                    (request.TargetImageFormat != ImageFormat.Original || !request.PreserveImageMetadata);
+
+        if (needsImagePostProcess)
+        {
+            lock (_jobStateLock)
+            {
+                job.Status = DownloadStatus.Converting;
+                job.SpeedBytesPerSecond = 0;
+                job.EtaSeconds = null;
+                job.ProgressPercent = 90;
+                job.UpdatedAtUtc = DateTime.UtcNow;
+            }
+            JobUpdated?.Invoke(this, SnapshotJob(job));
+
+            var rawExt = FilenameSanitizer.SanitizeExtension(request.DirectMediaExtension, "jpg");
+            var stagedRawPath = Path.Combine(
+                Path.GetDirectoryName(plannedOutputPath)!,
+                $".d2u_raw_{Guid.NewGuid():N}.{rawExt}");
+
+            try
+            {
+                File.Move(partPath, stagedRawPath, overwrite: true);
+                var convRes = await _imageProcessor!.ConvertImageAsync(new LocalImageConvertRequest
+                {
+                    InputFilePath = stagedRawPath,
+                    ExplicitOutputPath = plannedOutputPath,
+                    TargetFormat = request.TargetImageFormat,
+                    Quality = Math.Clamp(request.ImageQuality, 1, 100),
+                    StripMetadata = !request.PreserveImageMetadata,
+                    DuplicatePolicy = DuplicateFilePolicy.Overwrite
+                }, cancellationToken: cancellationToken).ConfigureAwait(false);
+
+                if (!convRes.Success || string.IsNullOrWhiteSpace(convRes.OutputFilePath) || !File.Exists(convRes.OutputFilePath))
+                {
+                    throw new DownloadFailureException(new ClassifiedError(
+                        DownloadErrorKind.ConversionFailure,
+                        convRes.ErrorResourceKey ?? "Error_ConversionFailure",
+                        convRes.TechnicalDetails ?? "Post-download image conversion failed."));
+                }
+
+                return convRes.OutputFilePath;
+            }
+            finally
+            {
+                try { if (File.Exists(stagedRawPath)) File.Delete(stagedRawPath); } catch { }
+                try { if (File.Exists(partPath)) File.Delete(partPath); } catch { }
+            }
+        }
+
         // If user requested Audio extraction, format/codec conversion, or clip trim on a direct video, run FFmpeg locally
         var sourceExt = (request.DirectMediaExtension ?? "mp4").TrimStart('.').ToLowerInvariant();
         var targetExt = Path.GetExtension(plannedOutputPath).TrimStart('.').ToLowerInvariant();
-        var needsFfmpegPostProcess =
+        var needsFfmpegPostProcess = !isImageJob && (
             request.Mode == DownloadMode.AudioOnly ||
             request.HasClipRange ||
             (request.RequiresConversion && request.Mode is DownloadMode.QuickMp4 or DownloadMode.Video) ||
             (request.Mode == DownloadMode.Video && !string.Equals(sourceExt, targetExt, StringComparison.OrdinalIgnoreCase)) ||
-            (request.Mode == DownloadMode.QuickMp4 && !string.Equals(sourceExt, "mp4", StringComparison.OrdinalIgnoreCase));
+            (request.Mode == DownloadMode.QuickMp4 && !string.Equals(sourceExt, "mp4", StringComparison.OrdinalIgnoreCase)));
 
         if (needsFfmpegPostProcess)
         {
@@ -2286,10 +2411,184 @@ public sealed class DownloadManager : IDownloadManager
         if (request.Mode == DownloadMode.AudioOnly)
             return request.AudioFormat == AudioFormat.Aac ? "m4a" : request.AudioFormat.ToString().ToLowerInvariant();
         if (request.Mode == DownloadMode.ImageOrCarousel)
-            return string.IsNullOrWhiteSpace(request.DirectMediaExtension) ? "jpg" : request.DirectMediaExtension.TrimStart('.').ToLowerInvariant();
+        {
+            if (request.TargetImageFormat != ImageFormat.Original)
+                return LocalImageProcessingService.GetExtensionForFormat(request.TargetImageFormat);
+            return string.IsNullOrWhiteSpace(request.DirectMediaExtension)
+                ? "jpg"
+                : FilenameSanitizer.SanitizeExtension(request.DirectMediaExtension, "jpg");
+        }
         if (request.Mode == DownloadMode.QuickMp4)
             return "mp4";
         return request.VideoContainer.ToString().ToLowerInvariant();
+    }
+
+    private static MediaKind ResolveEffectiveMediaKind(DownloadRequest request) => request.Mode switch
+    {
+        DownloadMode.AudioOnly => MediaKind.Audio,
+        DownloadMode.ThumbnailOnly => MediaKind.Image,
+        DownloadMode.ImageOrCarousel => request.MediaKind == MediaKind.Gif ? MediaKind.Gif : MediaKind.Image,
+        _ => request.MediaKind is MediaKind.Image or MediaKind.Gif or MediaKind.Audio ? request.MediaKind : MediaKind.Video
+    };
+
+    private async Task TryFinalizeCollectionZipAsync(DownloadRequest triggerRequest)
+    {
+        var groupId = triggerRequest.CollectionGroupId;
+        if (string.IsNullOrWhiteSpace(groupId))
+            return;
+
+        List<string> completedFiles;
+        lock (_jobStateLock)
+        {
+            var groupJobs = _jobs.Values
+                .Where(j => string.Equals(j.CollectionGroupId, groupId, StringComparison.Ordinal))
+                .ToList();
+
+            if (groupJobs.Count == 0)
+                return;
+
+            // Wait until EVERY job in this collection group has finished (none still active, queued, or paused)
+            if (groupJobs.Any(j => j.Status is DownloadStatus.Queued
+                or DownloadStatus.Analyzing
+                or DownloadStatus.Downloading
+                or DownloadStatus.Merging
+                or DownloadStatus.Converting
+                or DownloadStatus.Paused))
+            {
+                return;
+            }
+
+            completedFiles = groupJobs
+                .Where(j => j.Status == DownloadStatus.Completed && !string.IsNullOrWhiteSpace(j.OutputFilePath))
+                .Select(j => j.OutputFilePath!)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
+
+        if (completedFiles.Count == 0)
+            return;
+
+        if (!_packagedCollectionGroups.TryAdd(groupId, 0))
+            return;
+
+        try
+        {
+            var existingFiles = completedFiles.Where(File.Exists).ToList();
+            if (existingFiles.Count == 0)
+                return;
+
+            var firstDir = Path.GetDirectoryName(existingFiles[0])!;
+            var zipTargetDir = !string.IsNullOrWhiteSpace(triggerRequest.OutputDirectory)
+                ? Path.GetFullPath(triggerRequest.OutputDirectory)
+                : firstDir;
+            var collectionTitle = triggerRequest.Album ?? triggerRequest.PlaylistTitle ?? triggerRequest.Title;
+
+            var zipPath = await PackageGalleryToZipAsync(
+                collectionTitle,
+                existingFiles,
+                zipTargetDir,
+                triggerRequest.DuplicatePolicy,
+                triggerRequest.KeepFilesAfterZip).ConfigureAwait(false);
+
+            if (!string.IsNullOrWhiteSpace(zipPath))
+            {
+                _logger.Info("DownloadManager", $"Packaged gallery ({existingFiles.Count} file(s)) into {Path.GetFileName(zipPath)}");
+                GalleryZipCompleted?.Invoke(this, (groupId, zipPath, existingFiles.Count));
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.Warn("DownloadManager", $"Failed packaging gallery ZIP ({groupId}): {ex.Message}");
+        }
+    }
+
+    public static async Task<string?> PackageGalleryToZipAsync(
+        string? collectionTitle,
+        IReadOnlyList<string> filePaths,
+        string targetDirectory,
+        DuplicateFilePolicy duplicatePolicy = DuplicateFilePolicy.AutoRename,
+        bool keepOriginalFiles = true,
+        IProgress<double>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        var existing = filePaths
+            .Where(p => !string.IsNullOrWhiteSpace(p) && File.Exists(p))
+            .Select(Path.GetFullPath)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        if (existing.Count == 0)
+            return null;
+
+        var fullTargetDir = Path.GetFullPath(targetDirectory);
+        Directory.CreateDirectory(fullTargetDir);
+
+        var safeTitle = FilenameSanitizer.SanitizeSegment(collectionTitle, "gallery", 100);
+        var (finalZipPath, skipped) = FilenameSanitizer.ResolveUniqueFilePath(
+            fullTargetDir,
+            safeTitle,
+            "zip",
+            duplicatePolicy);
+
+        if (skipped)
+            return null;
+
+        var tempZipPath = Path.Combine(fullTargetDir, $".d2u_zip_{Guid.NewGuid():N}.zip");
+        try
+        {
+            await Task.Run(() =>
+            {
+                var usedEntryNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                using var archive = ZipFile.Open(tempZipPath, ZipArchiveMode.Create);
+                for (var i = 0; i < existing.Count; i++)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var file = existing[i];
+                    var entryName = MakeUniqueZipEntryName(Path.GetFileName(file), usedEntryNames);
+                    archive.CreateEntryFromFile(file, entryName, CompressionLevel.Optimal);
+                    progress?.Report((i + 1) * 100.0 / existing.Count);
+                }
+            }, cancellationToken).ConfigureAwait(false);
+
+            File.Move(tempZipPath, finalZipPath, overwrite: true);
+
+            if (!keepOriginalFiles && File.Exists(finalZipPath) && new FileInfo(finalZipPath).Length > 0)
+            {
+                foreach (var src in existing)
+                {
+                    try { File.Delete(src); } catch { }
+                }
+            }
+
+            return finalZipPath;
+        }
+        finally
+        {
+            if (File.Exists(tempZipPath))
+            {
+                try { File.Delete(tempZipPath); } catch { }
+            }
+        }
+    }
+
+    private static string MakeUniqueZipEntryName(string fileName, HashSet<string> usedNames)
+    {
+        var safe = FilenameSanitizer.SanitizeSegment(Path.GetFileNameWithoutExtension(fileName), "item", 120);
+        var ext = FilenameSanitizer.SanitizeExtension(Path.GetExtension(fileName), "bin");
+        var candidate = $"{safe}.{ext}";
+        if (usedNames.Add(candidate))
+            return candidate;
+
+        for (var i = 1; i <= 9999; i++)
+        {
+            candidate = $"{safe} ({i}).{ext}";
+            if (usedNames.Add(candidate))
+                return candidate;
+        }
+
+        candidate = $"{safe}_{Guid.NewGuid():N}.{ext}";
+        usedNames.Add(candidate);
+        return candidate;
     }
 
     private static DownloadRequest DeserializeRequest(DownloadJob job)

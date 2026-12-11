@@ -32,7 +32,9 @@ public sealed partial class ConverterItemViewModel : ObservableObject, IDraggabl
     [ObservableProperty] private string _outputSummaryText = string.Empty;
     [ObservableProperty] private string? _errorMessage;
 
-    public bool HasVideo => ProbeResult?.HasVideo ?? true;
+    public bool IsImage => LocalMediaConverterService.IsSupportedImageFile(InputFilePath);
+    public string? ThumbnailPath => IsImage ? InputFilePath : null;
+    public bool HasVideo => !IsImage && (ProbeResult?.HasVideo ?? true);
     public double DurationSeconds => ProbeResult?.DurationSeconds ?? 0;
     public bool CanOpenOutput => IsCompleted && !string.IsNullOrWhiteSpace(OutputFilePath) && File.Exists(OutputFilePath);
     public bool CanDragOut => CanOpenOutput;
@@ -52,18 +54,36 @@ public sealed partial class ConverterItemViewModel : ObservableObject, IDraggabl
     {
         ProbeResult = probe;
         var parts = new List<string> { ByteFormatter.FormatBytes(probe.FileSizeBytes) };
-        if (probe.DurationSeconds > 0)
-            parts.Add(ByteFormatter.FormatDuration(TimeSpan.FromSeconds(probe.DurationSeconds)));
-        if (probe.Width is > 0 && probe.Height is > 0)
-            parts.Add($"{probe.Width}×{probe.Height}");
-        if (!string.IsNullOrWhiteSpace(probe.VideoCodec))
-            parts.Add(FormatSelectionEngine.NormalizeCodecDisplay(probe.VideoCodec));
-        else if (!string.IsNullOrWhiteSpace(probe.AudioCodec))
-            parts.Add(probe.AudioCodec.ToUpperInvariant());
-        if (probe.IsHdr)
-            parts.Add("HDR");
-        if (probe.IsVariableFrameRate)
-            parts.Add("VFR");
+        if (probe.IsImage)
+        {
+            if (probe.Width is > 0 && probe.Height is > 0)
+                parts.Add($"{probe.Width}×{probe.Height}");
+            if (!string.IsNullOrWhiteSpace(probe.ImageFormatName))
+                parts.Add(probe.ImageFormatName);
+            if (probe.ColorDepth is > 0)
+                parts.Add($"{probe.ColorDepth}-bit");
+            if (probe.HasAlpha == true)
+                parts.Add("Alpha");
+            if (probe.FrameCount is > 1)
+                parts.Add($"{probe.FrameCount}f");
+            if (probe.HasExif == true)
+                parts.Add("EXIF");
+        }
+        else
+        {
+            if (probe.DurationSeconds > 0)
+                parts.Add(ByteFormatter.FormatDuration(TimeSpan.FromSeconds(probe.DurationSeconds)));
+            if (probe.Width is > 0 && probe.Height is > 0)
+                parts.Add($"{probe.Width}×{probe.Height}");
+            if (!string.IsNullOrWhiteSpace(probe.VideoCodec))
+                parts.Add(FormatSelectionEngine.NormalizeCodecDisplay(probe.VideoCodec));
+            else if (!string.IsNullOrWhiteSpace(probe.AudioCodec))
+                parts.Add(probe.AudioCodec.ToUpperInvariant());
+            if (probe.IsHdr)
+                parts.Add("HDR");
+            if (probe.IsVariableFrameRate)
+                parts.Add("VFR");
+        }
 
         InputMetadataLine = string.Join(" · ", parts);
         OnPropertyChanged(nameof(HasVideo));
@@ -88,26 +108,76 @@ public sealed partial class ConverterItemViewModel : ObservableObject, IDraggabl
 public sealed partial class ConverterViewModel : ObservableObject
 {
     private readonly ILocalMediaConverterService _converterService;
+    private readonly ILocalImageProcessingService _imageService;
+    private readonly IHistoryRepository _historyRepo;
     private readonly ISettingsService _settingsService;
     private readonly ShellService _shell;
     private readonly NotificationService _notifications;
     private CancellationTokenSource? _cts;
     private Task? _activeBatchTask;
 
+    private static readonly IReadOnlyList<LocalConversionPreset> VideoPresets =
+    [
+        LocalConversionPreset.CompressDiscord10Mb,
+        LocalConversionPreset.CompressWhatsApp25Mb,
+        LocalConversionPreset.CompressCustomTargetMb,
+        LocalConversionPreset.LosslessTrim,
+        LocalConversionPreset.PrepareForEditorsHdrToSdrCfr,
+        LocalConversionPreset.ResizeResolution,
+        LocalConversionPreset.ConcatenateClips,
+        LocalConversionPreset.RemuxToMp4,
+        LocalConversionPreset.RemoveAudioMute,
+        LocalConversionPreset.ConvertToGif,
+        LocalConversionPreset.ConvertToWebP,
+        LocalConversionPreset.ExtractAudio,
+        LocalConversionPreset.NormalizeAudioLufs
+    ];
+
+    private static readonly IReadOnlyList<LocalConversionPreset> AudioPresets =
+    [
+        LocalConversionPreset.ExtractAudio,
+        LocalConversionPreset.NormalizeAudioLufs,
+        LocalConversionPreset.LosslessTrim,
+        LocalConversionPreset.ConcatenateClips
+    ];
+
     public event EventHandler? ConversionProgressChanged;
     public event EventHandler<string>? InspectMediaRequested;
     public event EventHandler<(string Message, bool IsError)>? TransientNoticeRequested;
     public event EventHandler<string?>? PreviewSourceChanged;
     public event EventHandler? ReleasePreviewMediaRequested;
+    public event EventHandler? ConversionHistoryRecorded;
 
     public ObservableCollection<ConverterItemViewModel> Items { get; } = [];
     public ObservableCollection<string> RecentOutputDirectories { get; } = [];
     public ObservableCollection<string> FavoriteOutputDirectories { get; } = [];
 
-    public IReadOnlyList<LocalConversionPreset> Presets { get; } = Enum.GetValues<LocalConversionPreset>();
+    public IReadOnlyList<LocalConversionPreset> Presets => SelectedConverterCategory == MediaCategory.Audio ? AudioPresets : VideoPresets;
     public IReadOnlyList<AudioFormat> AudioFormats { get; } = Enum.GetValues<AudioFormat>();
     public IReadOnlyList<AudioBitrate> AudioBitrates { get; } = Enum.GetValues<AudioBitrate>();
     public IReadOnlyList<int> ResizeHeights { get; } = [1080, 720, 480];
+
+    // v2.1 Image Converter Options
+    public IReadOnlyList<ImageFormat> ImageConvertFormats { get; } =
+        [ImageFormat.Jpg, ImageFormat.Png, ImageFormat.WebP, ImageFormat.Avif, ImageFormat.Heic, ImageFormat.Bmp, ImageFormat.Tiff, ImageFormat.Ico, ImageFormat.Gif];
+    public IReadOnlyList<ImageFormat> ImageOptionalFormats { get; } = Enum.GetValues<ImageFormat>();
+    public IReadOnlyList<ImageResizeMode> ImageResizeModes { get; } = Enum.GetValues<ImageResizeMode>();
+
+    [ObservableProperty] private MediaCategory _selectedConverterCategory = MediaCategory.Video;
+    [ObservableProperty] private ImageConversionOperation _selectedImageOperation = ImageConversionOperation.Convert;
+    [ObservableProperty] private ImageFormat _selectedImageConvertFormat = ImageFormat.WebP;
+    [ObservableProperty] private ImageFormat _selectedImageCompressFormat = ImageFormat.Original;
+    [ObservableProperty] private ImageFormat _selectedImageResizeFormat = ImageFormat.Original;
+    [ObservableProperty] private int _imageQuality = 90;
+    [ObservableProperty] private int _imageCompressQuality = 80;
+    [ObservableProperty] private bool _useImageTargetSizeKb;
+    [ObservableProperty] private string _imageTargetSizeKbText = "500";
+    [ObservableProperty] private bool _stripImageMetadata;
+    [ObservableProperty] private ImageResizeMode _selectedImageResizeMode = ImageResizeMode.FitWithin;
+    [ObservableProperty] private string _imageResizeWidthText = "1920";
+    [ObservableProperty] private string _imageResizeHeightText = "1080";
+    [ObservableProperty] private string _imageResizePercentText = "50";
+    [ObservableProperty] private bool _imageResizeDoNotUpscale = true;
 
     [ObservableProperty] private LocalConversionPreset _selectedPreset = LocalConversionPreset.CompressDiscord10Mb;
     [ObservableProperty] private string _customTargetMbText = "10";
@@ -144,13 +214,24 @@ public sealed partial class ConverterViewModel : ObservableObject
     [ObservableProperty] private string _lastConcatSummaryText = string.Empty;
     [ObservableProperty] private string? _lastConcatErrorMessage;
 
-    public bool IsCustomSizeSelected => SelectedPreset == LocalConversionPreset.CompressCustomTargetMb;
-    public bool IsExtractAudioSelected => SelectedPreset == LocalConversionPreset.ExtractAudio;
-    public bool IsAnimatedSelected => SelectedPreset is LocalConversionPreset.ConvertToGif or LocalConversionPreset.ConvertToWebP;
-    public bool IsResizeSelected => SelectedPreset == LocalConversionPreset.ResizeResolution;
-    public bool IsConcatSelected => SelectedPreset == LocalConversionPreset.ConcatenateClips;
-    public bool ShowTrimToggle => !IsConcatSelected && HasItems;
-    public bool HasPreviewItem => SelectedItem is not null && File.Exists(SelectedItem.InputFilePath);
+    public bool IsVideoCategory => SelectedConverterCategory == MediaCategory.Video;
+    public bool IsAudioCategory => SelectedConverterCategory == MediaCategory.Audio;
+    public bool IsImageCategory => SelectedConverterCategory == MediaCategory.Image;
+    public bool IsVideoOrAudioCategory => !IsImageCategory;
+    public bool IsImageConvertOp => SelectedImageOperation == ImageConversionOperation.Convert;
+    public bool IsImageCompressOp => SelectedImageOperation == ImageConversionOperation.Compress;
+    public bool IsImageResizeOp => SelectedImageOperation == ImageConversionOperation.Resize;
+    public bool ShowImageResizeWidth => IsImageResizeOp && SelectedImageResizeMode is ImageResizeMode.FitWithin or ImageResizeMode.ExactWidth;
+    public bool ShowImageResizeHeight => IsImageResizeOp && SelectedImageResizeMode is ImageResizeMode.FitWithin or ImageResizeMode.ExactHeight;
+    public bool ShowImageResizePercent => IsImageResizeOp && SelectedImageResizeMode == ImageResizeMode.Percentage;
+
+    public bool IsCustomSizeSelected => IsVideoOrAudioCategory && SelectedPreset == LocalConversionPreset.CompressCustomTargetMb;
+    public bool IsExtractAudioSelected => IsVideoOrAudioCategory && SelectedPreset == LocalConversionPreset.ExtractAudio;
+    public bool IsAnimatedSelected => IsVideoOrAudioCategory && SelectedPreset is LocalConversionPreset.ConvertToGif or LocalConversionPreset.ConvertToWebP;
+    public bool IsResizeSelected => IsVideoOrAudioCategory && SelectedPreset == LocalConversionPreset.ResizeResolution;
+    public bool IsConcatSelected => IsVideoOrAudioCategory && SelectedPreset == LocalConversionPreset.ConcatenateClips;
+    public bool ShowTrimToggle => IsVideoOrAudioCategory && !IsConcatSelected && HasItems;
+    public bool HasPreviewItem => !IsImageCategory && SelectedItem is not null && !SelectedItem.IsImage && File.Exists(SelectedItem.InputFilePath);
     public bool PreviewItemHasVideo => HasPreviewItem && SelectedItem!.HasVideo;
     public bool CanCaptureFrame => PreviewItemHasVideo && !IsCapturingFrame && !IsConverting;
     public string PreviewPositionText => ByteFormatter.FormatTimestamp(PreviewPositionSeconds);
@@ -176,15 +257,21 @@ public sealed partial class ConverterViewModel : ObservableObject
 
     public ConverterViewModel(
         ILocalMediaConverterService converterService,
+        ILocalImageProcessingService imageService,
+        IHistoryRepository historyRepo,
         ISettingsService settingsService,
         ShellService shell,
         NotificationService notifications)
     {
         _converterService = converterService;
+        _imageService = imageService;
+        _historyRepo = historyRepo;
         _settingsService = settingsService;
         _shell = shell;
         _notifications = notifications;
         CustomOutputDirectory = settingsService.Current.OutputDirectory;
+        ImageQuality = Math.Clamp(settingsService.Current.DefaultImageQuality, 1, 100);
+        StripImageMetadata = !settingsService.Current.PreserveImageMetadata;
         SyncFolderShortcuts(settingsService.Current);
 
         settingsService.SettingsChanged += (_, s) =>
@@ -349,6 +436,89 @@ public sealed partial class ConverterViewModel : ObservableObject
             NotifyQueueMetricsChanged();
     }
 
+    partial void OnSelectedConverterCategoryChanged(MediaCategory value)
+    {
+        OnPropertyChanged(nameof(IsVideoCategory));
+        OnPropertyChanged(nameof(IsAudioCategory));
+        OnPropertyChanged(nameof(IsImageCategory));
+        OnPropertyChanged(nameof(IsVideoOrAudioCategory));
+        OnPropertyChanged(nameof(Presets));
+        OnPropertyChanged(nameof(IsCustomSizeSelected));
+        OnPropertyChanged(nameof(IsExtractAudioSelected));
+        OnPropertyChanged(nameof(IsAnimatedSelected));
+        OnPropertyChanged(nameof(IsResizeSelected));
+        OnPropertyChanged(nameof(IsConcatSelected));
+        OnPropertyChanged(nameof(ShowTrimToggle));
+        OnPropertyChanged(nameof(HasPreviewItem));
+        OnPropertyChanged(nameof(PreviewItemHasVideo));
+        OnPropertyChanged(nameof(CanCaptureFrame));
+        OnPropertyChanged(nameof(CanStartConvert));
+        OnPropertyChanged(nameof(ConvertButtonText));
+
+        if (value == MediaCategory.Image)
+        {
+            IsTrimPreviewOpen = false;
+        }
+        else if (value == MediaCategory.Audio && !AudioPresets.Contains(SelectedPreset))
+        {
+            SelectedPreset = LocalConversionPreset.ExtractAudio;
+        }
+
+        ResetCompletedItemsForReconversion();
+    }
+
+    partial void OnSelectedImageOperationChanged(ImageConversionOperation value)
+    {
+        OnPropertyChanged(nameof(IsImageConvertOp));
+        OnPropertyChanged(nameof(IsImageCompressOp));
+        OnPropertyChanged(nameof(IsImageResizeOp));
+        OnPropertyChanged(nameof(ShowImageResizeWidth));
+        OnPropertyChanged(nameof(ShowImageResizeHeight));
+        OnPropertyChanged(nameof(ShowImageResizePercent));
+        ResetCompletedItemsForReconversion();
+    }
+
+    partial void OnSelectedImageResizeModeChanged(ImageResizeMode value)
+    {
+        OnPropertyChanged(nameof(ShowImageResizeWidth));
+        OnPropertyChanged(nameof(ShowImageResizeHeight));
+        OnPropertyChanged(nameof(ShowImageResizePercent));
+        ResetCompletedItemsForReconversion();
+    }
+
+    partial void OnSelectedImageConvertFormatChanged(ImageFormat value) => ResetCompletedItemsForReconversion();
+    partial void OnSelectedImageCompressFormatChanged(ImageFormat value) => ResetCompletedItemsForReconversion();
+    partial void OnSelectedImageResizeFormatChanged(ImageFormat value) => ResetCompletedItemsForReconversion();
+    partial void OnImageQualityChanged(int value) => ResetCompletedItemsForReconversion();
+    partial void OnImageCompressQualityChanged(int value) => ResetCompletedItemsForReconversion();
+    partial void OnUseImageTargetSizeKbChanged(bool value) => ResetCompletedItemsForReconversion();
+    partial void OnImageTargetSizeKbTextChanged(string value) => ResetCompletedItemsForReconversion();
+    partial void OnStripImageMetadataChanged(bool value) => ResetCompletedItemsForReconversion();
+    partial void OnImageResizeWidthTextChanged(string value) => ResetCompletedItemsForReconversion();
+    partial void OnImageResizeHeightTextChanged(string value) => ResetCompletedItemsForReconversion();
+    partial void OnImageResizePercentTextChanged(string value) => ResetCompletedItemsForReconversion();
+    partial void OnImageResizeDoNotUpscaleChanged(bool value) => ResetCompletedItemsForReconversion();
+
+    [RelayCommand]
+    private void SelectConverterCategory(string categoryName)
+    {
+        if (Enum.TryParse<MediaCategory>(categoryName, ignoreCase: true, out var cat) && cat != MediaCategory.Auto)
+            SelectedConverterCategory = cat;
+    }
+
+    [RelayCommand]
+    private void SelectImageOperation(string operationName)
+    {
+        if (Enum.TryParse<ImageConversionOperation>(operationName, ignoreCase: true, out var op))
+            SelectedImageOperation = op;
+    }
+
+    public void OpenImageOperation(ImageConversionOperation operation)
+    {
+        SelectedConverterCategory = MediaCategory.Image;
+        SelectedImageOperation = operation;
+    }
+
     [RelayCommand]
     private void SelectPreset(string presetName)
     {
@@ -418,6 +588,7 @@ public sealed partial class ConverterViewModel : ObservableObject
             var loc = LocalizationService.Instance;
             if (result.Success && !string.IsNullOrWhiteSpace(result.OutputFilePath))
             {
+                await RecordConversionHistoryAsync(result.OutputFilePath, MediaKind.Image, "Frame Capture", result.OutputSizeBytes);
                 TransientNoticeRequested?.Invoke(this, (loc.Format("Converter_FrameSaved", Path.GetFileName(result.OutputFilePath)), false));
             }
             else
@@ -437,7 +608,7 @@ public sealed partial class ConverterViewModel : ObservableObject
     [RelayCommand]
     private async Task BrowseFilesAsync()
     {
-        var files = _shell.PickMediaFiles(LocalizationService.Instance["Converter_AddFiles"]);
+        var files = _shell.PickMediaFiles(LocalizationService.Instance["Converter_AddFiles"], SelectedConverterCategory);
         if (files.Length > 0)
             await AddFilesAsync(files);
     }
@@ -481,6 +652,24 @@ public sealed partial class ConverterViewModel : ObservableObject
     public async Task AddFilesAsync(IEnumerable<string> paths)
     {
         var expanded = LocalMediaConverterService.ExpandSupportedMediaPaths(paths);
+        if (expanded.Count == 0)
+            return;
+
+        // Auto-detect Converter category from dropped/added files when queue was empty or batch is homogeneous
+        var imgCount = expanded.Count(LocalMediaConverterService.IsSupportedImageFile);
+        var audioCount = expanded.Count(LocalMediaConverterService.IsSupportedAudioFile);
+        var videoCount = expanded.Count(LocalMediaConverterService.IsSupportedVideoFile);
+
+        if (Items.Count == 0 || (imgCount == expanded.Count && !IsImageCategory))
+        {
+            if (imgCount >= videoCount && imgCount >= audioCount && imgCount > 0)
+                SelectedConverterCategory = MediaCategory.Image;
+            else if (audioCount > videoCount && audioCount > 0)
+                SelectedConverterCategory = MediaCategory.Audio;
+            else if (videoCount > 0)
+                SelectedConverterCategory = MediaCategory.Video;
+        }
+
         var added = new List<ConverterItemViewModel>();
         foreach (var full in expanded)
         {
@@ -496,7 +685,9 @@ public sealed partial class ConverterViewModel : ObservableObject
 
         foreach (var item in added)
         {
-            var probe = await _converterService.ProbeAsync(item.InputFilePath);
+            var probe = item.IsImage
+                ? await _imageService.ProbeImageAsync(item.InputFilePath)
+                : await _converterService.ProbeAsync(item.InputFilePath);
             if (probe is not null)
             {
                 await Application.Current.Dispatcher.InvokeAsync(() =>
@@ -505,6 +696,7 @@ public sealed partial class ConverterViewModel : ObservableObject
                     if (ReferenceEquals(SelectedItem, item))
                     {
                         PreviewDurationSeconds = item.DurationSeconds;
+                        OnPropertyChanged(nameof(HasPreviewItem));
                         OnPropertyChanged(nameof(PreviewItemHasVideo));
                         OnPropertyChanged(nameof(CanCaptureFrame));
                     }
@@ -556,6 +748,17 @@ public sealed partial class ConverterViewModel : ObservableObject
     {
         if (IsConverting)
             return Task.CompletedTask;
+
+        if (IsImageCategory)
+        {
+            var pendingImages = Items.Where(i => !i.IsCompleted).ToList();
+            if (pendingImages.Count == 0)
+                return Task.CompletedTask;
+
+            ReleasePreviewMediaRequested?.Invoke(this, EventArgs.Empty);
+            _activeBatchTask = RunBatchImageProcessingAsync(pendingImages);
+            return _activeBatchTask;
+        }
 
         if (IsConcatSelected)
         {
@@ -664,6 +867,7 @@ public sealed partial class ConverterViewModel : ObservableObject
                     c.OutputFilePath = result.OutputFilePath;
                     c.StatusText = loc["Converter_Done"];
                 }
+                await RecordConversionHistoryAsync(result.OutputFilePath, MediaKind.Video, "Concat", result.OutputSizeBytes);
                 _notifications.ShowConversionCompleted(1, result.OutputFilePath);
             }
             else
@@ -826,6 +1030,18 @@ public sealed partial class ConverterViewModel : ObservableObject
                             deltaText = pctDiff < 0 ? $" ({pctDiff:F0}%)" : string.Empty;
                         }
                         item.OutputSummaryText = $"{Path.GetFileName(result.OutputFilePath)} · {ByteFormatter.FormatBytes(result.OutputSizeBytes)}{deltaText}";
+                        var convertedKind = SelectedPreset switch
+                        {
+                            LocalConversionPreset.ExtractAudio or LocalConversionPreset.NormalizeAudioLufs when IsAudioCategory || !item.HasVideo => MediaKind.Audio,
+                            LocalConversionPreset.ExtractAudio => MediaKind.Audio,
+                            LocalConversionPreset.ConvertToGif => MediaKind.Gif,
+                            LocalConversionPreset.ConvertToWebP => MediaKind.Image,
+                            _ => MediaKind.Video
+                        };
+                        var resolutionLbl = item.ProbeResult is { Width: > 0, Height: > 0 }
+                            ? $"{item.ProbeResult.Width}×{item.ProbeResult.Height}"
+                            : SelectedPreset.ToString();
+                        await RecordConversionHistoryAsync(result.OutputFilePath, convertedKind, resolutionLbl, result.OutputSizeBytes);
                     }
                     else
                     {
@@ -872,6 +1088,213 @@ public sealed partial class ConverterViewModel : ObservableObject
             BatchStatusText = string.Empty;
             NotifyQueueMetricsChanged();
             ConversionProgressChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    private async Task RunBatchImageProcessingAsync(List<ConverterItemViewModel> pending)
+    {
+        IsConverting = true;
+        ActiveProcessingCount = pending.Count;
+        OverallProgressPercent = 0;
+        IsOverallIndeterminate = false;
+        _cts?.Dispose();
+        _cts = new CancellationTokenSource();
+        var ct = _cts.Token;
+        var loc = LocalizationService.Instance;
+        var settings = _settingsService.Current;
+
+        int completedCount = 0;
+        string? firstOutputPath = null;
+        int total = pending.Count;
+
+        int.TryParse(ImageResizeWidthText?.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedW);
+        int.TryParse(ImageResizeHeightText?.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedH);
+        double.TryParse((ImageResizePercentText ?? "50").Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out var parsedPct);
+        long.TryParse(ImageTargetSizeKbText?.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedTargetKb);
+
+        try
+        {
+            for (var index = 0; index < pending.Count; index++)
+            {
+                if (ct.IsCancellationRequested)
+                    break;
+
+                var item = pending[index];
+                ActiveProcessingCount = total - index;
+                BatchStatusText = loc.Format("Converter_BatchProgress", index + 1, total);
+
+                item.IsProcessing = true;
+                item.IsCompleted = false;
+                item.HasFailed = false;
+                item.ErrorMessage = null;
+                item.OutputSummaryText = string.Empty;
+                item.IsIndeterminate = false;
+                item.ProgressPercent = 10;
+                item.StatusText = loc["Converter_Processing"];
+                ConversionProgressChanged?.Invoke(this, EventArgs.Empty);
+
+                if (!item.IsImage)
+                {
+                    item.IsProcessing = false;
+                    item.HasFailed = true;
+                    item.StatusText = loc["Status_Failed"];
+                    item.ErrorMessage = loc["Image_NotAnImageError"];
+                    NotifyQueueMetricsChanged();
+                    continue;
+                }
+
+                var itemIndex = index;
+                var progress = new Progress<(double Percent, string Status)>(p =>
+                {
+                    item.ProgressPercent = Math.Clamp(p.Percent, 0, 100);
+                    OverallProgressPercent = Math.Clamp(((itemIndex + item.ProgressPercent / 100.0) / total) * 100.0, 1, 99);
+                    item.StatusText = p.Status is "Status_Analyzing" or "Status_Converting" or "Converter_Done"
+                        ? loc[p.Status]
+                        : p.Status;
+                    ConversionProgressChanged?.Invoke(this, EventArgs.Empty);
+                });
+
+                var outDir = SaveInSourceFolder ? null : CustomOutputDirectory;
+
+                try
+                {
+                    LocalConversionResult result = SelectedImageOperation switch
+                    {
+                        ImageConversionOperation.Compress => await _imageService.CompressImageAsync(new LocalImageCompressRequest
+                        {
+                            InputFilePath = item.InputFilePath,
+                            OutputDirectory = outDir,
+                            TargetFormat = SelectedImageCompressFormat,
+                            Quality = Math.Clamp(ImageCompressQuality, 1, 100),
+                            TargetSizeKb = UseImageTargetSizeKb && parsedTargetKb > 0 ? parsedTargetKb : null,
+                            StripMetadata = StripImageMetadata,
+                            DuplicatePolicy = settings.DuplicatePolicy
+                        }, progress, ct),
+
+                        ImageConversionOperation.Resize => await _imageService.ResizeImageAsync(new LocalImageResizeRequest
+                        {
+                            InputFilePath = item.InputFilePath,
+                            OutputDirectory = outDir,
+                            Mode = SelectedImageResizeMode,
+                            Width = parsedW > 0 ? parsedW : null,
+                            Height = parsedH > 0 ? parsedH : null,
+                            Percentage = parsedPct > 0 ? parsedPct : 50,
+                            DoNotUpscale = ImageResizeDoNotUpscale,
+                            TargetFormat = SelectedImageResizeFormat,
+                            Quality = Math.Clamp(ImageQuality, 1, 100),
+                            StripMetadata = StripImageMetadata,
+                            DuplicatePolicy = settings.DuplicatePolicy
+                        }, progress, ct),
+
+                        _ => await _imageService.ConvertImageAsync(new LocalImageConvertRequest
+                        {
+                            InputFilePath = item.InputFilePath,
+                            OutputDirectory = outDir,
+                            TargetFormat = SelectedImageConvertFormat,
+                            Quality = Math.Clamp(ImageQuality, 1, 100),
+                            StripMetadata = StripImageMetadata,
+                            DuplicatePolicy = settings.DuplicatePolicy
+                        }, progress, ct)
+                    };
+
+                    item.IsProcessing = false;
+                    if (result.Success && !string.IsNullOrWhiteSpace(result.OutputFilePath))
+                    {
+                        item.IsCompleted = true;
+                        item.ProgressPercent = 100;
+                        item.OutputFilePath = result.OutputFilePath;
+                        item.StatusText = loc["Converter_Done"];
+                        completedCount++;
+                        firstOutputPath ??= result.OutputFilePath;
+
+                        var deltaText = string.Empty;
+                        if (result.InputSizeBytes > 0 && result.OutputSizeBytes > 0)
+                        {
+                            var pctDiff = (result.OutputSizeBytes - result.InputSizeBytes) * 100.0 / result.InputSizeBytes;
+                            deltaText = pctDiff < 0 ? $" ({pctDiff:F0}%)" : string.Empty;
+                        }
+                        item.OutputSummaryText = $"{Path.GetFileName(result.OutputFilePath)} · {ByteFormatter.FormatBytes(result.OutputSizeBytes)}{deltaText}";
+
+                        var outExt = Path.GetExtension(result.OutputFilePath).TrimStart('.').ToLowerInvariant();
+                        var outProbe = await _imageService.ProbeImageAsync(result.OutputFilePath, ct);
+                        var resLabel = outProbe is { Width: > 0, Height: > 0 }
+                            ? $"{outProbe.Width}×{outProbe.Height}"
+                            : SelectedImageOperation.ToString();
+                        var outKind = outExt == "gif" ? MediaKind.Gif : MediaKind.Image;
+                        await RecordConversionHistoryAsync(result.OutputFilePath, outKind, resLabel, result.OutputSizeBytes);
+                    }
+                    else
+                    {
+                        item.HasFailed = true;
+                        item.StatusText = loc["Status_Failed"];
+                        item.ErrorMessage = string.IsNullOrWhiteSpace(result.ErrorResourceKey)
+                            ? loc["Error_ConversionFailure"]
+                            : loc[result.ErrorResourceKey];
+                    }
+                    NotifyQueueMetricsChanged();
+                }
+                catch (OperationCanceledException)
+                {
+                    item.IsProcessing = false;
+                    item.StatusText = loc["Status_Cancelled"];
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    item.IsProcessing = false;
+                    item.HasFailed = true;
+                    item.StatusText = loc["Status_Failed"];
+                    var classified = ErrorClassifier.Classify(ex.Message, ex);
+                    item.ErrorMessage = classified.Kind != DownloadErrorKind.Unknown
+                        ? loc[classified.ResourceKey]
+                        : loc["Error_ConversionFailure"];
+                    NotifyQueueMetricsChanged();
+                }
+            }
+
+            if (!ct.IsCancellationRequested && completedCount > 0)
+            {
+                _notifications.ShowConversionCompleted(completedCount, firstOutputPath);
+            }
+        }
+        finally
+        {
+            IsConverting = false;
+            ActiveProcessingCount = 0;
+            OverallProgressPercent = 0;
+            IsOverallIndeterminate = false;
+            BatchStatusText = string.Empty;
+            NotifyQueueMetricsChanged();
+            ConversionProgressChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    private async Task RecordConversionHistoryAsync(string outputFilePath, MediaKind mediaKind, string resolutionLabel, long outputBytes)
+    {
+        try
+        {
+            var ext = Path.GetExtension(outputFilePath).TrimStart('.').ToUpperInvariant();
+            await _historyRepo.AddAsync(new HistoryEntry
+            {
+                Url = string.Empty,
+                Title = Path.GetFileNameWithoutExtension(outputFilePath),
+                Author = LocalizationService.Instance["Nav_Converter"],
+                PlatformId = "local",
+                PlatformName = LocalizationService.Instance["Nav_Converter"],
+                ThumbnailPath = mediaKind is MediaKind.Image or MediaKind.Gif ? outputFilePath : null,
+                FilePath = outputFilePath,
+                FileSizeBytes = outputBytes > 0 ? outputBytes : (File.Exists(outputFilePath) ? new FileInfo(outputFilePath).Length : 0),
+                Format = ext,
+                Resolution = resolutionLabel,
+                DownloadedAtUtc = DateTime.UtcNow,
+                MediaKind = mediaKind,
+                OperationType = HistoryOperationType.Conversion
+            });
+            ConversionHistoryRecorded?.Invoke(this, EventArgs.Empty);
+        }
+        catch
+        {
+            // History recording for local conversions is best-effort and must never fail conversion UX
         }
     }
 

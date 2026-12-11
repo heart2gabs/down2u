@@ -12,7 +12,8 @@ public sealed record PlatformDescriptor(
     bool SupportsCarousels = false,
     bool SupportsSubtitles = false,
     bool SupportsWatermarkFreeOption = false,
-    string? CompatibilityNote = null);
+    string? CompatibilityNote = null,
+    bool SupportsImageGalleries = false);
 
 public sealed record MediaFormatOption
 {
@@ -64,7 +65,19 @@ public sealed class MediaItemInfo
     public string PlatformName { get; init; } = string.Empty;
     public TimeSpan? Duration { get; init; }
     public string? ThumbnailUrl { get; init; }
-    public string? LocalThumbnailPath { get; set; }
+    private string? _localThumbnailPath;
+    public string? LocalThumbnailPath
+    {
+        get => _localThumbnailPath;
+        set
+        {
+            if (string.Equals(_localThumbnailPath, value, StringComparison.Ordinal))
+                return;
+            _localThumbnailPath = value;
+            ThumbnailPathUpdated?.Invoke(this, EventArgs.Empty);
+        }
+    }
+    public event EventHandler? ThumbnailPathUpdated;
     public MediaKind MediaKind { get; init; } = MediaKind.Video;
     public List<MediaFormatOption> Formats { get; init; } = [];
     public List<AudioTrackOption> AudioTracks { get; init; } = [];
@@ -73,11 +86,18 @@ public sealed class MediaItemInfo
     public string? DirectMediaUrl { get; init; }
     public string? DirectMediaExtension { get; init; }
     public long? EstimatedSizeBytes { get; init; }
+    public long? FileSizeBytes { get; init; }
+    public int? Width { get; init; }
+    public int? Height { get; init; }
+    public string? Album { get; init; }
+    public int? TrackNumber { get; init; }
+    public string? MimeType { get; init; }
+    public string? OriginalExtension { get; init; }
     public bool IsWatermarkFreeAvailable { get; init; }
     public string? UploadDate { get; init; }
     public bool IsSelected { get; set; } = true;
 
-    public int MaxHeight => Formats.Where(f => f.HasVideo && f.Height.HasValue).Select(f => f.Height!.Value).DefaultIfEmpty(0).Max();
+    public int MaxHeight => Height ?? Formats.Where(f => f.HasVideo && f.Height.HasValue).Select(f => f.Height!.Value).DefaultIfEmpty(0).Max();
     public double MaxFps => Formats.Where(f => f.HasVideo && f.Fps.HasValue).Select(f => f.Fps!.Value).DefaultIfEmpty(0).Max();
 }
 
@@ -94,6 +114,9 @@ public sealed class MediaAnalysisResult
     public string ExtractorUsed { get; init; } = "yt-dlp";
     public bool SupportsWatermarkFreeStream { get; init; }
     public List<string> AvailableResolutions { get; init; } = [];
+    public bool HasMoreItems { get; init; }
+    public int LoadedItemLimit { get; init; }
+    public bool GalleryDlRecommended { get; init; }
 }
 
 public sealed class DownloadRequest
@@ -131,8 +154,12 @@ public sealed class DownloadRequest
     public bool HasClipRange => ClipStartSeconds.HasValue || ClipEndSeconds.HasValue;
     public string OutputDirectory { get; init; } = string.Empty;
     public bool OrganizeByPlatform { get; init; }
+    public bool OrganizeByAuthor { get; init; }
+    public bool OrganizeByAlbum { get; init; }
+    public bool OrganizeByDate { get; init; }
     public bool CreatePlaylistSubfolder { get; init; }
     public string? PlaylistTitle { get; init; }
+    public string? Album { get; init; }
     public int? PlaylistIndex { get; init; }
     public int? PlaylistCount { get; init; }
     public string FilenameTemplate { get; init; } = "{title}";
@@ -147,6 +174,12 @@ public sealed class DownloadRequest
     public long? EstimatedBytes { get; init; }
     public string? ExtractorHint { get; init; }
     public bool NeedsPreAnalysis { get; init; }
+    public ImageFormat TargetImageFormat { get; init; } = ImageFormat.Original;
+    public int ImageQuality { get; init; } = 90;
+    public bool PreserveImageMetadata { get; init; } = true;
+    public bool ExportGalleryAsZip { get; init; }
+    public bool KeepFilesAfterZip { get; init; } = true;
+    public string? CollectionGroupId { get; init; }
 }
 
 public sealed class DownloadJob
@@ -164,6 +197,8 @@ public sealed class DownloadJob
     public string QualityLabel { get; set; } = string.Empty;
     public string FormatLabel { get; set; } = string.Empty;
     public string CodecLabel { get; set; } = string.Empty;
+    public MediaKind MediaKind { get; set; } = MediaKind.Video;
+    public string? CollectionGroupId { get; set; }
     public DownloadStatus Status { get; set; } = DownloadStatus.Queued;
     public double ProgressPercent { get; set; }
     public double SpeedBytesPerSecond { get; set; }
@@ -196,6 +231,8 @@ public sealed class DownloadJob
         QualityLabel = QualityLabel,
         FormatLabel = FormatLabel,
         CodecLabel = CodecLabel,
+        MediaKind = MediaKind,
+        CollectionGroupId = CollectionGroupId,
         Status = Status,
         ProgressPercent = ProgressPercent,
         SpeedBytesPerSecond = SpeedBytesPerSecond,
@@ -231,6 +268,9 @@ public sealed class HistoryEntry
     public string Resolution { get; init; } = string.Empty;
     public int? DurationSeconds { get; init; }
     public DateTime DownloadedAtUtc { get; init; } = DateTime.UtcNow;
+    public MediaKind MediaKind { get; init; } = MediaKind.Video;
+    public HistoryOperationType OperationType { get; init; } = HistoryOperationType.Download;
+    public string? CollectionGroupId { get; init; }
 }
 
 public sealed record ConversionAssessment(
@@ -253,7 +293,12 @@ public sealed record DependencyStatus(
     bool IsYtDlpReady,
     bool IsFfmpegReady,
     string? LatestYtDlpVersion = null,
-    bool IsUpdateAvailable = false);
+    bool IsUpdateAvailable = false,
+    string GalleryDlPath = "",
+    string? GalleryDlVersion = null,
+    bool IsGalleryDlReady = false,
+    string? LatestGalleryDlVersion = null,
+    bool IsGalleryDlUpdateAvailable = false);
 
 public sealed record AppUpdateInfo(
     string CurrentVersion,
@@ -298,7 +343,13 @@ public sealed record LocalMediaProbeResult(
     bool IsVariableFrameRate = false,
     int? AudioSampleRate = null,
     int? AudioChannels = null,
-    string? ContainerFormat = null);
+    string? ContainerFormat = null,
+    int? ColorDepth = null,
+    bool? HasAlpha = null,
+    int? FrameCount = null,
+    bool? HasExif = null,
+    string? ImageFormatName = null,
+    bool IsImage = false);
 
 public sealed record LocalConversionRequest
 {
@@ -348,3 +399,40 @@ public sealed record LocalConversionResult(
     long OutputSizeBytes,
     string? ErrorResourceKey = null,
     string? TechnicalDetails = null);
+
+public sealed record LocalImageConvertRequest
+{
+    public string InputFilePath { get; init; } = string.Empty;
+    public string? OutputDirectory { get; init; }
+    public string? ExplicitOutputPath { get; init; }
+    public ImageFormat TargetFormat { get; init; } = ImageFormat.WebP;
+    public int Quality { get; init; } = 90;
+    public bool StripMetadata { get; init; }
+    public DuplicateFilePolicy DuplicatePolicy { get; init; } = DuplicateFilePolicy.AutoRename;
+}
+
+public sealed record LocalImageCompressRequest
+{
+    public string InputFilePath { get; init; } = string.Empty;
+    public string? OutputDirectory { get; init; }
+    public ImageFormat TargetFormat { get; init; } = ImageFormat.Original;
+    public int Quality { get; init; } = 80;
+    public long? TargetSizeKb { get; init; }
+    public bool StripMetadata { get; init; } = true;
+    public DuplicateFilePolicy DuplicatePolicy { get; init; } = DuplicateFilePolicy.AutoRename;
+}
+
+public sealed record LocalImageResizeRequest
+{
+    public string InputFilePath { get; init; } = string.Empty;
+    public string? OutputDirectory { get; init; }
+    public ImageResizeMode Mode { get; init; } = ImageResizeMode.FitWithin;
+    public int? Width { get; init; }
+    public int? Height { get; init; }
+    public double? Percentage { get; init; }
+    public bool DoNotUpscale { get; init; } = true;
+    public ImageFormat TargetFormat { get; init; } = ImageFormat.Original;
+    public int Quality { get; init; } = 90;
+    public bool StripMetadata { get; init; }
+    public DuplicateFilePolicy DuplicatePolicy { get; init; } = DuplicateFilePolicy.AutoRename;
+}

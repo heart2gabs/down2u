@@ -45,6 +45,28 @@
                 </WrapPanel>
             </Grid>
 
+            <!-- Category Switcher: Video | Audio | Image (v2.1) -->
+            <Border Background="{DynamicResource ControlPressedBrush}" CornerRadius="8" Padding="4"
+                    HorizontalAlignment="Left" Margin="0,0,0,14">
+                <StackPanel Orientation="Horizontal">
+                    <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="ConverterCategory" Padding="14,6"
+                                 IsChecked="{Binding IsVideoCategory, Mode=OneWay}"
+                                 Command="{Binding SelectConverterCategoryCommand}" CommandParameter="Video"
+                                 IsEnabled="{Binding IsConverting, Converter={StaticResource InverseBool}}"
+                                 Content="{DynamicResource Category_Video}" />
+                    <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="ConverterCategory" Padding="14,6" Margin="4,0,0,0"
+                                 IsChecked="{Binding IsAudioCategory, Mode=OneWay}"
+                                 Command="{Binding SelectConverterCategoryCommand}" CommandParameter="Audio"
+                                 IsEnabled="{Binding IsConverting, Converter={StaticResource InverseBool}}"
+                                 Content="{DynamicResource Category_Audio}" />
+                    <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="ConverterCategory" Padding="14,6" Margin="4,0,0,0"
+                                 IsChecked="{Binding IsImageCategory, Mode=OneWay}"
+                                 Command="{Binding SelectConverterCategoryCommand}" CommandParameter="Image"
+                                 IsEnabled="{Binding IsConverting, Converter={StaticResource InverseBool}}"
+                                 Content="{DynamicResource Category_Image}" />
+                </StackPanel>
+            </Border>
+
             <!-- Sleek Local Drop Zone Card -->
             <Border Style="{StaticResource SurfacePanel}" Padding="20,16" Margin="0,0,0,14"
                     Cursor="Hand" MouseLeftButtonUp="DropZone_OnMouseLeftButtonUp">
@@ -79,7 +101,9 @@
             <!-- Preset & Contextual Options Panel -->
             <Border Style="{StaticResource SurfacePanel}" Padding="18,14" Margin="0,0,0,14">
                 <StackPanel>
-                    <WrapPanel VerticalAlignment="Bottom">
+                    <!-- Video & Audio Preset Options -->
+                    <WrapPanel VerticalAlignment="Bottom"
+                               Visibility="{Binding IsVideoOrAudioCategory, Converter={StaticResource BoolToVis}}">
                         <!-- Preset Selector -->
                         <StackPanel Margin="0,0,14,6" Width="280">
                             <TextBlock Text="{DynamicResource Converter_PresetLabel}" Style="{StaticResource CaptionText}" Margin="0,0,0,5" />
@@ -194,6 +218,161 @@
                             </StackPanel>
                         </Button>
                     </WrapPanel>
+
+                    <!-- Image Processing Options (v2.1: Convert / Compress / Resize via Magick.NET) -->
+                    <StackPanel Visibility="{Binding IsImageCategory, Converter={StaticResource BoolToVis}}">
+                        <!-- Operation Segmented Switcher -->
+                        <Border Background="{DynamicResource InputFillBrush}" CornerRadius="7" Padding="3"
+                                HorizontalAlignment="Left" Margin="0,0,0,12">
+                            <StackPanel Orientation="Horizontal">
+                                <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="ImageOperation" Padding="12,5"
+                                             IsChecked="{Binding IsImageConvertOp, Mode=OneWay}"
+                                             Command="{Binding SelectImageOperationCommand}" CommandParameter="Convert"
+                                             IsEnabled="{Binding IsConverting, Converter={StaticResource InverseBool}}"
+                                             Content="{DynamicResource Image_OpConvert}" />
+                                <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="ImageOperation" Padding="12,5" Margin="3,0,0,0"
+                                             IsChecked="{Binding IsImageCompressOp, Mode=OneWay}"
+                                             Command="{Binding SelectImageOperationCommand}" CommandParameter="Compress"
+                                             IsEnabled="{Binding IsConverting, Converter={StaticResource InverseBool}}"
+                                             Content="{DynamicResource Image_OpCompress}" />
+                                <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="ImageOperation" Padding="12,5" Margin="3,0,0,0"
+                                             IsChecked="{Binding IsImageResizeOp, Mode=OneWay}"
+                                             Command="{Binding SelectImageOperationCommand}" CommandParameter="Resize"
+                                             IsEnabled="{Binding IsConverting, Converter={StaticResource InverseBool}}"
+                                             Content="{DynamicResource Image_OpResize}" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Convert Image Controls -->
+                        <WrapPanel VerticalAlignment="Bottom"
+                                   Visibility="{Binding IsImageConvertOp, Converter={StaticResource BoolToVis}}">
+                            <StackPanel Margin="0,0,14,6" Width="150">
+                                <TextBlock Text="{DynamicResource Image_OutputFormat}" Style="{StaticResource CaptionText}" Margin="0,0,0,5" />
+                                <ComboBox ItemsSource="{Binding ImageConvertFormats}" SelectedItem="{Binding SelectedImageConvertFormat}"
+                                          IsEnabled="{Binding IsConverting, Converter={StaticResource InverseBool}}">
+                                    <ComboBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <TextBlock Text="{Binding Converter={StaticResource EnumLabel}}" />
+                                        </DataTemplate>
+                                    </ComboBox.ItemTemplate>
+                                </ComboBox>
+                            </StackPanel>
+
+                            <StackPanel Margin="0,0,16,6" Width="210" VerticalAlignment="Center">
+                                <Grid Margin="0,0,0,4">
+                                    <TextBlock Text="{DynamicResource Image_Quality}" Style="{StaticResource CaptionText}" />
+                                    <TextBlock HorizontalAlignment="Right" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}">
+                                        <Run Text="{Binding ImageQuality, Mode=OneWay}" /><Run Text="%" />
+                                    </TextBlock>
+                                </Grid>
+                                <Slider Minimum="1" Maximum="100" Value="{Binding ImageQuality, Mode=TwoWay}"
+                                        IsEnabled="{Binding IsConverting, Converter={StaticResource InverseBool}}" />
+                            </StackPanel>
+                        </WrapPanel>
+
+                        <!-- Compress Image Controls -->
+                        <WrapPanel VerticalAlignment="Bottom"
+                                   Visibility="{Binding IsImageCompressOp, Converter={StaticResource BoolToVis}}">
+                            <StackPanel Margin="0,0,14,6" Width="140">
+                                <TextBlock Text="{DynamicResource Image_OutputFormat}" Style="{StaticResource CaptionText}" Margin="0,0,0,5" />
+                                <ComboBox ItemsSource="{Binding ImageOptionalFormats}" SelectedItem="{Binding SelectedImageCompressFormat}"
+                                          IsEnabled="{Binding IsConverting, Converter={StaticResource InverseBool}}">
+                                    <ComboBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <TextBlock Text="{Binding Converter={StaticResource EnumLabel}}" />
+                                        </DataTemplate>
+                                    </ComboBox.ItemTemplate>
+                                </ComboBox>
+                            </StackPanel>
+
+                            <CheckBox Margin="0,0,14,12" VerticalAlignment="Bottom"
+                                      IsChecked="{Binding UseImageTargetSizeKb}"
+                                      IsEnabled="{Binding IsConverting, Converter={StaticResource InverseBool}}"
+                                      Content="{DynamicResource Image_UseTargetSizeKb}" />
+
+                            <StackPanel Margin="0,0,14,6" Width="136"
+                                        Visibility="{Binding UseImageTargetSizeKb, Converter={StaticResource BoolToVis}}">
+                                <TextBlock Text="{DynamicResource Image_TargetSizeKb}" Style="{StaticResource CaptionText}" Margin="0,0,0,5" />
+                                <TextBox Text="{Binding ImageTargetSizeKbText, UpdateSourceTrigger=PropertyChanged}"
+                                         KeyDown="ConverterInput_OnKeyDown" MinHeight="34" Padding="10,5"
+                                         IsEnabled="{Binding IsConverting, Converter={StaticResource InverseBool}}" />
+                            </StackPanel>
+
+                            <StackPanel Margin="0,0,14,6" Width="200" VerticalAlignment="Center"
+                                        Visibility="{Binding UseImageTargetSizeKb, Converter={StaticResource InverseBoolToVis}}">
+                                <Grid Margin="0,0,0,4">
+                                    <TextBlock Text="{DynamicResource Image_Quality}" Style="{StaticResource CaptionText}" />
+                                    <TextBlock HorizontalAlignment="Right" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}">
+                                        <Run Text="{Binding ImageCompressQuality, Mode=OneWay}" /><Run Text="%" />
+                                    </TextBlock>
+                                </Grid>
+                                <Slider Minimum="10" Maximum="95" Value="{Binding ImageCompressQuality, Mode=TwoWay}"
+                                        IsEnabled="{Binding IsConverting, Converter={StaticResource InverseBool}}" />
+                            </StackPanel>
+                        </WrapPanel>
+
+                        <!-- Resize Image Controls -->
+                        <WrapPanel VerticalAlignment="Bottom"
+                                   Visibility="{Binding IsImageResizeOp, Converter={StaticResource BoolToVis}}">
+                            <StackPanel Margin="0,0,12,6" Width="170">
+                                <TextBlock Text="{DynamicResource Image_ResizeMode}" Style="{StaticResource CaptionText}" Margin="0,0,0,5" />
+                                <ComboBox ItemsSource="{Binding ImageResizeModes}" SelectedItem="{Binding SelectedImageResizeMode}"
+                                          IsEnabled="{Binding IsConverting, Converter={StaticResource InverseBool}}">
+                                    <ComboBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <TextBlock Text="{Binding Converter={StaticResource EnumLabel}}" />
+                                        </DataTemplate>
+                                    </ComboBox.ItemTemplate>
+                                </ComboBox>
+                            </StackPanel>
+
+                            <StackPanel Margin="0,0,12,6" Width="106"
+                                        Visibility="{Binding ShowImageResizeWidth, Converter={StaticResource BoolToVis}}">
+                                <TextBlock Text="{DynamicResource Image_WidthPx}" Style="{StaticResource CaptionText}" Margin="0,0,0,5" />
+                                <TextBox Text="{Binding ImageResizeWidthText, UpdateSourceTrigger=PropertyChanged}"
+                                         KeyDown="ConverterInput_OnKeyDown" MinHeight="34" Padding="10,5"
+                                         IsEnabled="{Binding IsConverting, Converter={StaticResource InverseBool}}" />
+                            </StackPanel>
+
+                            <StackPanel Margin="0,0,12,6" Width="106"
+                                        Visibility="{Binding ShowImageResizeHeight, Converter={StaticResource BoolToVis}}">
+                                <TextBlock Text="{DynamicResource Image_HeightPx}" Style="{StaticResource CaptionText}" Margin="0,0,0,5" />
+                                <TextBox Text="{Binding ImageResizeHeightText, UpdateSourceTrigger=PropertyChanged}"
+                                         KeyDown="ConverterInput_OnKeyDown" MinHeight="34" Padding="10,5"
+                                         IsEnabled="{Binding IsConverting, Converter={StaticResource InverseBool}}" />
+                            </StackPanel>
+
+                            <StackPanel Margin="0,0,12,6" Width="106"
+                                        Visibility="{Binding ShowImageResizePercent, Converter={StaticResource BoolToVis}}">
+                                <TextBlock Text="{DynamicResource Image_Percent}" Style="{StaticResource CaptionText}" Margin="0,0,0,5" />
+                                <TextBox Text="{Binding ImageResizePercentText, UpdateSourceTrigger=PropertyChanged}"
+                                         KeyDown="ConverterInput_OnKeyDown" MinHeight="34" Padding="10,5"
+                                         IsEnabled="{Binding IsConverting, Converter={StaticResource InverseBool}}" />
+                            </StackPanel>
+
+                            <StackPanel Margin="0,0,12,6" Width="134">
+                                <TextBlock Text="{DynamicResource Image_OutputFormat}" Style="{StaticResource CaptionText}" Margin="0,0,0,5" />
+                                <ComboBox ItemsSource="{Binding ImageOptionalFormats}" SelectedItem="{Binding SelectedImageResizeFormat}"
+                                          IsEnabled="{Binding IsConverting, Converter={StaticResource InverseBool}}">
+                                    <ComboBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <TextBlock Text="{Binding Converter={StaticResource EnumLabel}}" />
+                                        </DataTemplate>
+                                    </ComboBox.ItemTemplate>
+                                </ComboBox>
+                            </StackPanel>
+
+                            <CheckBox Margin="0,0,0,12" VerticalAlignment="Bottom"
+                                      IsChecked="{Binding ImageResizeDoNotUpscale}"
+                                      IsEnabled="{Binding IsConverting, Converter={StaticResource InverseBool}}"
+                                      Content="{DynamicResource Image_DoNotUpscale}" />
+                        </WrapPanel>
+
+                        <CheckBox Margin="0,4,0,2"
+                                  IsChecked="{Binding StripImageMetadata}"
+                                  IsEnabled="{Binding IsConverting, Converter={StaticResource InverseBool}}"
+                                  Content="{DynamicResource Image_StripExif}" />
+                    </StackPanel>
 
                     <!-- Concatenation Helper Hint -->
                     <TextBlock Margin="0,4,0,4" Text="{DynamicResource Converter_ConcatHint}" Style="{StaticResource CaptionText}"
@@ -445,11 +624,22 @@
                             </Border.ContextMenu>
                             <Grid>
                                 <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
 
-                                <StackPanel Grid.Column="0" Margin="0,0,14,0" VerticalAlignment="Center">
+                                <!-- Thumbnail for Image Items -->
+                                <Border Grid.Column="0" Width="52" Height="52" CornerRadius="6" Margin="0,0,12,0"
+                                        Background="{DynamicResource ControlFillBrush}"
+                                        BorderBrush="{DynamicResource HairlineBorderBrush}" BorderThickness="1"
+                                        ClipToBounds="True" VerticalAlignment="Center"
+                                        Visibility="{Binding IsImage, Converter={StaticResource BoolToVis}}">
+                                    <Image Source="{Binding ThumbnailPath, Converter={StaticResource FilePathToImg}}"
+                                           Stretch="UniformToFill" />
+                                </Border>
+
+                                <StackPanel Grid.Column="1" Margin="0,0,14,0" VerticalAlignment="Center">
                                     <Grid>
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />
@@ -477,7 +667,7 @@
                                                Visibility="{Binding ErrorMessage, Converter={StaticResource StringToVis}}" />
                                 </StackPanel>
 
-                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                                     <!-- Reorder buttons for Concatenation -->
                                     <Button Style="{StaticResource GhostButton}" Padding="6,4"
                                             Visibility="{Binding DataContext.IsConcatSelected, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource BoolToVis}}"
@@ -496,8 +686,9 @@
                                         <TextBlock Text="&#xE74B;" Style="{StaticResource GlyphIcon}" FontSize="11" />
                                     </Button>
 
-                                    <!-- Preview / Trim Quick Button -->
+                                    <!-- Preview / Trim Quick Button (Video/Audio only) -->
                                     <Button Style="{StaticResource GhostButton}"
+                                            Visibility="{Binding IsImage, Converter={StaticResource InverseBoolToVis}}"
                                             Command="{Binding DataContext.OpenItemPreviewCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                             CommandParameter="{Binding}"
                                             IsEnabled="{Binding DataContext.IsConverting, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource InverseBool}}"

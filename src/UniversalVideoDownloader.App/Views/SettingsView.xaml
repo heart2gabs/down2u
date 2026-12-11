@@ -505,6 +505,49 @@
                             </Grid>
                         </StackPanel>
                     </Border>
+
+                    <!-- Images & Galleries Defaults (v2.1) -->
+                    <Border Style="{StaticResource SurfacePanel}" Padding="20,16" Margin="0,0,0,16">
+                        <StackPanel>
+                            <TextBlock Text="{DynamicResource Settings_ImagesSection}" Style="{StaticResource SectionHeadingText}" />
+                            <TextBlock Text="{DynamicResource Settings_ImagesSectionDesc}" Style="{StaticResource SecondaryText}" Margin="0,2,0,12" TextWrapping="Wrap" />
+
+                            <Grid Margin="0,0,0,12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="190" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                                    <TextBlock Text="{DynamicResource Image_OutputFormat}" Style="{StaticResource CaptionText}" Margin="0,0,0,5" />
+                                    <ComboBox ItemsSource="{Binding DefaultImageFormats}" SelectedItem="{Binding DefaultImageFormat}">
+                                        <ComboBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding Converter={StaticResource EnumLabel}}" />
+                                            </DataTemplate>
+                                        </ComboBox.ItemTemplate>
+                                    </ComboBox>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <Grid Margin="0,0,0,4">
+                                        <TextBlock Text="{DynamicResource Image_Quality}" Style="{StaticResource CaptionText}" />
+                                        <TextBlock HorizontalAlignment="Right" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}">
+                                            <Run Text="{Binding DefaultImageQuality, Mode=OneWay}" /><Run Text="%" />
+                                        </TextBlock>
+                                    </Grid>
+                                    <Slider Minimum="10" Maximum="100" Value="{Binding DefaultImageQuality, Mode=TwoWay}" />
+                                </StackPanel>
+                            </Grid>
+
+                            <WrapPanel>
+                                <CheckBox IsChecked="{Binding PreserveImageMetadata}" Margin="0,0,16,6" Content="{DynamicResource Image_PreserveExif}" />
+                                <CheckBox IsChecked="{Binding OrganizeByAuthor}" Margin="0,0,16,6" Content="{DynamicResource Image_OrganizeByAuthor}" />
+                                <CheckBox IsChecked="{Binding OrganizeByAlbum}" Margin="0,0,16,6" Content="{DynamicResource Image_OrganizeByAlbum}" />
+                                <CheckBox IsChecked="{Binding OrganizeByDate}" Margin="0,0,16,6" Content="{DynamicResource Image_OrganizeByDate}" />
+                                <CheckBox IsChecked="{Binding ExportGalleryAsZip}" Margin="0,0,16,6" Content="{DynamicResource Gallery_ExportAsZip}" />
+                                <CheckBox IsChecked="{Binding KeepFilesAfterZip}" Margin="0,0,0,6" Content="{DynamicResource Gallery_KeepFilesAfterZip}" />
+                            </WrapPanel>
+                        </StackPanel>
+                    </Border>
                 </StackPanel>
 
                 <!-- ==================== ADVANCED TAB ==================== -->
@@ -531,14 +574,19 @@
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Grid.Column="0" Margin="0,0,10,0">
                                     <TextBlock Text="{DynamicResource Settings_YtDlpVersion}" Style="{StaticResource CaptionText}" />
                                     <TextBlock Text="{Binding YtDlpVersionText}" FontWeight="SemiBold" Margin="0,2,0,0" TextTrimming="CharacterEllipsis" />
                                 </StackPanel>
-                                <StackPanel Grid.Column="1">
+                                <StackPanel Grid.Column="1" Margin="0,0,10,0">
                                     <TextBlock Text="{DynamicResource Settings_FfmpegVersion}" Style="{StaticResource CaptionText}" />
                                     <TextBlock Text="{Binding FfmpegVersionText}" FontWeight="SemiBold" Margin="0,2,0,0" TextTrimming="CharacterEllipsis" ToolTip="{Binding FfmpegVersionText}" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="2">
+                                    <TextBlock Text="{DynamicResource Settings_GalleryDlVersion}" Style="{StaticResource CaptionText}" />
+                                    <TextBlock Text="{Binding GalleryDlVersionText}" FontWeight="SemiBold" Margin="0,2,0,0" TextTrimming="CharacterEllipsis" ToolTip="{Binding GalleryDlVersionText}" />
                                 </StackPanel>
                             </Grid>
 
@@ -551,10 +599,19 @@
                                         Command="{Binding UpdateYtDlpCommand}"
                                         IsEnabled="{Binding IsUpdatingDependency, Converter={StaticResource InverseBool}}"
                                         Content="{DynamicResource Settings_UpdateYtDlp}" />
-                                <Button Style="{StaticResource SecondaryButton}" Margin="0,0,0,8"
+                                <Button Style="{StaticResource SecondaryButton}" Margin="0,0,10,8"
                                         Command="{Binding UpdateFfmpegCommand}"
                                         IsEnabled="{Binding IsUpdatingDependency, Converter={StaticResource InverseBool}}"
                                         Content="{DynamicResource Settings_UpdateFfmpeg}" />
+                                <Button Style="{StaticResource SecondaryButton}" Margin="0,0,10,8"
+                                        Command="{Binding UpdateGalleryDlCommand}"
+                                        IsEnabled="{Binding IsUpdatingDependency, Converter={StaticResource InverseBool}}"
+                                        Content="{DynamicResource Settings_InstallUpdateGalleryDl}" />
+                                <Button Style="{StaticResource DangerGhostButton}" Margin="0,0,0,8"
+                                        Visibility="{Binding IsGalleryDlInstalled, Converter={StaticResource BoolToVis}}"
+                                        Command="{Binding RemoveGalleryDlCommand}"
+                                        IsEnabled="{Binding IsUpdatingDependency, Converter={StaticResource InverseBool}}"
+                                        Content="{DynamicResource Settings_RemoveGalleryDl}" />
                             </WrapPanel>
 
                             <StackPanel Margin="0,6,0,0" Visibility="{Binding DependencyUpdateMessage, Converter={StaticResource StringToVis}}">

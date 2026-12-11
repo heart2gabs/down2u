@@ -41,7 +41,10 @@ public sealed class CoreLogicTests
     [InlineData("https://medal.tv/games/valorant/clips/abc123", "medal")]
     [InlineData("https://www.nicovideo.jp/watch/sm9", "niconico")]
     [InlineData("https://nico.ms/sm9", "niconico")]
-    public void PlatformRegistry_DetectsAll26PriorityPlatforms(string url, string expectedId)
+    [InlineData("https://www.pixiv.net/en/artworks/12345678", "pixiv")]
+    [InlineData("https://www.flickr.com/photos/user/1234567890/", "flickr")]
+    [InlineData("https://www.deviantart.com/artist/art/Sample-12345", "deviantart")]
+    public void PlatformRegistry_DetectsAll29PriorityPlatforms(string url, string expectedId)
     {
         var validation = UrlValidator.Validate(url);
         Assert.True(validation.IsValid);
@@ -50,9 +53,9 @@ public sealed class CoreLogicTests
     }
 
     [Fact]
-    public void PlatformRegistry_HasExactly26PriorityPlatforms()
+    public void PlatformRegistry_HasExactly29PriorityPlatforms()
     {
-        Assert.Equal(26, PlatformRegistry.PriorityPlatforms.Count);
+        Assert.Equal(29, PlatformRegistry.PriorityPlatforms.Count);
     }
 
     [Theory]

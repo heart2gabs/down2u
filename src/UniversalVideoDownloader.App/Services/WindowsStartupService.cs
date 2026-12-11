@@ -11,7 +11,8 @@ public sealed class WindowsStartupService
     public static readonly string[] ExplorerMediaExtensions =
     [
         ".mp4", ".mkv", ".mov", ".webm", ".avi", ".flv", ".wmv", ".m4v", ".ts", ".mts", ".3gp", ".ogv",
-        ".mp3", ".m4a", ".aac", ".wav", ".flac", ".ogg", ".opus", ".wma"
+        ".mp3", ".m4a", ".aac", ".wav", ".flac", ".ogg", ".opus", ".wma",
+        ".jpg", ".jpeg", ".png", ".webp", ".avif", ".heic", ".bmp", ".tiff", ".ico", ".gif"
     ];
 
     public bool IsEnabled()

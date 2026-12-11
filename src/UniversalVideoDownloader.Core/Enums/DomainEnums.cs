@@ -10,6 +10,50 @@ public enum MediaKind
     Playlist
 }
 
+public enum MediaCategory
+{
+    Auto,
+    Video,
+    Audio,
+    Image
+}
+
+public enum ImageFormat
+{
+    Original,
+    Jpg,
+    Png,
+    WebP,
+    Avif,
+    Heic,
+    Bmp,
+    Tiff,
+    Ico,
+    Gif
+}
+
+public enum HistoryOperationType
+{
+    Download,
+    Conversion,
+    Tool
+}
+
+public enum ImageResizeMode
+{
+    FitWithin,
+    ExactWidth,
+    ExactHeight,
+    Percentage
+}
+
+public enum ImageConversionOperation
+{
+    Convert,
+    Compress,
+    Resize
+}
+
 public enum DownloadMode
 {
     QuickMp4,

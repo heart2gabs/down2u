@@ -86,6 +86,16 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private bool _embedSubtitles;
     [ObservableProperty] private bool _preserveMetadata = true;
 
+    // Images & Galleries Defaults (v2.1)
+    [ObservableProperty] private ImageFormat _defaultImageFormat = ImageFormat.Original;
+    [ObservableProperty] private int _defaultImageQuality = 90;
+    [ObservableProperty] private bool _preserveImageMetadata = true;
+    [ObservableProperty] private bool _organizeByAuthor;
+    [ObservableProperty] private bool _organizeByAlbum;
+    [ObservableProperty] private bool _organizeByDate;
+    [ObservableProperty] private bool _exportGalleryAsZip;
+    [ObservableProperty] private bool _keepFilesAfterZip = true;
+
     // Advanced
     [ObservableProperty] private string _customDependenciesDirectory = string.Empty;
     [ObservableProperty] private bool _autoCheckDependencyUpdates;
@@ -96,6 +106,8 @@ public sealed partial class SettingsViewModel : ObservableObject
     // Dependency & Hardware status
     [ObservableProperty] private string _ytDlpVersionText = "—";
     [ObservableProperty] private string _ffmpegVersionText = "—";
+    [ObservableProperty] private string _galleryDlVersionText = "—";
+    [ObservableProperty] private bool _isGalleryDlInstalled;
     [ObservableProperty] private string _toolsLocationDisplay = string.Empty;
     [ObservableProperty] private string _hardwareInfoText = "—";
     [ObservableProperty] private bool _isUpdatingDependency;
@@ -121,6 +133,8 @@ public sealed partial class SettingsViewModel : ObservableObject
     public IReadOnlyList<VideoQualityPreset> VideoQualities { get; } = Enum.GetValues<VideoQualityPreset>();
     public IReadOnlyList<VideoContainer> VideoContainers { get; } = Enum.GetValues<VideoContainer>();
     public IReadOnlyList<DuplicateFilePolicy> DuplicatePolicies { get; } = Enum.GetValues<DuplicateFilePolicy>();
+    public IReadOnlyList<ImageFormat> DefaultImageFormats { get; } =
+        [ImageFormat.Original, ImageFormat.Jpg, ImageFormat.Png, ImageFormat.WebP, ImageFormat.Avif];
     public IReadOnlyList<HardwareAccelerationMode> HardwareModes { get; } = Enum.GetValues<HardwareAccelerationMode>();
     public IReadOnlyList<string> ConversionPresets { get; } = ["fast", "medium", "slow"];
 
@@ -287,6 +301,10 @@ public sealed partial class SettingsViewModel : ObservableObject
             FfmpegVersionText = status.IsFfmpegReady
                 ? $"FFmpeg {status.FfmpegVersion} / FFprobe {status.FfprobeVersion}"
                 : loc["Settings_NotInstalled"];
+            IsGalleryDlInstalled = status.IsGalleryDlReady;
+            GalleryDlVersionText = status.IsGalleryDlReady
+                ? status.GalleryDlVersion!
+                : loc["Settings_OptionalNotInstalled"];
             var dir = _dependencyManager.ResolveToolsDirectory();
             ToolsLocationDisplay = DependencyManager.HasUnverifiedBinariesInDirectory(CustomDependenciesDirectory)
                 ? $"{dir} — {loc["Settings_CustomBinsUnverified"]}"
@@ -344,6 +362,14 @@ public sealed partial class SettingsViewModel : ObservableObject
             SubtitleLanguages = s.SubtitleLanguages;
             EmbedSubtitles = s.EmbedSubtitles;
             PreserveMetadata = s.PreserveMetadata;
+            DefaultImageFormat = s.DefaultImageFormat;
+            DefaultImageQuality = Math.Clamp(s.DefaultImageQuality, 1, 100);
+            PreserveImageMetadata = s.PreserveImageMetadata;
+            OrganizeByAuthor = s.OrganizeByAuthor;
+            OrganizeByAlbum = s.OrganizeByAlbum;
+            OrganizeByDate = s.OrganizeByDate;
+            ExportGalleryAsZip = s.ExportGalleryAsZip;
+            KeepFilesAfterZip = s.KeepFilesAfterZip;
 
             CustomDependenciesDirectory = s.CustomDependenciesDirectory;
             AutoCheckDependencyUpdates = s.AutoCheckDependencyUpdates;
@@ -523,6 +549,14 @@ public sealed partial class SettingsViewModel : ObservableObject
     partial void OnSubtitleLanguagesChanged(string value) => PersistSettings();
     partial void OnEmbedSubtitlesChanged(bool value) => PersistSettings();
     partial void OnPreserveMetadataChanged(bool value) => PersistSettings();
+    partial void OnDefaultImageFormatChanged(ImageFormat value) => PersistSettings();
+    partial void OnDefaultImageQualityChanged(int value) => PersistSettings();
+    partial void OnPreserveImageMetadataChanged(bool value) => PersistSettings();
+    partial void OnOrganizeByAuthorChanged(bool value) => PersistSettings();
+    partial void OnOrganizeByAlbumChanged(bool value) => PersistSettings();
+    partial void OnOrganizeByDateChanged(bool value) => PersistSettings();
+    partial void OnExportGalleryAsZipChanged(bool value) => PersistSettings();
+    partial void OnKeepFilesAfterZipChanged(bool value) => PersistSettings();
     partial void OnCustomDependenciesDirectoryChanged(string value) => PersistSettings();
     partial void OnAutoCheckDependencyUpdatesChanged(bool value) => PersistSettings();
     partial void OnConversionPresetChanged(string value) => PersistSettings();
@@ -547,7 +581,8 @@ public sealed partial class SettingsViewModel : ObservableObject
             "2026-12-11",
             playlistName: "My Playlist",
             playlistIndex: 1,
-            playlistCount: 12);
+            playlistCount: 12,
+            album: "My Album");
         FilenamePreview = $"{sample}.mp4";
     }
 
@@ -587,6 +622,14 @@ public sealed partial class SettingsViewModel : ObservableObject
         s.SubtitleLanguages = SubtitleLanguages;
         s.EmbedSubtitles = EmbedSubtitles;
         s.PreserveMetadata = PreserveMetadata;
+        s.DefaultImageFormat = DefaultImageFormat;
+        s.DefaultImageQuality = Math.Clamp(DefaultImageQuality, 1, 100);
+        s.PreserveImageMetadata = PreserveImageMetadata;
+        s.OrganizeByAuthor = OrganizeByAuthor;
+        s.OrganizeByAlbum = OrganizeByAlbum;
+        s.OrganizeByDate = OrganizeByDate;
+        s.ExportGalleryAsZip = ExportGalleryAsZip;
+        s.KeepFilesAfterZip = KeepFilesAfterZip;
 
         s.CustomDependenciesDirectory = CustomDependenciesDirectory;
         s.AutoCheckDependencyUpdates = AutoCheckDependencyUpdates;
@@ -697,6 +740,48 @@ public sealed partial class SettingsViewModel : ObservableObject
             var ok = await _dependencyManager.EnsureFfmpegAsync(progress, forceUpdate: true);
             await InitializeDiagnosticsAsync();
             DependencyUpdateMessage = loc[ok ? "Settings_FfmpegUpdatedOk" : "Settings_FfmpegUpdatedFail"];
+        }
+        finally
+        {
+            IsUpdatingDependency = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task UpdateGalleryDlAsync()
+    {
+        if (IsUpdatingDependency) return;
+        var loc = LocalizationService.Instance;
+        IsUpdatingDependency = true;
+        var progress = new Progress<(double Percent, string Message)>(p =>
+        {
+            DependencyUpdatePercent = p.Percent;
+            DependencyUpdateMessage = p.Message;
+        });
+
+        try
+        {
+            var ok = await _dependencyManager.EnsureGalleryDlAsync(progress, forceUpdate: true);
+            await InitializeDiagnosticsAsync();
+            DependencyUpdateMessage = loc[ok ? "Settings_GalleryDlUpdatedOk" : "Settings_GalleryDlUpdatedFail"];
+        }
+        finally
+        {
+            IsUpdatingDependency = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task RemoveGalleryDlAsync()
+    {
+        if (IsUpdatingDependency || !IsGalleryDlInstalled) return;
+        var loc = LocalizationService.Instance;
+        IsUpdatingDependency = true;
+        try
+        {
+            var ok = await _dependencyManager.RemoveGalleryDlAsync();
+            await InitializeDiagnosticsAsync();
+            DependencyUpdateMessage = loc[ok ? "Settings_GalleryDlRemovedOk" : "Settings_GalleryDlUpdatedFail"];
         }
         finally
         {

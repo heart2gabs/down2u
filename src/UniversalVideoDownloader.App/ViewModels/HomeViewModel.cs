@@ -83,13 +83,34 @@ public sealed partial class SelectableMediaItemViewModel : ObservableObject
 
     public string Title => Model.Title;
     public string Author => Model.Author;
-    public string DurationText => ByteFormatter.FormatDuration(Model.Duration);
+    public string DurationText => Model.MediaKind is MediaKind.Image or MediaKind.Gif
+        ? ResolutionText
+        : ByteFormatter.FormatDuration(Model.Duration);
+    public string ResolutionText => Model.Width is > 0 && Model.Height is > 0
+        ? $"{Model.Width}×{Model.Height}"
+        : Model.MaxHeight > 0 ? $"{Model.MaxHeight}p" : string.Empty;
+    public string FormatBadge
+    {
+        get
+        {
+            var ext = Model.OriginalExtension ?? Model.DirectMediaExtension;
+            if (!string.IsNullOrWhiteSpace(ext))
+                return ext.TrimStart('.').ToUpperInvariant();
+            return Model.MediaKind switch
+            {
+                MediaKind.Image => "JPG",
+                MediaKind.Gif => "GIF",
+                MediaKind.Audio => "AUDIO",
+                _ => "MP4"
+            };
+        }
+    }
     public string KindBadge => Model.MediaKind switch
     {
-        MediaKind.Image => "IMG",
+        MediaKind.Image => FormatBadge,
         MediaKind.Gif => "GIF",
         MediaKind.Audio => "AUDIO",
-        _ => Model.MaxHeight > 0 ? $"{Model.MaxHeight}p" : "VIDEO"
+        _ => Model.MaxHeight > 0 ? $"{Model.MaxHeight}p" : FormatBadge
     };
     public string? ThumbnailPath => Model.LocalThumbnailPath;
 
@@ -97,12 +118,23 @@ public sealed partial class SelectableMediaItemViewModel : ObservableObject
     {
         Model = model;
         _isSelected = model.IsSelected;
+        Model.ThumbnailPathUpdated += (_, _) =>
+        {
+            var disp = Application.Current?.Dispatcher;
+            if (disp is null || disp.CheckAccess())
+                OnPropertyChanged(nameof(ThumbnailPath));
+            else
+                disp.BeginInvoke(() => OnPropertyChanged(nameof(ThumbnailPath)));
+        };
     }
 
     partial void OnIsSelectedChanged(bool value)
     {
         Model.IsSelected = value;
     }
+
+    [RelayCommand]
+    private void ToggleSelect() => IsSelected = !IsSelected;
 }
 
 public sealed partial class HomeViewModel : ObservableObject
@@ -123,11 +155,13 @@ public sealed partial class HomeViewModel : ObservableObject
     public event EventHandler<string>? SendToConverterRequested;
     public event EventHandler<string>? InspectMediaRequested;
     public event EventHandler<(string Message, bool IsError)>? TransientNoticeRequested;
+    public event EventHandler<ImageConversionOperation>? QuickToolRequested;
 
     public ObservableCollection<RecentDownloadItemViewModel> RecentDownloads { get; } = [];
     [ObservableProperty] private bool _hasRecentDownloads;
 
     [ObservableProperty] private string _urlInput = string.Empty;
+    [ObservableProperty] private MediaCategory _selectedCategoryHint = MediaCategory.Auto;
     [ObservableProperty] private string _detectedPlatformLabel = string.Empty;
     [ObservableProperty] private bool _isAnalyzing;
     [ObservableProperty] private bool _isEnqueuing;
@@ -181,6 +215,23 @@ public sealed partial class HomeViewModel : ObservableObject
     [ObservableProperty] private string _collectionSearchQuery = string.Empty;
     [ObservableProperty] private bool _createPlaylistSubfolder;
 
+    // v2.1 Image & Gallery Controls
+    [ObservableProperty] private bool _isCollectionGridView;
+    [ObservableProperty] private bool _hasMoreGalleryItems;
+    [ObservableProperty] private int _currentGalleryLimit = GalleryDlExtractor.DefaultMaxItems;
+    [ObservableProperty] private ImageFormat _selectedImageFormat = ImageFormat.Original;
+    [ObservableProperty] private int _selectedImageQuality = 90;
+    [ObservableProperty] private bool _preserveImageMetadata = true;
+    [ObservableProperty] private bool _organizeByAuthor;
+    [ObservableProperty] private bool _organizeByAlbum;
+    [ObservableProperty] private bool _organizeByDate;
+    [ObservableProperty] private bool _exportGalleryAsZip;
+    [ObservableProperty] private bool _keepFilesAfterZip = true;
+    [ObservableProperty] private bool _showGalleryDlBanner;
+    [ObservableProperty] private bool _isInstallingGalleryDl;
+    [ObservableProperty] private string _galleryDlInstallStatusText = string.Empty;
+    private string _errorResourceKey = string.Empty;
+
     // v2.0.5 Recent & Favorite Folders
     public ObservableCollection<string> RecentOutputDirectories { get; } = [];
     public ObservableCollection<string> FavoriteOutputDirectories { get; } = [];
@@ -232,11 +283,24 @@ public sealed partial class HomeViewModel : ObservableObject
     public IReadOnlyList<AudioFormat> AudioFormats { get; } = Enum.GetValues<AudioFormat>();
     public IReadOnlyList<AudioBitrate> AudioBitrates { get; } = Enum.GetValues<AudioBitrate>();
     public IReadOnlyList<VideoCodecPreference> VideoCodecs { get; } = Enum.GetValues<VideoCodecPreference>();
+    public IReadOnlyList<ImageFormat> ImageDownloadFormats { get; } =
+        [ImageFormat.Original, ImageFormat.Jpg, ImageFormat.Png, ImageFormat.WebP, ImageFormat.Avif];
+
+    public bool IsHintAuto => SelectedCategoryHint == MediaCategory.Auto;
+    public bool IsHintVideo => SelectedCategoryHint == MediaCategory.Video;
+    public bool IsHintAudio => SelectedCategoryHint == MediaCategory.Audio;
+    public bool IsHintImage => SelectedCategoryHint == MediaCategory.Image;
 
     public bool IsQuickMode => SelectedMode == DownloadMode.QuickMp4;
     public bool IsVideoMode => SelectedMode == DownloadMode.Video;
     public bool IsAudioMode => SelectedMode == DownloadMode.AudioOnly;
     public bool IsImageMode => SelectedMode == DownloadMode.ImageOrCarousel;
+    public bool HasImageItemsInResult => AnalysisResult?.Items.Any(i => i.MediaKind is MediaKind.Image or MediaKind.Gif) == true;
+    public bool ShowImageControls => IsImageMode || (IsCollectionResult && HasImageItemsInResult);
+    public bool ShowImageQualitySlider => ShowImageControls && SelectedImageFormat is ImageFormat.Jpg or ImageFormat.WebP or ImageFormat.Avif;
+    public bool ShowGalleryZipOption => IsCollectionResult && ShowImageControls;
+    public bool ShowKeepFilesAfterZipOption => ShowGalleryZipOption && ExportGalleryAsZip;
+    public bool IsCollectionListView => !IsCollectionGridView;
     public bool IsBatchVideoMode => BatchMode is DownloadMode.QuickMp4 or DownloadMode.Video;
     public bool IsBatchAudioMode => BatchMode == DownloadMode.AudioOnly;
     public bool ShowVideoQualitySelector => SelectedMode is DownloadMode.QuickMp4 or DownloadMode.Video;
@@ -244,7 +308,10 @@ public sealed partial class HomeViewModel : ObservableObject
     public bool ShowSubtitlesCheckbox => !IsImageMode && !IsAudioMode;
     public bool ShowEmbedSubtitlesCheckbox => ShowSubtitlesCheckbox && DownloadSubtitles;
     public bool ShowEmbedAudioCoverArtCheckbox => IsAudioMode && YtDlpArgumentBuilder.SupportsEmbeddedCoverArt(SelectedAudioFormat);
-    public bool CanRecoverYtDlp => ErrorKind == DownloadErrorKind.OutdatedDependencies && !IsRecoveringYtDlp;
+    public bool CanRecoverYtDlp => ErrorKind == DownloadErrorKind.OutdatedDependencies &&
+                                   !string.Equals(_errorResourceKey, "Error_MissingGalleryDl", StringComparison.Ordinal) &&
+                                   !IsRecoveringYtDlp;
+    public bool CanInstallGalleryDl => ShowGalleryDlBanner && !IsInstallingGalleryDl;
     public bool IsCurrentFolderFavorite => FavoriteOutputDirectories.Any(d =>
         string.Equals(d, NormalizeDirectoryPath(OutputDirectory), StringComparison.OrdinalIgnoreCase));
     public bool CanUseClip => HasAnalysisResult && !IsCollectionResult && !IsImageMode;
@@ -521,6 +588,14 @@ public sealed partial class HomeViewModel : ObservableObject
         EmbedAudioCoverArt = s.EmbedAudioCoverArt;
         CreatePlaylistSubfolder = s.CreatePlaylistSubfolder;
         PreserveMetadata = s.PreserveMetadata;
+        SelectedImageFormat = s.DefaultImageFormat;
+        SelectedImageQuality = Math.Clamp(s.DefaultImageQuality, 1, 100);
+        PreserveImageMetadata = s.PreserveImageMetadata;
+        OrganizeByAuthor = s.OrganizeByAuthor;
+        OrganizeByAlbum = s.OrganizeByAlbum;
+        OrganizeByDate = s.OrganizeByDate;
+        ExportGalleryAsZip = s.ExportGalleryAsZip;
+        KeepFilesAfterZip = s.KeepFilesAfterZip;
         SyncFolderShortcuts(s);
         UpdateOutputDriveFreeSpace();
     }
@@ -611,6 +686,19 @@ public sealed partial class HomeViewModel : ObservableObject
 
     partial void OnErrorKindChanged(DownloadErrorKind value) => OnPropertyChanged(nameof(CanRecoverYtDlp));
     partial void OnIsRecoveringYtDlpChanged(bool value) => OnPropertyChanged(nameof(CanRecoverYtDlp));
+    partial void OnShowGalleryDlBannerChanged(bool value) => OnPropertyChanged(nameof(CanInstallGalleryDl));
+    partial void OnIsInstallingGalleryDlChanged(bool value) => OnPropertyChanged(nameof(CanInstallGalleryDl));
+    partial void OnIsCollectionGridViewChanged(bool value) => OnPropertyChanged(nameof(IsCollectionListView));
+    partial void OnSelectedImageFormatChanged(ImageFormat value) => OnPropertyChanged(nameof(ShowImageQualitySlider));
+    partial void OnExportGalleryAsZipChanged(bool value) => OnPropertyChanged(nameof(ShowKeepFilesAfterZipOption));
+
+    partial void OnSelectedCategoryHintChanged(MediaCategory value)
+    {
+        OnPropertyChanged(nameof(IsHintAuto));
+        OnPropertyChanged(nameof(IsHintVideo));
+        OnPropertyChanged(nameof(IsHintAudio));
+        OnPropertyChanged(nameof(IsHintImage));
+    }
 
     partial void OnSelectedModeChanged(DownloadMode value)
     {
@@ -618,6 +706,10 @@ public sealed partial class HomeViewModel : ObservableObject
         OnPropertyChanged(nameof(IsVideoMode));
         OnPropertyChanged(nameof(IsAudioMode));
         OnPropertyChanged(nameof(IsImageMode));
+        OnPropertyChanged(nameof(ShowImageControls));
+        OnPropertyChanged(nameof(ShowImageQualitySlider));
+        OnPropertyChanged(nameof(ShowGalleryZipOption));
+        OnPropertyChanged(nameof(ShowKeepFilesAfterZipOption));
         OnPropertyChanged(nameof(ShowVideoQualitySelector));
         OnPropertyChanged(nameof(ShowAudioTrackSelector));
         OnPropertyChanged(nameof(ShowSubtitlesCheckbox));
@@ -643,6 +735,10 @@ public sealed partial class HomeViewModel : ObservableObject
         OnPropertyChanged(nameof(CanUseClip));
         OnPropertyChanged(nameof(CanStartDownload));
         OnPropertyChanged(nameof(DownloadButtonText));
+        OnPropertyChanged(nameof(ShowImageControls));
+        OnPropertyChanged(nameof(ShowImageQualitySlider));
+        OnPropertyChanged(nameof(ShowGalleryZipOption));
+        OnPropertyChanged(nameof(ShowKeepFilesAfterZipOption));
     }
     partial void OnCollectionDuplicateCountChanged(int value) => OnPropertyChanged(nameof(HasCollectionDuplicates));
     partial void OnClipStartTextChanged(string value) => ValidateClipInputs();
@@ -664,6 +760,81 @@ public sealed partial class HomeViewModel : ObservableObject
     {
         if (Enum.TryParse<DownloadMode>(modeName, out var mode))
             SelectedMode = mode;
+    }
+
+    [RelayCommand]
+    private void SetCategoryHint(string categoryName)
+    {
+        if (Enum.TryParse<MediaCategory>(categoryName, ignoreCase: true, out var cat))
+            SelectedCategoryHint = cat;
+    }
+
+    [RelayCommand]
+    private void SetCollectionViewMode(string viewMode)
+    {
+        IsCollectionGridView = string.Equals(viewMode, "grid", StringComparison.OrdinalIgnoreCase);
+    }
+
+    [RelayCommand]
+    private void OpenQuickTool(string operationName)
+    {
+        if (Enum.TryParse<ImageConversionOperation>(operationName, ignoreCase: true, out var op))
+            QuickToolRequested?.Invoke(this, op);
+    }
+
+    [RelayCommand]
+    private async Task LoadMoreGalleryItemsAsync()
+    {
+        if (IsAnalyzing || !HasMoreGalleryItems)
+            return;
+
+        CurrentGalleryLimit = Math.Min(GalleryDlExtractor.HardMaxItemsCap, CurrentGalleryLimit + GalleryDlExtractor.DefaultMaxItems);
+        await AnalyzeCoreAsync(preserveLimit: true);
+    }
+
+    [RelayCommand]
+    private async Task InstallGalleryDlAndReanalyzeAsync()
+    {
+        if (IsInstallingGalleryDl)
+            return;
+
+        var loc = LocalizationService.Instance;
+        IsInstallingGalleryDl = true;
+        GalleryDlInstallStatusText = loc["Deps_PreparingGalleryDl"];
+
+        var progress = new Progress<(double Percent, string Message)>(p =>
+        {
+            var pct = Math.Clamp((int)Math.Round(p.Percent), 0, 100);
+            GalleryDlInstallStatusText = loc.Format("Deps_DownloadingGalleryDl", pct);
+        });
+
+        try
+        {
+            var ok = await _dependencyManager.EnsureGalleryDlAsync(progress, forceUpdate: false);
+            if (ok)
+            {
+                ShowGalleryDlBanner = false;
+                GalleryDlInstallStatusText = string.Empty;
+                ErrorKind = DownloadErrorKind.None;
+                ErrorMessage = string.Empty;
+                ErrorTechnicalDetails = string.Empty;
+                _errorResourceKey = string.Empty;
+                await AnalyzeCoreAsync(preserveLimit: false);
+            }
+            else
+            {
+                GalleryDlInstallStatusText = loc["Settings_GalleryDlUpdatedFail"];
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.Warn("Home", $"gallery-dl 1-click install failed: {ex.Message}");
+            GalleryDlInstallStatusText = loc["Settings_GalleryDlUpdatedFail"];
+        }
+        finally
+        {
+            IsInstallingGalleryDl = false;
+        }
     }
 
     [RelayCommand]
@@ -999,11 +1170,16 @@ public sealed partial class HomeViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private async Task AnalyzeAsync()
+    private Task AnalyzeAsync() => AnalyzeCoreAsync(preserveLimit: false);
+
+    private async Task AnalyzeCoreAsync(bool preserveLimit)
     {
         var raw = UrlInput.Trim();
         if (string.IsNullOrWhiteSpace(raw))
             return;
+
+        if (!preserveLimit)
+            CurrentGalleryLimit = GalleryDlExtractor.DefaultMaxItems;
 
         var previousCts = _analysisCts;
         var localCts = new CancellationTokenSource();
@@ -1012,15 +1188,18 @@ public sealed partial class HomeViewModel : ObservableObject
         try { previousCts?.Dispose(); } catch { }
 
         ErrorKind = DownloadErrorKind.None;
+        _errorResourceKey = string.Empty;
         ErrorMessage = string.Empty;
         ErrorTechnicalDetails = string.Empty;
         RecoveryStatusText = string.Empty;
+        ShowGalleryDlBanner = false;
+        GalleryDlInstallStatusText = string.Empty;
         ShowTechnicalDetails = false;
         IsAnalyzing = true;
 
         try
         {
-            var result = await _analysisService.AnalyzeAsync(raw, localCts.Token);
+            var result = await _analysisService.AnalyzeAsync(raw, SelectedCategoryHint, CurrentGalleryLimit, localCts.Token);
             if (!ReferenceEquals(_analysisCts, localCts))
                 return;
             _lastAnalyzedUrl = raw;
@@ -1036,9 +1215,18 @@ public sealed partial class HomeViewModel : ObservableObject
             if (!ReferenceEquals(_analysisCts, localCts))
                 return;
             ClearAnalysis();
+            _errorResourceKey = ex.ResourceKey;
             ErrorKind = ex.ErrorKind;
-            ErrorMessage = LocalizationService.Instance[ex.ResourceKey];
-            ErrorTechnicalDetails = ex.TechnicalDetails;
+            OnPropertyChanged(nameof(CanRecoverYtDlp));
+            if (string.Equals(ex.ResourceKey, "Error_MissingGalleryDl", StringComparison.Ordinal))
+            {
+                ShowGalleryDlBanner = true;
+            }
+            else
+            {
+                ErrorMessage = LocalizationService.Instance[ex.ResourceKey];
+                ErrorTechnicalDetails = ex.TechnicalDetails;
+            }
         }
         catch (Exception ex)
         {
@@ -1046,6 +1234,7 @@ public sealed partial class HomeViewModel : ObservableObject
                 return;
             ClearAnalysis();
             var classified = ErrorClassifier.Classify(ex.Message, ex);
+            _errorResourceKey = classified.ResourceKey;
             ErrorKind = classified.Kind;
             ErrorMessage = LocalizationService.Instance[classified.ResourceKey];
             ErrorTechnicalDetails = classified.SanitizedTechnicalDetails;
@@ -1069,9 +1258,23 @@ public sealed partial class HomeViewModel : ObservableObject
 
         var first = result.Items[0];
         PreviewThumbnailPath = first.LocalThumbnailPath;
+        first.ThumbnailPathUpdated += (_, _) =>
+        {
+            var disp = Application.Current?.Dispatcher;
+            void UpdateThumb()
+            {
+                if (ReferenceEquals(AnalysisResult, result))
+                    PreviewThumbnailPath = first.LocalThumbnailPath;
+            }
+            if (disp is null || disp.CheckAccess()) UpdateThumb();
+            else disp.BeginInvoke(UpdateThumb);
+        };
         HasPreviewThumbnail = !string.IsNullOrWhiteSpace(result.ThumbnailUrl) || !string.IsNullOrWhiteSpace(first.ThumbnailUrl);
         HasSubtitlesOption = !result.Items.All(i => i.MediaKind is MediaKind.Image or MediaKind.Gif) &&
                              (first.Subtitles.Count > 0 || result.Platform.SupportsSubtitles);
+        HasMoreGalleryItems = result.HasMoreItems;
+        ShowGalleryDlBanner = result.GalleryDlRecommended;
+        IsCollectionGridView = IsCollectionResult && result.Items.Any(i => i.MediaKind is MediaKind.Image or MediaKind.Gif);
 
         // Reset Clip / Trim state & populate chapters if present
         IsClipPanelOpen = false;
@@ -1109,7 +1312,9 @@ public sealed partial class HomeViewModel : ObservableObject
         }
         else if (first.MediaKind is MediaKind.Image or MediaKind.Gif)
         {
-            PreviewMaxResolution = first.MediaKind.ToString().ToUpperInvariant();
+            PreviewMaxResolution = first.Width is > 0 && first.Height is > 0
+                ? $"{first.Width}×{first.Height}"
+                : (first.OriginalExtension ?? first.DirectMediaExtension ?? first.MediaKind.ToString()).ToUpperInvariant();
         }
         else
         {
@@ -1161,8 +1366,16 @@ public sealed partial class HomeViewModel : ObservableObject
         if (!AvailableQualities.Contains(SelectedQuality))
             SelectedQuality = VideoQualityPreset.Best;
 
-        // Auto-select ImageOrCarousel mode for pure image/GIF posts
+        // Auto-select output mode based on detected media + user intention hint
         if (result.Items.All(i => i.MediaKind is MediaKind.Image or MediaKind.Gif))
+        {
+            SelectedMode = DownloadMode.ImageOrCarousel;
+        }
+        else if (SelectedCategoryHint == MediaCategory.Audio)
+        {
+            SelectedMode = DownloadMode.AudioOnly;
+        }
+        else if (SelectedCategoryHint == MediaCategory.Image && HasImageItemsInResult)
         {
             SelectedMode = DownloadMode.ImageOrCarousel;
         }
@@ -1170,6 +1383,12 @@ public sealed partial class HomeViewModel : ObservableObject
         {
             SelectedMode = _settingsService.Current.DefaultDownloadMode;
         }
+
+        OnPropertyChanged(nameof(HasImageItemsInResult));
+        OnPropertyChanged(nameof(ShowImageControls));
+        OnPropertyChanged(nameof(ShowImageQualitySlider));
+        OnPropertyChanged(nameof(ShowGalleryZipOption));
+        OnPropertyChanged(nameof(ShowKeepFilesAfterZipOption));
 
         RecalculateAssessment();
         HasAnalysisResult = true;
@@ -1520,10 +1739,20 @@ public sealed partial class HomeViewModel : ObservableObject
         CollectionDuplicateCount = 0;
         SkipDuplicatesText = string.Empty;
         ShowWatermarkFreeOption = false;
+        HasMoreGalleryItems = false;
+        IsCollectionGridView = false;
+        ShowGalleryDlBanner = false;
+        GalleryDlInstallStatusText = string.Empty;
+        _errorResourceKey = string.Empty;
         ErrorKind = DownloadErrorKind.None;
         ErrorMessage = string.Empty;
         ErrorTechnicalDetails = string.Empty;
         RecoveryStatusText = string.Empty;
+        OnPropertyChanged(nameof(HasImageItemsInResult));
+        OnPropertyChanged(nameof(ShowImageControls));
+        OnPropertyChanged(nameof(ShowImageQualitySlider));
+        OnPropertyChanged(nameof(ShowGalleryZipOption));
+        OnPropertyChanged(nameof(ShowKeepFilesAfterZipOption));
     }
 
     [RelayCommand]
@@ -1562,6 +1791,7 @@ public sealed partial class HomeViewModel : ObservableObject
             var playlistTitle = IsCollectionResult ? AnalysisResult.Title : null;
             var playlistCount = IsCollectionResult ? CollectionItems.Count : (int?)null;
             var usePlaylistSubfolder = IsCollectionResult && CreatePlaylistSubfolder;
+            var collectionGroupId = IsCollectionResult ? Guid.NewGuid().ToString("N") : null;
 
             var requests = selectedEntries
                 .Select(entry => BuildRequestForItem(
@@ -1573,7 +1803,8 @@ public sealed partial class HomeViewModel : ObservableObject
                     playlistTitle,
                     IsCollectionResult ? entry.Index : null,
                     playlistCount,
-                    usePlaylistSubfolder))
+                    usePlaylistSubfolder,
+                    collectionGroupId))
                 .ToList();
             await _downloadManager.EnqueueBatchAsync(requests);
 
@@ -1596,11 +1827,12 @@ public sealed partial class HomeViewModel : ObservableObject
         string? playlistTitle = null,
         int? playlistIndex = null,
         int? playlistCount = null,
-        bool createPlaylistSubfolder = false)
+        bool createPlaylistSubfolder = false,
+        string? collectionGroupId = null)
     {
         var effectiveMode = item.MediaKind is MediaKind.Image or MediaKind.Gif
             ? DownloadMode.ImageOrCarousel
-            : mode;
+            : (mode == DownloadMode.ImageOrCarousel ? settings.DefaultDownloadMode : mode);
 
         var effectiveContainer = effectiveMode == DownloadMode.QuickMp4
             ? VideoContainer.Mp4
@@ -1630,6 +1862,14 @@ public sealed partial class HomeViewModel : ObservableObject
                 directUrl = noWmDirect;
         }
 
+        var imageTargetFormat = effectiveMode == DownloadMode.ImageOrCarousel ? SelectedImageFormat : ImageFormat.Original;
+        var imageFormatLabel = imageTargetFormat != ImageFormat.Original
+            ? LocalImageProcessingService.GetExtensionForFormat(imageTargetFormat).ToUpperInvariant()
+            : (item.OriginalExtension ?? item.DirectMediaExtension ?? "JPG").ToUpperInvariant();
+        var imageQualityLabel = item.Width is > 0 && item.Height is > 0
+            ? $"{item.Width}×{item.Height}"
+            : eval.EffectiveQualityLabel;
+
         return new DownloadRequest
         {
             Url = item.SourceUrl,
@@ -1643,7 +1883,7 @@ public sealed partial class HomeViewModel : ObservableObject
             Duration = item.Duration,
             MediaKind = item.MediaKind,
             DirectMediaUrl = directUrl,
-            DirectMediaExtension = item.DirectMediaExtension,
+            DirectMediaExtension = item.DirectMediaExtension ?? item.OriginalExtension,
             Mode = effectiveMode,
             VideoQuality = SelectedQuality,
             VideoContainer = effectiveContainer,
@@ -1662,8 +1902,12 @@ public sealed partial class HomeViewModel : ObservableObject
             ClipEndSeconds = effectiveMode is DownloadMode.QuickMp4 or DownloadMode.Video or DownloadMode.AudioOnly ? clipEndSec : null,
             OutputDirectory = string.IsNullOrWhiteSpace(OutputDirectory) ? settings.OutputDirectory : OutputDirectory,
             OrganizeByPlatform = settings.OrganizeByPlatform,
+            OrganizeByAuthor = OrganizeByAuthor,
+            OrganizeByAlbum = OrganizeByAlbum,
+            OrganizeByDate = OrganizeByDate,
             CreatePlaylistSubfolder = createPlaylistSubfolder,
             PlaylistTitle = playlistTitle,
+            Album = item.Album ?? playlistTitle,
             PlaylistIndex = playlistIndex,
             PlaylistCount = playlistCount,
             FilenameTemplate = settings.FilenameTemplate,
@@ -1671,13 +1915,17 @@ public sealed partial class HomeViewModel : ObservableObject
             SpeedLimitKbps = settings.SpeedLimitKbps,
             HardwareAcceleration = settings.HardwareAcceleration,
             FormatSelectorOverride = eval.FormatSelector,
-            RequiresConversion = eval.RequiresReencode,
-            QualityLabel = eval.EffectiveQualityLabel,
-            FormatLabel = effectiveMode == DownloadMode.ImageOrCarousel
-                ? (item.DirectMediaExtension ?? "JPG").ToUpperInvariant()
-                : eval.OutputExtension.ToUpperInvariant(),
-            CodecLabel = eval.EffectiveCodecLabel,
-            EstimatedBytes = eval.EstimatedBytes ?? item.EstimatedSizeBytes
+            RequiresConversion = eval.RequiresReencode || (effectiveMode == DownloadMode.ImageOrCarousel && (imageTargetFormat != ImageFormat.Original || !PreserveImageMetadata)),
+            QualityLabel = effectiveMode == DownloadMode.ImageOrCarousel ? imageQualityLabel : eval.EffectiveQualityLabel,
+            FormatLabel = effectiveMode == DownloadMode.ImageOrCarousel ? imageFormatLabel : eval.OutputExtension.ToUpperInvariant(),
+            CodecLabel = effectiveMode == DownloadMode.ImageOrCarousel ? "IMG" : eval.EffectiveCodecLabel,
+            EstimatedBytes = eval.EstimatedBytes ?? item.FileSizeBytes ?? item.EstimatedSizeBytes,
+            TargetImageFormat = imageTargetFormat,
+            ImageQuality = Math.Clamp(SelectedImageQuality, 1, 100),
+            PreserveImageMetadata = PreserveImageMetadata,
+            ExportGalleryAsZip = IsCollectionResult && ExportGalleryAsZip,
+            KeepFilesAfterZip = KeepFilesAfterZip,
+            CollectionGroupId = collectionGroupId
         };
     }
 }

@@ -236,6 +236,7 @@ public sealed class SettingsService : ISettingsService
         s.MaxConcurrentDownloads = Math.Clamp(s.MaxConcurrentDownloads, 1, 10);
         s.SpeedLimitKbps = Math.Max(0, s.SpeedLimitKbps);
         s.AutoRetryAttempts = Math.Clamp(s.AutoRetryAttempts, 0, 5);
+        s.DefaultImageQuality = Math.Clamp(s.DefaultImageQuality, 1, 100);
         if (string.IsNullOrWhiteSpace(s.FilenameTemplate))
             s.FilenameTemplate = "{title}";
         if (string.IsNullOrWhiteSpace(s.SubtitleLanguages))

@@ -41,25 +41,53 @@
             </WrapPanel>
         </DockPanel>
 
-        <!-- Search + Filters + Sort -->
-        <WrapPanel Grid.Row="1" Margin="0,0,0,10" VerticalAlignment="Center">
-            <TextBox x:Name="SearchBox" Width="220" MinHeight="34" Margin="0,0,8,8"
-                     Text="{Binding SearchQuery, UpdateSourceTrigger=PropertyChanged}"
-                     Tag="{DynamicResource History_SearchPlaceholder}"
-                     AutomationProperties.Name="{DynamicResource History_SearchPlaceholder}" />
+        <!-- Category Pills + Search + Filters + Sort -->
+        <StackPanel Grid.Row="1" Margin="0,0,0,10">
+            <Border Background="{DynamicResource ControlPressedBrush}" CornerRadius="8" Padding="3.5"
+                    HorizontalAlignment="Left" Margin="0,0,0,10">
+                <StackPanel Orientation="Horizontal">
+                    <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="HistoryCategory" Padding="12,5"
+                                 IsChecked="{Binding IsFilterAll, Mode=OneWay}"
+                                 Command="{Binding SelectCategoryFilterCommand}" CommandParameter="all"
+                                 Content="{DynamicResource History_FilterAll}" />
+                    <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="HistoryCategory" Padding="12,5" Margin="3,0,0,0"
+                                 IsChecked="{Binding IsFilterVideo, Mode=OneWay}"
+                                 Command="{Binding SelectCategoryFilterCommand}" CommandParameter="video"
+                                 Content="{DynamicResource Category_Video}" />
+                    <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="HistoryCategory" Padding="12,5" Margin="3,0,0,0"
+                                 IsChecked="{Binding IsFilterAudio, Mode=OneWay}"
+                                 Command="{Binding SelectCategoryFilterCommand}" CommandParameter="audio"
+                                 Content="{DynamicResource Category_Audio}" />
+                    <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="HistoryCategory" Padding="12,5" Margin="3,0,0,0"
+                                 IsChecked="{Binding IsFilterImage, Mode=OneWay}"
+                                 Command="{Binding SelectCategoryFilterCommand}" CommandParameter="image"
+                                 Content="{DynamicResource Category_Image}" />
+                    <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="HistoryCategory" Padding="12,5" Margin="3,0,0,0"
+                                 IsChecked="{Binding IsFilterConversions, Mode=OneWay}"
+                                 Command="{Binding SelectCategoryFilterCommand}" CommandParameter="conversions"
+                                 Content="{DynamicResource History_FilterConversions}" />
+                </StackPanel>
+            </Border>
 
-            <ComboBox Width="162" Margin="0,0,8,8"
-                      ItemsSource="{Binding PlatformOptions}" SelectedItem="{Binding SelectedPlatform}"
-                      DisplayMemberPath="Label" />
+            <WrapPanel VerticalAlignment="Center">
+                <TextBox x:Name="SearchBox" Width="220" MinHeight="34" Margin="0,0,8,8"
+                         Text="{Binding SearchQuery, UpdateSourceTrigger=PropertyChanged}"
+                         Tag="{DynamicResource History_SearchPlaceholder}"
+                         AutomationProperties.Name="{DynamicResource History_SearchPlaceholder}" />
 
-            <ComboBox Width="136" Margin="0,0,8,8"
-                      ItemsSource="{Binding FormatOptions}" SelectedItem="{Binding SelectedFormat}"
-                      DisplayMemberPath="Label" />
+                <ComboBox Width="162" Margin="0,0,8,8"
+                          ItemsSource="{Binding PlatformOptions}" SelectedItem="{Binding SelectedPlatform}"
+                          DisplayMemberPath="Label" />
 
-            <ComboBox Width="146" Margin="0,0,0,8"
-                      ItemsSource="{Binding SortOptions}" SelectedItem="{Binding SelectedSort}"
-                      DisplayMemberPath="Label" />
-        </WrapPanel>
+                <ComboBox Width="136" Margin="0,0,8,8"
+                          ItemsSource="{Binding FormatOptions}" SelectedItem="{Binding SelectedFormat}"
+                          DisplayMemberPath="Label" />
+
+                <ComboBox Width="146" Margin="0,0,0,8"
+                          ItemsSource="{Binding SortOptions}" SelectedItem="{Binding SelectedSort}"
+                          DisplayMemberPath="Label" />
+            </WrapPanel>
+        </StackPanel>
 
         <!-- Contextual Multi-Selection Action Bar -->
         <Border Grid.Row="2" Margin="0,0,0,12" Padding="12,8" CornerRadius="8"
@@ -245,6 +273,7 @@
                                 <Button Style="{StaticResource GhostButton}"
                                         Command="{Binding DataContext.RedownloadCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                         CommandParameter="{Binding}"
+                                        Visibility="{Binding HasRedownloadUrl, Converter={StaticResource BoolToVis}}"
                                         ToolTip="{DynamicResource Action_DownloadAgain}">
                                     <TextBlock Text="&#xE896;" Style="{StaticResource GlyphIcon}" FontSize="13" />
                                 </Button>

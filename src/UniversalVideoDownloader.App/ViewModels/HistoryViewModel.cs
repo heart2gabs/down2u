@@ -5,6 +5,7 @@ using System.Windows;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using UniversalVideoDownloader.App.Services;
+using UniversalVideoDownloader.Core.Enums;
 using UniversalVideoDownloader.Core.Interfaces;
 using UniversalVideoDownloader.Core.Models;
 using UniversalVideoDownloader.Core.Services;
@@ -21,11 +22,15 @@ public sealed class HistoryItemViewModel : IDraggableFileItem
     public string PlatformName => Model.PlatformName;
     public string Url => Model.Url;
     public string FilePath => Model.FilePath;
-    public string? ThumbnailPath => Model.ThumbnailPath;
+    public string? ThumbnailPath => !string.IsNullOrWhiteSpace(Model.ThumbnailPath)
+        ? Model.ThumbnailPath
+        : (FileExists && LocalMediaConverterService.IsSupportedImageFile(Model.FilePath) ? Model.FilePath : null);
     public string Format => string.IsNullOrWhiteSpace(Model.Format) ? "—" : Model.Format;
     public string Resolution => string.IsNullOrWhiteSpace(Model.Resolution) ? "—" : Model.Resolution;
     public string SizeText => ByteFormatter.FormatBytes(Model.FileSizeBytes);
     public string DateText => Model.DownloadedAtUtc.ToLocalTime().ToString("dd/MM/yyyy HH:mm");
+    public bool IsConversion => Model.OperationType == HistoryOperationType.Conversion;
+    public bool HasRedownloadUrl => !string.IsNullOrWhiteSpace(Model.Url);
     public bool FileExists { get; }
     public bool CanDragOut => FileExists;
     public bool CanSendToConverter => FileExists && LocalMediaConverterService.IsSupportedMediaFile(FilePath);
@@ -64,6 +69,7 @@ public sealed partial class HistoryViewModel : ObservableObject
     public ObservableCollection<FilterOption> SortOptions { get; } = [];
 
     [ObservableProperty] private string _searchQuery = string.Empty;
+    [ObservableProperty] private string _selectedCategoryFilter = "all";
     [ObservableProperty] private FilterOption? _selectedPlatform;
     [ObservableProperty] private FilterOption? _selectedFormat;
     [ObservableProperty] private FilterOption? _selectedSort;
@@ -71,6 +77,12 @@ public sealed partial class HistoryViewModel : ObservableObject
     [ObservableProperty] private int _selectedCount;
     [ObservableProperty] private string _summaryText = string.Empty;
     [ObservableProperty] private string _selectionBadgeText = string.Empty;
+
+    public bool IsFilterAll => SelectedCategoryFilter == "all";
+    public bool IsFilterVideo => SelectedCategoryFilter == "video";
+    public bool IsFilterAudio => SelectedCategoryFilter == "audio";
+    public bool IsFilterImage => SelectedCategoryFilter == "image";
+    public bool IsFilterConversions => SelectedCategoryFilter == "conversions";
 
     public bool HasEntries => !IsEmpty;
     public bool HasSelection => SelectedCount > 0;
@@ -138,7 +150,7 @@ public sealed partial class HistoryViewModel : ObservableObject
 
             FormatOptions.Clear();
             FormatOptions.Add(new("all", loc["History_AllFormats"]));
-            foreach (var fmt in new[] { "MP4", "MKV", "WEBM", "MOV", "AVI", "MP3", "M4A", "FLAC", "WAV", "OPUS", "JPG", "PNG", "GIF" })
+            foreach (var fmt in new[] { "MP4", "MKV", "WEBM", "MOV", "AVI", "MP3", "M4A", "FLAC", "WAV", "OPUS", "JPG", "PNG", "WEBP", "AVIF", "HEIC", "GIF", "BMP", "TIFF", "ICO" })
                 FormatOptions.Add(new(fmt, fmt));
 
             SortOptions.Clear();
@@ -175,6 +187,24 @@ public sealed partial class HistoryViewModel : ObservableObject
             _ = RefreshAsync();
     }
 
+    partial void OnSelectedCategoryFilterChanged(string value)
+    {
+        OnPropertyChanged(nameof(IsFilterAll));
+        OnPropertyChanged(nameof(IsFilterVideo));
+        OnPropertyChanged(nameof(IsFilterAudio));
+        OnPropertyChanged(nameof(IsFilterImage));
+        OnPropertyChanged(nameof(IsFilterConversions));
+        if (!_suppressFilterRefresh)
+            _ = RefreshAsync();
+    }
+
+    [RelayCommand]
+    private void SelectCategoryFilter(string filter)
+    {
+        if (!string.IsNullOrWhiteSpace(filter))
+            SelectedCategoryFilter = filter.Trim().ToLowerInvariant();
+    }
+
     partial void OnSelectedSortChanged(FilterOption? value)
     {
         if (!_suppressFilterRefresh)
@@ -205,10 +235,23 @@ public sealed partial class HistoryViewModel : ObservableObject
             var fmt = SelectedFormat?.Value;
             var sort = SelectedSort?.Value ?? "date_desc";
 
-            var rows = await _historyRepo.QueryAsync(
+            MediaKind? filterKind = SelectedCategoryFilter switch
+            {
+                "video" => MediaKind.Video,
+                "audio" => MediaKind.Audio,
+                "image" => MediaKind.Image,
+                _ => null
+            };
+            HistoryOperationType? filterOp = SelectedCategoryFilter == "conversions"
+                ? HistoryOperationType.Conversion
+                : null;
+
+            var rows = await _historyRepo.QueryFilteredAsync(
                 search: search,
                 platformId: plat,
                 format: fmt,
+                mediaKind: filterKind,
+                operationType: filterOp,
                 sortBy: sort,
                 cancellationToken: ct).ConfigureAwait(false);
 
@@ -419,6 +462,32 @@ public sealed partial class HistoryViewModel : ObservableObject
         {
             var txt = HistoryExporter.ExportToUrlList(Entries.Select(e => e.Model));
             await File.WriteAllTextAsync(dest, txt, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            TransientNoticeRequested?.Invoke(this, (loc.Format("History_ExportSuccess", Path.GetFileName(dest)), false));
+        }
+        catch
+        {
+            TransientNoticeRequested?.Invoke(this, (loc["Error_PermissionDenied"], true));
+        }
+    }
+
+    [RelayCommand]
+    private async Task ExportJsonAsync()
+    {
+        if (Entries.Count == 0)
+            return;
+
+        var loc = LocalizationService.Instance;
+        var dest = _shell.PickSaveFile(
+            loc["History_ExportJson"],
+            $"down2u-history-{DateTime.Now:yyyy-MM-dd}.json",
+            "JSON (*.json)|*.json");
+        if (string.IsNullOrWhiteSpace(dest))
+            return;
+
+        try
+        {
+            var json = HistoryExporter.ExportToJson(Entries.Select(e => e.Model));
+            await File.WriteAllTextAsync(dest, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
             TransientNoticeRequested?.Invoke(this, (loc.Format("History_ExportSuccess", Path.GetFileName(dest)), false));
         }
         catch

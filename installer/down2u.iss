@@ -2,7 +2,7 @@
 ; Per-user installation (no admin privileges required), multi-language (pt-BR, en-US, es-ES)
 
 #define MyAppName "down2u"
-#define MyAppVersion "2.0.5"
+#define MyAppVersion "2.1.0"
 #define MyAppPublisher "down2u"
 #define MyAppExeName "down2u.exe"
 
@@ -68,6 +68,16 @@ Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flac\shell\down2uC
 Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ogg\shell\down2uConvert"; Flags: uninsdeletekey dontcreatekey
 Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.opus\shell\down2uConvert"; Flags: uninsdeletekey dontcreatekey
 Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wma\shell\down2uConvert"; Flags: uninsdeletekey dontcreatekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpg\shell\down2uConvert"; Flags: uninsdeletekey dontcreatekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpeg\shell\down2uConvert"; Flags: uninsdeletekey dontcreatekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.png\shell\down2uConvert"; Flags: uninsdeletekey dontcreatekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webp\shell\down2uConvert"; Flags: uninsdeletekey dontcreatekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avif\shell\down2uConvert"; Flags: uninsdeletekey dontcreatekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heic\shell\down2uConvert"; Flags: uninsdeletekey dontcreatekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bmp\shell\down2uConvert"; Flags: uninsdeletekey dontcreatekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tiff\shell\down2uConvert"; Flags: uninsdeletekey dontcreatekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ico\shell\down2uConvert"; Flags: uninsdeletekey dontcreatekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.gif\shell\down2uConvert"; Flags: uninsdeletekey dontcreatekey
 
 [Icons]
 Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\{#MyAppExeName}"

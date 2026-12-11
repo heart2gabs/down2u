@@ -73,6 +73,10 @@ public partial class HistoryView : UserControl
         csvItem.Click += (_, _) => vm.ExportCsvCommand.Execute(null);
         menu.Items.Add(csvItem);
 
+        var jsonItem = new MenuItem { Header = loc["History_ExportJson"] };
+        jsonItem.Click += (_, _) => vm.ExportJsonCommand.Execute(null);
+        menu.Items.Add(jsonItem);
+
         var txtItem = new MenuItem { Header = loc["History_ExportTxt"] };
         txtItem.Click += (_, _) => vm.ExportUrlsTxtCommand.Execute(null);
         menu.Items.Add(txtItem);

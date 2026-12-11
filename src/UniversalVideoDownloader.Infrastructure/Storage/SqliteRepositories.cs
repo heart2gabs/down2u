@@ -74,7 +74,10 @@ public sealed class SqliteHistoryRepository : IHistoryRepository
                 Format TEXT NOT NULL DEFAULT '',
                 Resolution TEXT NOT NULL DEFAULT '',
                 DurationSeconds INTEGER,
-                DownloadedAtUtc TEXT NOT NULL
+                DownloadedAtUtc TEXT NOT NULL,
+                MediaKind TEXT NOT NULL DEFAULT 'Video',
+                OperationType TEXT NOT NULL DEFAULT 'Download',
+                CollectionGroupId TEXT
             );
             CREATE INDEX IF NOT EXISTS IX_DownloadHistory_Date ON DownloadHistory(DownloadedAtUtc DESC);
             CREATE INDEX IF NOT EXISTS IX_DownloadHistory_Platform ON DownloadHistory(PlatformId);
@@ -82,7 +85,7 @@ public sealed class SqliteHistoryRepository : IHistoryRepository
             """;
         await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
 
-        // Safe idempotent migration for v1.x databases missing MediaId / NormalizedUrl columns
+        // Safe idempotent migrations for v1.x / v2.0.x databases
         var columns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         await using (var infoCmd = conn.CreateCommand())
         {
@@ -106,6 +109,44 @@ public sealed class SqliteHistoryRepository : IHistoryRepository
             await alter.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
 
+        var migratedMediaKind = false;
+        if (!columns.Contains("MediaKind"))
+        {
+            await using var alter = conn.CreateCommand();
+            alter.CommandText = "ALTER TABLE DownloadHistory ADD COLUMN MediaKind TEXT NOT NULL DEFAULT 'Video';";
+            await alter.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            migratedMediaKind = true;
+        }
+
+        if (!columns.Contains("OperationType"))
+        {
+            await using var alter = conn.CreateCommand();
+            alter.CommandText = "ALTER TABLE DownloadHistory ADD COLUMN OperationType TEXT NOT NULL DEFAULT 'Download';";
+            await alter.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        if (!columns.Contains("CollectionGroupId"))
+        {
+            await using var alter = conn.CreateCommand();
+            alter.CommandText = "ALTER TABLE DownloadHistory ADD COLUMN CollectionGroupId TEXT;";
+            await alter.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        if (migratedMediaKind)
+        {
+            await using var backfill = conn.CreateCommand();
+            backfill.CommandText = """
+                UPDATE DownloadHistory
+                SET MediaKind = 'Audio'
+                WHERE UPPER(Format) IN ('MP3', 'FLAC', 'WAV', 'M4A', 'AAC', 'OGG', 'OPUS', 'WMA', 'AIFF', 'ALAC');
+
+                UPDATE DownloadHistory
+                SET MediaKind = 'Image'
+                WHERE UPPER(Format) IN ('JPG', 'JPEG', 'PNG', 'GIF', 'WEBP', 'AVIF', 'HEIC', 'HEIF', 'BMP', 'TIFF', 'TIF', 'ICO');
+                """;
+            await backfill.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+
         await using var idxCmd = conn.CreateCommand();
         idxCmd.CommandText = """
             CREATE INDEX IF NOT EXISTS IX_DownloadHistory_MediaId ON DownloadHistory(PlatformId, MediaId);
@@ -114,6 +155,9 @@ public sealed class SqliteHistoryRepository : IHistoryRepository
             CREATE INDEX IF NOT EXISTS IX_DownloadHistory_NormUrl_NC ON DownloadHistory(NormalizedUrl COLLATE NOCASE);
             CREATE INDEX IF NOT EXISTS IX_DownloadHistory_MediaId_NC ON DownloadHistory(PlatformId COLLATE NOCASE, MediaId COLLATE NOCASE);
             CREATE INDEX IF NOT EXISTS IX_DownloadHistory_MediaIdOnly_NC ON DownloadHistory(MediaId COLLATE NOCASE);
+            CREATE INDEX IF NOT EXISTS IX_DownloadHistory_MediaKind ON DownloadHistory(MediaKind);
+            CREATE INDEX IF NOT EXISTS IX_DownloadHistory_OperationType ON DownloadHistory(OperationType);
+            CREATE INDEX IF NOT EXISTS IX_DownloadHistory_CollectionGroup ON DownloadHistory(CollectionGroupId);
             """;
         await idxCmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
@@ -126,9 +170,9 @@ public sealed class SqliteHistoryRepository : IHistoryRepository
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = """
             INSERT OR REPLACE INTO DownloadHistory
-            (Id, Url, MediaId, NormalizedUrl, Title, Author, PlatformId, PlatformName, ThumbnailPath, FilePath, FileSizeBytes, Format, Resolution, DurationSeconds, DownloadedAtUtc)
+            (Id, Url, MediaId, NormalizedUrl, Title, Author, PlatformId, PlatformName, ThumbnailPath, FilePath, FileSizeBytes, Format, Resolution, DurationSeconds, DownloadedAtUtc, MediaKind, OperationType, CollectionGroupId)
             VALUES
-            ($id, $url, $mediaId, $normUrl, $title, $author, $platformId, $platformName, $thumb, $filePath, $size, $format, $res, $dur, $date);
+            ($id, $url, $mediaId, $normUrl, $title, $author, $platformId, $platformName, $thumb, $filePath, $size, $format, $res, $dur, $date, $mediaKind, $opType, $groupId);
             """;
         cmd.Parameters.AddWithValue("$id", entry.Id);
         cmd.Parameters.AddWithValue("$url", entry.Url);
@@ -145,13 +189,27 @@ public sealed class SqliteHistoryRepository : IHistoryRepository
         cmd.Parameters.AddWithValue("$res", entry.Resolution);
         cmd.Parameters.AddWithValue("$dur", (object?)entry.DurationSeconds ?? DBNull.Value);
         cmd.Parameters.AddWithValue("$date", entry.DownloadedAtUtc.ToString("O", CultureInfo.InvariantCulture));
+        cmd.Parameters.AddWithValue("$mediaKind", entry.MediaKind.ToString());
+        cmd.Parameters.AddWithValue("$opType", entry.OperationType.ToString());
+        cmd.Parameters.AddWithValue("$groupId", (object?)entry.CollectionGroupId ?? DBNull.Value);
         await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    public async Task<IReadOnlyList<HistoryEntry>> QueryAsync(
+    public Task<IReadOnlyList<HistoryEntry>> QueryAsync(
         string? search = null,
         string? platformId = null,
         string? format = null,
+        string sortBy = "date_desc",
+        int limit = 500,
+        CancellationToken cancellationToken = default) =>
+        QueryFilteredAsync(search, platformId, format, mediaKind: null, operationType: null, sortBy, limit, cancellationToken);
+
+    public async Task<IReadOnlyList<HistoryEntry>> QueryFilteredAsync(
+        string? search = null,
+        string? platformId = null,
+        string? format = null,
+        MediaKind? mediaKind = null,
+        HistoryOperationType? operationType = null,
         string sortBy = "date_desc",
         int limit = 500,
         CancellationToken cancellationToken = default)
@@ -179,6 +237,25 @@ public sealed class SqliteHistoryRepository : IHistoryRepository
             cmd.Parameters.AddWithValue("$format", format);
         }
 
+        if (mediaKind.HasValue)
+        {
+            if (mediaKind.Value == MediaKind.Image)
+            {
+                clauses.Add("MediaKind IN ('Image', 'Gif')");
+            }
+            else
+            {
+                clauses.Add("MediaKind = $mediaKind");
+                cmd.Parameters.AddWithValue("$mediaKind", mediaKind.Value.ToString());
+            }
+        }
+
+        if (operationType.HasValue)
+        {
+            clauses.Add("OperationType = $opType");
+            cmd.Parameters.AddWithValue("$opType", operationType.Value.ToString());
+        }
+
         var where = clauses.Count > 0 ? "WHERE " + string.Join(" AND ", clauses) : string.Empty;
         var orderBy = sortBy switch
         {
@@ -189,7 +266,7 @@ public sealed class SqliteHistoryRepository : IHistoryRepository
         };
 
         cmd.CommandText = $"""
-            SELECT Id, Url, MediaId, Title, Author, PlatformId, PlatformName, ThumbnailPath, FilePath, FileSizeBytes, Format, Resolution, DurationSeconds, DownloadedAtUtc
+            SELECT Id, Url, MediaId, Title, Author, PlatformId, PlatformName, ThumbnailPath, FilePath, FileSizeBytes, Format, Resolution, DurationSeconds, DownloadedAtUtc, MediaKind, OperationType, CollectionGroupId
             FROM DownloadHistory
             {where}
             ORDER BY {orderBy}
@@ -288,9 +365,10 @@ public sealed class SqliteHistoryRepository : IHistoryRepository
                 return null;
 
             cmd.CommandText = $"""
-                SELECT Id, Url, MediaId, Title, Author, PlatformId, PlatformName, ThumbnailPath, FilePath, FileSizeBytes, Format, Resolution, DurationSeconds, DownloadedAtUtc
+                SELECT Id, Url, MediaId, Title, Author, PlatformId, PlatformName, ThumbnailPath, FilePath, FileSizeBytes, Format, Resolution, DurationSeconds, DownloadedAtUtc, MediaKind, OperationType, CollectionGroupId
                 FROM DownloadHistory
                 WHERE ({string.Join(" OR ", predicates)})
+                  AND OperationType = 'Download'
                   AND Resolution NOT IN ('Thumbnail', 'Subtitles')
                 ORDER BY DownloadedAtUtc DESC
                 LIMIT 1;
@@ -306,9 +384,9 @@ public sealed class SqliteHistoryRepository : IHistoryRepository
         {
             await using var legacyCmd = conn.CreateCommand();
             legacyCmd.CommandText = """
-                SELECT Id, Url, MediaId, Title, Author, PlatformId, PlatformName, ThumbnailPath, FilePath, FileSizeBytes, Format, Resolution, DurationSeconds, DownloadedAtUtc
+                SELECT Id, Url, MediaId, Title, Author, PlatformId, PlatformName, ThumbnailPath, FilePath, FileSizeBytes, Format, Resolution, DurationSeconds, DownloadedAtUtc, MediaKind, OperationType, CollectionGroupId
                 FROM DownloadHistory
-                WHERE MediaId IS NULL AND Url LIKE $likePattern ESCAPE '\' AND Resolution NOT IN ('Thumbnail', 'Subtitles')
+                WHERE MediaId IS NULL AND OperationType = 'Download' AND Url LIKE $likePattern ESCAPE '\' AND Resolution NOT IN ('Thumbnail', 'Subtitles')
                 ORDER BY DownloadedAtUtc DESC
                 LIMIT 10;
                 """;
@@ -335,25 +413,38 @@ public sealed class SqliteHistoryRepository : IHistoryRepository
              .Replace("%", @"\%", StringComparison.Ordinal)
              .Replace("_", @"\_", StringComparison.Ordinal);
 
-    private static HistoryEntry ReadHistoryEntry(SqliteDataReader reader) => new()
+    private static HistoryEntry ReadHistoryEntry(SqliteDataReader reader)
     {
-        Id = reader.GetString(0),
-        Url = reader.GetString(1),
-        MediaId = reader.IsDBNull(2) ? null : reader.GetString(2),
-        Title = reader.GetString(3),
-        Author = reader.GetString(4),
-        PlatformId = reader.GetString(5),
-        PlatformName = reader.GetString(6),
-        ThumbnailPath = reader.IsDBNull(7) ? null : reader.GetString(7),
-        FilePath = reader.GetString(8),
-        FileSizeBytes = reader.GetInt64(9),
-        Format = reader.GetString(10),
-        Resolution = reader.GetString(11),
-        DurationSeconds = reader.IsDBNull(12) ? null : reader.GetInt32(12),
-        DownloadedAtUtc = DateTime.TryParse(reader.GetString(13), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var dt)
-            ? dt
-            : DateTime.UtcNow
-    };
+        var mediaKind = Enum.TryParse<MediaKind>(reader.IsDBNull(14) ? "Video" : reader.GetString(14), ignoreCase: true, out var mk)
+            ? mk
+            : MediaKind.Video;
+        var opType = Enum.TryParse<HistoryOperationType>(reader.IsDBNull(15) ? "Download" : reader.GetString(15), ignoreCase: true, out var ot)
+            ? ot
+            : HistoryOperationType.Download;
+
+        return new HistoryEntry
+        {
+            Id = reader.GetString(0),
+            Url = reader.GetString(1),
+            MediaId = reader.IsDBNull(2) ? null : reader.GetString(2),
+            Title = reader.GetString(3),
+            Author = reader.GetString(4),
+            PlatformId = reader.GetString(5),
+            PlatformName = reader.GetString(6),
+            ThumbnailPath = reader.IsDBNull(7) ? null : reader.GetString(7),
+            FilePath = reader.GetString(8),
+            FileSizeBytes = reader.GetInt64(9),
+            Format = reader.GetString(10),
+            Resolution = reader.GetString(11),
+            DurationSeconds = reader.IsDBNull(12) ? null : reader.GetInt32(12),
+            DownloadedAtUtc = DateTime.TryParse(reader.GetString(13), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var dt)
+                ? dt
+                : DateTime.UtcNow,
+            MediaKind = mediaKind,
+            OperationType = opType,
+            CollectionGroupId = reader.IsDBNull(16) ? null : reader.GetString(16)
+        };
+    }
 
     public async Task DeleteAsync(string id, CancellationToken cancellationToken = default)
     {
@@ -446,12 +537,14 @@ public sealed class SqliteDownloadQueueRepository : IDownloadQueueRepository
                 CreatedAtUtc TEXT NOT NULL,
                 UpdatedAtUtc TEXT NOT NULL,
                 CompletedAtUtc TEXT,
-                RequestJson TEXT NOT NULL
+                RequestJson TEXT NOT NULL,
+                MediaKind TEXT NOT NULL DEFAULT 'Video',
+                CollectionGroupId TEXT
             );
             """;
         await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
 
-        // Safe idempotent migration for pre-v2.0.5 databases missing Priority column
+        // Safe idempotent migrations for pre-v2.0.5 / v2.0.x databases
         var columns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         await using (var infoCmd = conn.CreateCommand())
         {
@@ -467,6 +560,20 @@ public sealed class SqliteDownloadQueueRepository : IDownloadQueueRepository
             alter.CommandText = "ALTER TABLE DownloadQueue ADD COLUMN Priority INTEGER NOT NULL DEFAULT 0;";
             await alter.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
+
+        if (!columns.Contains("MediaKind"))
+        {
+            await using var alter = conn.CreateCommand();
+            alter.CommandText = "ALTER TABLE DownloadQueue ADD COLUMN MediaKind TEXT NOT NULL DEFAULT 'Video';";
+            await alter.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        if (!columns.Contains("CollectionGroupId"))
+        {
+            await using var alter = conn.CreateCommand();
+            alter.CommandText = "ALTER TABLE DownloadQueue ADD COLUMN CollectionGroupId TEXT;";
+            await alter.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
     }
 
     public async Task UpsertAsync(DownloadJob job, CancellationToken cancellationToken = default)
@@ -477,11 +584,11 @@ public sealed class SqliteDownloadQueueRepository : IDownloadQueueRepository
             INSERT INTO DownloadQueue
             (Id, Url, Title, Author, PlatformId, PlatformName, ThumbnailUrl, LocalThumbnailPath, FileName, OutputFilePath,
              QualityLabel, FormatLabel, CodecLabel, Status, ProgressPercent, DownloadedBytes, TotalBytes, RequiresConversion,
-             ErrorKind, ErrorMessage, ErrorTechnicalDetails, RetryCount, Priority, CreatedAtUtc, UpdatedAtUtc, CompletedAtUtc, RequestJson)
+             ErrorKind, ErrorMessage, ErrorTechnicalDetails, RetryCount, Priority, CreatedAtUtc, UpdatedAtUtc, CompletedAtUtc, RequestJson, MediaKind, CollectionGroupId)
             VALUES
             ($id, $url, $title, $author, $pid, $pname, $turl, $tlocal, $fname, $opath,
              $qlabel, $flabel, $clabel, $status, $prog, $dlbytes, $totbytes, $reqconv,
-             $ekind, $emsg, $etech, $retries, $priority, $created, $updated, $completed, $reqjson)
+             $ekind, $emsg, $etech, $retries, $priority, $created, $updated, $completed, $reqjson, $mediaKind, $groupId)
             ON CONFLICT(Id) DO UPDATE SET
                 Url = excluded.Url,
                 Title = excluded.Title,
@@ -507,7 +614,9 @@ public sealed class SqliteDownloadQueueRepository : IDownloadQueueRepository
                 Priority = excluded.Priority,
                 UpdatedAtUtc = excluded.UpdatedAtUtc,
                 CompletedAtUtc = excluded.CompletedAtUtc,
-                RequestJson = excluded.RequestJson;
+                RequestJson = excluded.RequestJson,
+                MediaKind = excluded.MediaKind,
+                CollectionGroupId = excluded.CollectionGroupId;
             """;
 
         cmd.Parameters.AddWithValue("$id", job.Id);
@@ -537,6 +646,8 @@ public sealed class SqliteDownloadQueueRepository : IDownloadQueueRepository
         cmd.Parameters.AddWithValue("$updated", job.UpdatedAtUtc.ToString("O", CultureInfo.InvariantCulture));
         cmd.Parameters.AddWithValue("$completed", job.CompletedAtUtc.HasValue ? job.CompletedAtUtc.Value.ToString("O", CultureInfo.InvariantCulture) : DBNull.Value);
         cmd.Parameters.AddWithValue("$reqjson", job.RequestJson);
+        cmd.Parameters.AddWithValue("$mediaKind", job.MediaKind.ToString());
+        cmd.Parameters.AddWithValue("$groupId", (object?)job.CollectionGroupId ?? DBNull.Value);
 
         await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
@@ -548,7 +659,7 @@ public sealed class SqliteDownloadQueueRepository : IDownloadQueueRepository
         cmd.CommandText = """
             SELECT Id, Url, Title, Author, PlatformId, PlatformName, ThumbnailUrl, LocalThumbnailPath, FileName, OutputFilePath,
                    QualityLabel, FormatLabel, CodecLabel, Status, ProgressPercent, DownloadedBytes, TotalBytes, RequiresConversion,
-                   ErrorKind, ErrorMessage, ErrorTechnicalDetails, RetryCount, Priority, CreatedAtUtc, UpdatedAtUtc, CompletedAtUtc, RequestJson
+                   ErrorKind, ErrorMessage, ErrorTechnicalDetails, RetryCount, Priority, CreatedAtUtc, UpdatedAtUtc, CompletedAtUtc, RequestJson, MediaKind, CollectionGroupId
             FROM DownloadQueue
             ORDER BY Priority DESC, CreatedAtUtc DESC;
             """;
@@ -559,6 +670,9 @@ public sealed class SqliteDownloadQueueRepository : IDownloadQueueRepository
         {
             _ = Enum.TryParse<DownloadStatus>(reader.GetString(13), out var status);
             _ = Enum.TryParse<DownloadErrorKind>(reader.GetString(18), out var errorKind);
+            var mediaKind = Enum.TryParse<MediaKind>(reader.IsDBNull(27) ? "Video" : reader.GetString(27), ignoreCase: true, out var mk)
+                ? mk
+                : MediaKind.Video;
 
             list.Add(new DownloadJob
             {
@@ -588,7 +702,9 @@ public sealed class SqliteDownloadQueueRepository : IDownloadQueueRepository
                 CreatedAtUtc = ParseDate(reader.GetString(23)),
                 UpdatedAtUtc = ParseDate(reader.GetString(24)),
                 CompletedAtUtc = reader.IsDBNull(25) ? null : ParseDate(reader.GetString(25)),
-                RequestJson = reader.GetString(26)
+                RequestJson = reader.GetString(26),
+                MediaKind = mediaKind,
+                CollectionGroupId = reader.IsDBNull(28) ? null : reader.GetString(28)
             });
         }
 

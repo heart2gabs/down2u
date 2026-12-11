@@ -85,6 +85,24 @@ public static class MediaInspectorFormatter
         var sb = new StringBuilder();
         sb.AppendLine($"File: {probe.FileName}");
         sb.AppendLine($"Size: {ByteFormatter.FormatBytes(probe.FileSizeBytes)}");
+
+        if (probe.IsImage)
+        {
+            if (!string.IsNullOrWhiteSpace(probe.ImageFormatName))
+                sb.AppendLine($"Format: {probe.ImageFormatName}");
+            if (probe.Width is > 0 && probe.Height is > 0)
+                sb.AppendLine($"Dimensions: {probe.Width}x{probe.Height}");
+            if (probe.ColorDepth is > 0)
+                sb.AppendLine($"Color Depth: {probe.ColorDepth}-bit");
+            if (probe.HasAlpha.HasValue)
+                sb.AppendLine($"Alpha Channel: {(probe.HasAlpha.Value ? "Yes" : "No")}");
+            if (probe.FrameCount is > 1)
+                sb.AppendLine($"Frames: {probe.FrameCount.Value}");
+            if (probe.HasExif.HasValue)
+                sb.AppendLine($"Metadata (EXIF/XMP/IPTC): {(probe.HasExif.Value ? "Present" : "None")}");
+            return sb.ToString().TrimEnd();
+        }
+
         if (probe.DurationSeconds > 0)
             sb.AppendLine($"Duration: {ByteFormatter.FormatDuration(TimeSpan.FromSeconds(probe.DurationSeconds))}");
         if (!string.IsNullOrWhiteSpace(probe.ContainerFormat))

@@ -16,6 +16,8 @@ public sealed class DependencyManager : IDependencyManager
 {
     private const string YtDlpLatestReleaseApi = "https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest";
     private const string FfmpegLatestReleaseApi = "https://api.github.com/repos/yt-dlp/FFmpeg-Builds/releases/latest";
+    private const string GalleryDlLatestReleaseApi = "https://codeberg.org/api/v1/repos/mikf/gallery-dl/releases/latest";
+    private const string GalleryDlGitHubFallbackApi = "https://api.github.com/repos/mikf/gallery-dl/releases/latest";
     private const long MaxExtractedBinaryBytes = 512L * 1024 * 1024; // 512 MB zip-bomb ceiling
     private const long IntegrityCacheMinBytes = 1024L * 1024; // Only cache hashes for binaries >= 1 MB
     private static readonly TimeSpan MetadataRequestTimeout = TimeSpan.FromSeconds(30);
@@ -76,7 +78,8 @@ public sealed class DependencyManager : IDependencyManager
     {
         if (!exeName.Equals("yt-dlp.exe", StringComparison.OrdinalIgnoreCase) &&
             !exeName.Equals("ffmpeg.exe", StringComparison.OrdinalIgnoreCase) &&
-            !exeName.Equals("ffprobe.exe", StringComparison.OrdinalIgnoreCase))
+            !exeName.Equals("ffprobe.exe", StringComparison.OrdinalIgnoreCase) &&
+            !exeName.Equals("gallery-dl.exe", StringComparison.OrdinalIgnoreCase))
         {
             throw new ArgumentException("Unexpected dependency name.", nameof(exeName));
         }
@@ -112,15 +115,18 @@ public sealed class DependencyManager : IDependencyManager
         var ytDlpPath = ResolveToolPath("yt-dlp.exe");
         var ffmpegPath = ResolveToolPath("ffmpeg.exe");
         var ffprobePath = ResolveToolPath("ffprobe.exe");
+        var galleryDlPath = ResolveToolPath("gallery-dl.exe");
 
         var ytIntegrity = HasRecordedIntegrity(ytDlpPath);
         var ffIntegrity = HasRecordedIntegrity(ffmpegPath) && HasRecordedIntegrity(ffprobePath);
+        var gdlIntegrity = HasRecordedIntegrity(galleryDlPath);
 
         var ytVersionTask = ytIntegrity ? QueryYtDlpVersionAsync(ytDlpPath, cancellationToken) : Task.FromResult<string?>(null);
         var ffVersionTask = ffIntegrity ? QueryFfmpegVersionAsync(ffmpegPath, cancellationToken) : Task.FromResult<string?>(null);
         var fpVersionTask = ffIntegrity ? QueryFfmpegVersionAsync(ffprobePath, cancellationToken) : Task.FromResult<string?>(null);
+        var gdlVersionTask = gdlIntegrity ? QueryGalleryDlVersionAsync(galleryDlPath, cancellationToken) : Task.FromResult<string?>(null);
 
-        await Task.WhenAll(ytVersionTask, ffVersionTask, fpVersionTask).ConfigureAwait(false);
+        await Task.WhenAll(ytVersionTask, ffVersionTask, fpVersionTask, gdlVersionTask).ConfigureAwait(false);
 
         return new DependencyStatus(
             YtDlpPath: ytDlpPath,
@@ -132,30 +138,56 @@ public sealed class DependencyManager : IDependencyManager
             IsYtDlpReady: ytIntegrity && !string.IsNullOrWhiteSpace(ytVersionTask.Result),
             IsFfmpegReady: ffIntegrity &&
                            !string.IsNullOrWhiteSpace(ffVersionTask.Result) &&
-                           !string.IsNullOrWhiteSpace(fpVersionTask.Result));
+                           !string.IsNullOrWhiteSpace(fpVersionTask.Result),
+            GalleryDlPath: galleryDlPath,
+            GalleryDlVersion: gdlVersionTask.Result,
+            IsGalleryDlReady: gdlIntegrity && !string.IsNullOrWhiteSpace(gdlVersionTask.Result));
     }
 
     public async Task<DependencyStatus> CheckForUpdatesAsync(CancellationToken cancellationToken = default)
     {
         var status = await GetStatusAsync(cancellationToken).ConfigureAwait(false);
+        string? latestYtTag = null;
+        var ytUpdateAvailable = false;
+        string? latestGdlTag = null;
+        var gdlUpdateAvailable = false;
+
         try
         {
             using var doc = await FetchReleaseJsonAsync(YtDlpLatestReleaseApi, cancellationToken).ConfigureAwait(false);
-            var latestTag = doc.RootElement.TryGetProperty("tag_name", out var tagEl) ? tagEl.GetString() : null;
-            var updateAvailable = !string.IsNullOrWhiteSpace(latestTag) &&
-                                  !string.Equals(latestTag.Trim(), status.YtDlpVersion?.Trim(), StringComparison.OrdinalIgnoreCase);
-
-            return status with
-            {
-                LatestYtDlpVersion = latestTag,
-                IsUpdateAvailable = updateAvailable
-            };
+            latestYtTag = doc.RootElement.TryGetProperty("tag_name", out var tagEl) ? tagEl.GetString() : null;
+            ytUpdateAvailable = !string.IsNullOrWhiteSpace(latestYtTag) &&
+                                !string.Equals(latestYtTag.Trim(), status.YtDlpVersion?.Trim(), StringComparison.OrdinalIgnoreCase);
         }
         catch (Exception ex)
         {
-            _logger.Warn("Dependencies", $"Update check failed: {ex.Message}");
-            return status;
+            _logger.Warn("Dependencies", $"yt-dlp update check failed: {ex.Message}");
         }
+
+        if (status.IsGalleryDlReady)
+        {
+            try
+            {
+                using var gdlDoc = await FetchReleaseJsonAsync(GalleryDlLatestReleaseApi, cancellationToken).ConfigureAwait(false);
+                latestGdlTag = gdlDoc.RootElement.TryGetProperty("tag_name", out var gTagEl) ? gTagEl.GetString() : null;
+                var normalizedLatest = latestGdlTag?.Trim().TrimStart('v', 'V');
+                var normalizedCurrent = status.GalleryDlVersion?.Trim().TrimStart('v', 'V');
+                gdlUpdateAvailable = !string.IsNullOrWhiteSpace(normalizedLatest) &&
+                                     !string.Equals(normalizedLatest, normalizedCurrent, StringComparison.OrdinalIgnoreCase);
+            }
+            catch (Exception ex)
+            {
+                _logger.Warn("Dependencies", $"gallery-dl update check failed: {ex.Message}");
+            }
+        }
+
+        return status with
+        {
+            LatestYtDlpVersion = latestYtTag,
+            IsUpdateAvailable = ytUpdateAvailable,
+            LatestGalleryDlVersion = latestGdlTag,
+            IsGalleryDlUpdateAvailable = gdlUpdateAvailable
+        };
     }
 
     public async Task<bool> EnsureYtDlpAsync(
@@ -342,6 +374,154 @@ public sealed class DependencyManager : IDependencyManager
         }
     }
 
+    public async Task<bool> EnsureGalleryDlAsync(
+        IProgress<(double Percent, string Message)>? progress = null,
+        bool forceUpdate = false,
+        CancellationToken cancellationToken = default)
+    {
+        await _updateLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var existingPath = ResolveToolPath("gallery-dl.exe");
+            if (!forceUpdate && HasRecordedIntegrity(existingPath))
+            {
+                return true;
+            }
+
+            progress?.Report((5, "Checking latest official gallery-dl release..."));
+            const string assetName = "gallery-dl.exe";
+            string? binaryUrl = null;
+            string? checksumsUrl = null;
+
+            foreach (var apiUrl in new[] { GalleryDlLatestReleaseApi, GalleryDlGitHubFallbackApi })
+            {
+                try
+                {
+                    using var doc = await FetchReleaseJsonAsync(apiUrl, cancellationToken).ConfigureAwait(false);
+                    if (!doc.RootElement.TryGetProperty("assets", out var assetsEl) || assetsEl.ValueKind != JsonValueKind.Array)
+                        continue;
+
+                    string? foundBin = null;
+                    string? foundSums = null;
+                    foreach (var asset in assetsEl.EnumerateArray())
+                    {
+                        var name = asset.TryGetProperty("name", out var nEl) ? nEl.GetString() ?? string.Empty : string.Empty;
+                        var dl = asset.TryGetProperty("browser_download_url", out var dEl) ? dEl.GetString() : null;
+                        if (name.Equals(assetName, StringComparison.OrdinalIgnoreCase))
+                            foundBin = dl;
+                        else if (name.Equals("SHA256SUMS", StringComparison.OrdinalIgnoreCase) ||
+                                 name.Equals("SHA2-256SUMS", StringComparison.OrdinalIgnoreCase))
+                            foundSums = dl;
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(foundBin) && !string.IsNullOrWhiteSpace(foundSums))
+                    {
+                        binaryUrl = foundBin;
+                        checksumsUrl = foundSums;
+                        break;
+                    }
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    _logger.Warn("Dependencies", $"gallery-dl release query failed ({apiUrl}): {ex.Message}");
+                }
+            }
+
+            if (string.IsNullOrWhiteSpace(binaryUrl))
+                throw new InvalidOperationException($"Official gallery-dl asset '{assetName}' not found.");
+            if (string.IsNullOrWhiteSpace(checksumsUrl))
+                throw new InvalidOperationException("Official gallery-dl SHA-256 manifest is missing; install refused.");
+
+            ValidateGalleryDlAssetUrl(binaryUrl);
+            ValidateGalleryDlAssetUrl(checksumsUrl);
+
+            var targetDir = ResolveWritableToolsDirectory();
+            Directory.CreateDirectory(targetDir);
+            var tempFile = Path.Combine(targetDir, $"gallery-dl.download.{Guid.NewGuid():N}.tmp");
+
+            try
+            {
+                progress?.Report((15, $"Downloading {assetName}..."));
+                await DownloadFileWithProgressAsync(binaryUrl, tempFile, p =>
+                    progress?.Report((15 + p * 0.70, $"Downloading gallery-dl ({p:F0}%)...")), cancellationToken).ConfigureAwait(false);
+
+                progress?.Report((88, "Verifying SHA-256 checksum..."));
+                var sumsText = await FetchTextAsync(checksumsUrl, cancellationToken).ConfigureAwait(false);
+                var verifiedHash = VerifySha256OrThrow(tempFile, assetName, sumsText);
+
+                var finalPath = Path.Combine(targetDir, "gallery-dl.exe");
+                progress?.Report((95, "Installing verified gallery-dl..."));
+                InstallVerifiedBinary(tempFile, finalPath, verifiedHash);
+                _logger.Info("Dependencies", $"Installed verified gallery-dl at {finalPath}");
+                progress?.Report((100, "gallery-dl is ready."));
+                return true;
+            }
+            finally
+            {
+                if (File.Exists(tempFile))
+                {
+                    try { File.Delete(tempFile); } catch { }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.Error("Dependencies", "Failed downloading/updating gallery-dl", ex);
+            return false;
+        }
+        finally
+        {
+            _updateLock.Release();
+        }
+    }
+
+    public async Task<bool> RemoveGalleryDlAsync(CancellationToken cancellationToken = default)
+    {
+        await _updateLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var removedAny = false;
+            var dirs = new List<string> { _paths.ManagedToolsDirectory };
+            var custom = _settings.Current.CustomDependenciesDirectory;
+            if (!string.IsNullOrWhiteSpace(custom) && Path.IsPathFullyQualified(custom))
+                dirs.Add(custom);
+
+            foreach (var dir in dirs.Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                var binPath = Path.Combine(dir, "gallery-dl.exe");
+                var sidecarPath = binPath + ".sha256";
+                if (File.Exists(binPath))
+                {
+                    File.Delete(binPath);
+                    IntegrityCache.TryRemove(Path.GetFullPath(binPath), out _);
+                    removedAny = true;
+                }
+                if (File.Exists(sidecarPath))
+                {
+                    File.Delete(sidecarPath);
+                    removedAny = true;
+                }
+            }
+
+            if (removedAny)
+                _logger.Info("Dependencies", "Removed optional gallery-dl binary.");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _logger.Error("Dependencies", "Failed removing gallery-dl", ex);
+            return false;
+        }
+        finally
+        {
+            _updateLock.Release();
+        }
+    }
+
     private string? ResolveFfmpegPairDirectory()
     {
         var dirs = new List<string>();
@@ -443,7 +623,7 @@ public sealed class DependencyManager : IDependencyManager
         if (string.IsNullOrWhiteSpace(directory) || !Path.IsPathFullyQualified(directory) || !Directory.Exists(directory))
             return false;
 
-        foreach (var exe in new[] { "yt-dlp.exe", "ffmpeg.exe", "ffprobe.exe" })
+        foreach (var exe in new[] { "yt-dlp.exe", "ffmpeg.exe", "ffprobe.exe", "gallery-dl.exe" })
         {
             var path = Path.Combine(directory, exe);
             if (File.Exists(path) && !HasRecordedIntegrity(path))
@@ -489,6 +669,19 @@ public sealed class DependencyManager : IDependencyManager
         }
     }
 
+    public static void ValidateGalleryDlAssetUrl(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url) ||
+            !Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
+            !uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
+            (!uri.Host.Equals("codeberg.org", StringComparison.OrdinalIgnoreCase) &&
+             !uri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase)) ||
+            !uri.AbsolutePath.StartsWith("/mikf/gallery-dl/releases/download/", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException("Unexpected gallery-dl download origin.");
+        }
+    }
+
     public static string ComputeSha256Hex(string filePath)
     {
         using var fs = File.OpenRead(filePath);
@@ -512,6 +705,20 @@ public sealed class DependencyManager : IDependencyManager
     }
 
     private async Task<string?> QueryYtDlpVersionAsync(string path, CancellationToken cancellationToken)
+    {
+        if (!File.Exists(path)) return null;
+        try
+        {
+            var res = await _runner.RunBufferedAsync(path, ["--version"], timeout: TimeSpan.FromSeconds(8), cancellationToken: cancellationToken).ConfigureAwait(false);
+            return res.ExitCode == 0 ? res.StandardOutput.Trim().Split('\n').FirstOrDefault()?.Trim() : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private async Task<string?> QueryGalleryDlVersionAsync(string path, CancellationToken cancellationToken)
     {
         if (!File.Exists(path)) return null;
         try

@@ -226,6 +226,43 @@ public sealed class EnumFriendlyNameConverter : IValueConverter
             AudioFormat af => af.ToString().ToUpperInvariant(),
             AudioBitrate ab => ab == AudioBitrate.Original ? "Original" : $"{(int)ab} kbps",
             VideoCodecPreference cp => FormatSelectionEngine.FormatCodecLabel(cp),
+            MediaCategory mc => mc switch
+            {
+                MediaCategory.Auto => loc["Category_Auto"],
+                MediaCategory.Video => loc["Category_Video"],
+                MediaCategory.Audio => loc["Category_Audio"],
+                MediaCategory.Image => loc["Category_Image"],
+                _ => mc.ToString()
+            },
+            ImageFormat imgFmt => imgFmt switch
+            {
+                ImageFormat.Original => loc["Image_FormatOriginal"],
+                ImageFormat.Jpg => "JPG",
+                ImageFormat.Png => "PNG",
+                ImageFormat.WebP => "WebP",
+                ImageFormat.Avif => "AVIF",
+                ImageFormat.Heic => "HEIC",
+                ImageFormat.Bmp => "BMP",
+                ImageFormat.Tiff => "TIFF",
+                ImageFormat.Ico => "ICO",
+                ImageFormat.Gif => "GIF",
+                _ => imgFmt.ToString().ToUpperInvariant()
+            },
+            ImageResizeMode rm => rm switch
+            {
+                ImageResizeMode.FitWithin => loc["Image_ResizeFitWithin"],
+                ImageResizeMode.ExactWidth => loc["Image_ResizeExactWidth"],
+                ImageResizeMode.ExactHeight => loc["Image_ResizeExactHeight"],
+                ImageResizeMode.Percentage => loc["Image_ResizePercentage"],
+                _ => rm.ToString()
+            },
+            ImageConversionOperation op => op switch
+            {
+                ImageConversionOperation.Convert => loc["Image_OpConvert"],
+                ImageConversionOperation.Compress => loc["Image_OpCompress"],
+                ImageConversionOperation.Resize => loc["Image_OpResize"],
+                _ => op.ToString()
+            },
             DownloadMode dm => dm switch
             {
                 DownloadMode.QuickMp4 => loc["Preview_ModeQuick"],

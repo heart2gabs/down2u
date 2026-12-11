@@ -314,20 +314,23 @@ public sealed class InfrastructureTests : IDisposable
         var mp4 = Path.Combine(mediaDir, "clip.mp4");
         var mp3 = Path.Combine(mediaDir, "track.mp3");
         var pdf = Path.Combine(mediaDir, "manual.pdf");
+        var txt = Path.Combine(mediaDir, "notes.txt");
         var png = Path.Combine(mediaDir, "image.png");
         File.WriteAllText(mp4, "fake-video");
         File.WriteAllText(mp3, "fake-audio");
         File.WriteAllText(pdf, "fake-pdf");
+        File.WriteAllText(txt, "fake-txt");
         File.WriteAllText(png, "fake-png");
 
         // Unsupported files alone yield empty
-        Assert.Empty(LocalMediaConverterService.ExpandSupportedMediaPaths([pdf, png]));
+        Assert.Empty(LocalMediaConverterService.ExpandSupportedMediaPaths([pdf, txt]));
 
-        // Dropping folder + duplicate file deduplicates and includes only supported media
+        // Dropping folder + duplicate file deduplicates and includes supported video, audio, and image media (v2.1+)
         var expanded = LocalMediaConverterService.ExpandSupportedMediaPaths([mediaDir, mp4, pdf]);
-        Assert.Equal(2, expanded.Count);
+        Assert.Equal(3, expanded.Count);
         Assert.Contains(Path.GetFullPath(mp4), expanded, StringComparer.OrdinalIgnoreCase);
         Assert.Contains(Path.GetFullPath(mp3), expanded, StringComparer.OrdinalIgnoreCase);
+        Assert.Contains(Path.GetFullPath(png), expanded, StringComparer.OrdinalIgnoreCase);
 
         // Partial output cleanup removes cancelled/corrupted output file cleanly
         var partialOut = Path.Combine(_tempDir, "partial_out.mp4");

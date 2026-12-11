@@ -25,11 +25,53 @@ public sealed class LocalMediaConverterService : ILocalMediaConverterService
     private readonly ProcessRunner _runner;
     private readonly IDiagnosticsLogger _logger;
 
-    public static readonly HashSet<string> SupportedMediaExtensions = new(StringComparer.OrdinalIgnoreCase)
+    public static readonly HashSet<string> SupportedVideoExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
-        ".mp4", ".mkv", ".mov", ".webm", ".avi", ".flv", ".wmv", ".m4v", ".ts", ".mts", ".3gp", ".ogv",
+        ".mp4", ".mkv", ".mov", ".webm", ".avi", ".flv", ".wmv", ".m4v", ".ts", ".mts", ".3gp", ".ogv"
+    };
+
+    public static readonly HashSet<string> SupportedAudioExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
         ".mp3", ".m4a", ".aac", ".wav", ".flac", ".ogg", ".opus", ".wma"
     };
+
+    public static readonly HashSet<string> SupportedImageExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".jpg", ".jpeg", ".png", ".webp", ".avif", ".heic", ".heif", ".bmp", ".tiff", ".tif", ".ico", ".gif"
+    };
+
+    public static readonly HashSet<string> SupportedMediaExtensions = new(
+        SupportedVideoExtensions.Concat(SupportedAudioExtensions).Concat(SupportedImageExtensions),
+        StringComparer.OrdinalIgnoreCase);
+
+    public static bool IsSupportedImageFile(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        var ext = Path.GetExtension(path);
+        return !string.IsNullOrEmpty(ext) && SupportedImageExtensions.Contains(ext);
+    }
+
+    public static bool IsSupportedAudioFile(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        var ext = Path.GetExtension(path);
+        return !string.IsNullOrEmpty(ext) && SupportedAudioExtensions.Contains(ext);
+    }
+
+    public static bool IsSupportedVideoFile(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        var ext = Path.GetExtension(path);
+        return !string.IsNullOrEmpty(ext) && SupportedVideoExtensions.Contains(ext);
+    }
+
+    public static MediaCategory DetectMediaCategory(string? path)
+    {
+        if (IsSupportedImageFile(path)) return MediaCategory.Image;
+        if (IsSupportedAudioFile(path)) return MediaCategory.Audio;
+        if (IsSupportedVideoFile(path)) return MediaCategory.Video;
+        return MediaCategory.Auto;
+    }
 
     public LocalMediaConverterService(
         DependencyManager dependencies,

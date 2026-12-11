@@ -9,6 +9,8 @@ using UniversalVideoDownloader.Core.Interfaces;
 using UniversalVideoDownloader.Core.Models;
 using UniversalVideoDownloader.Core.Services;
 using UniversalVideoDownloader.Infrastructure.Companion;
+using UniversalVideoDownloader.Infrastructure.Downloads;
+using UniversalVideoDownloader.Infrastructure.Media;
 
 namespace UniversalVideoDownloader.App.ViewModels;
 
@@ -19,6 +21,7 @@ public sealed partial class MainViewModel : ObservableObject
     private readonly IDependencyManager _dependencyManager;
     private readonly IAppUpdateService _appUpdateService;
     private readonly ILocalMediaConverterService _converterService;
+    private readonly ILocalImageProcessingService _imageService;
     private readonly CompanionBridgeServer _companionBridge;
     private readonly NotificationService _notifications;
     private readonly ShellService _shell;
@@ -78,6 +81,11 @@ public sealed partial class MainViewModel : ObservableObject
     [ObservableProperty] private string _mediaInspectorAudio = "—";
     [ObservableProperty] private string _mediaInspectorBitrate = "—";
     [ObservableProperty] private bool _mediaInspectorIsHdr;
+    [ObservableProperty] private bool _mediaInspectorIsImage;
+    [ObservableProperty] private string _mediaInspectorColorDepth = "—";
+    [ObservableProperty] private string _mediaInspectorAlpha = "—";
+    [ObservableProperty] private string _mediaInspectorFrames = "—";
+    [ObservableProperty] private string _mediaInspectorExif = "—";
     [ObservableProperty] private string _mediaInspectorError = string.Empty;
 
     public event EventHandler? RequestAppExitForUpdate;
@@ -104,6 +112,7 @@ public sealed partial class MainViewModel : ObservableObject
         IDependencyManager dependencyManager,
         IAppUpdateService appUpdateService,
         ILocalMediaConverterService converterService,
+        ILocalImageProcessingService imageService,
         CompanionBridgeServer companionBridge,
         NotificationService notifications,
         ShellService shell)
@@ -118,6 +127,7 @@ public sealed partial class MainViewModel : ObservableObject
         _dependencyManager = dependencyManager;
         _appUpdateService = appUpdateService;
         _converterService = converterService;
+        _imageService = imageService;
         _companionBridge = companionBridge;
         _notifications = notifications;
         _shell = shell;
@@ -126,6 +136,11 @@ public sealed partial class MainViewModel : ObservableObject
         Home.SendToConverterRequested += async (_, path) => await SendFilesToConverterAsync([path]);
         Home.InspectMediaRequested += async (_, path) => await OpenMediaInspectorAsync(path);
         Home.TransientNoticeRequested += (_, n) => ShowTransientNotice(n.Message, n.IsError);
+        Home.QuickToolRequested += (_, op) =>
+        {
+            SelectedTabIndex = 3;
+            Converter.OpenImageOperation(op);
+        };
 
         Downloads.SendToConverterRequested += async (_, path) => await SendFilesToConverterAsync([path]);
         Downloads.InspectMediaRequested += async (_, path) => await OpenMediaInspectorAsync(path);
@@ -142,6 +157,7 @@ public sealed partial class MainViewModel : ObservableObject
 
         Converter.InspectMediaRequested += async (_, path) => await OpenMediaInspectorAsync(path);
         Converter.TransientNoticeRequested += (_, n) => ShowTransientNotice(n.Message, n.IsError);
+        Converter.ConversionHistoryRecorded += (_, _) => _ = History.RefreshAsync();
 
         Settings.TransientNoticeRequested += (_, n) => ShowTransientNotice(n.Message, n.IsError);
 
@@ -189,6 +205,15 @@ public sealed partial class MainViewModel : ObservableObject
             _notifications.ShowDownloadCompleted(job.FileName, job.OutputFilePath);
             _ = History.RefreshAsync();
         };
+
+        if (_downloadManager is DownloadManager concreteDm)
+        {
+            concreteDm.GalleryZipCompleted += (_, info) =>
+            {
+                var loc = LocalizationService.Instance;
+                ShowTransientNotice(loc.Format("Gallery_ZipReadyNotice", System.IO.Path.GetFileName(info.ZipPath), info.FileCount));
+            };
+        }
 
         _downloadManager.JobFailed += (_, job) =>
         {
@@ -535,13 +560,20 @@ public sealed partial class MainViewModel : ObservableObject
         MediaInspectorAudio = "—";
         MediaInspectorBitrate = "—";
         MediaInspectorIsHdr = false;
+        MediaInspectorIsImage = LocalMediaConverterService.IsSupportedImageFile(filePath);
+        MediaInspectorColorDepth = "—";
+        MediaInspectorAlpha = "—";
+        MediaInspectorFrames = "—";
+        MediaInspectorExif = "—";
         MediaInspectorError = string.Empty;
         IsMediaInspectorLoading = true;
         IsMediaInspectorVisible = true;
 
         try
         {
-            var probe = await _converterService.ProbeAsync(filePath);
+            var probe = MediaInspectorIsImage
+                ? await _imageService.ProbeImageAsync(filePath)
+                : await _converterService.ProbeAsync(filePath);
             if (!IsMediaInspectorVisible)
                 return;
 
@@ -552,12 +584,31 @@ public sealed partial class MainViewModel : ObservableObject
             }
 
             _lastInspectedProbe = probe;
+            var loc = LocalizationService.Instance;
             MediaInspectorTitle = probe.FileName;
             MediaInspectorPath = probe.FilePath;
+            MediaInspectorIsImage = probe.IsImage;
+            MediaInspectorSize = ByteFormatter.FormatBytes(probe.FileSizeBytes);
+
+            if (probe.IsImage)
+            {
+                MediaInspectorContainer = string.IsNullOrWhiteSpace(probe.ImageFormatName)
+                    ? System.IO.Path.GetExtension(probe.FilePath).TrimStart('.').ToUpperInvariant()
+                    : probe.ImageFormatName;
+                MediaInspectorResolution = probe.Width is > 0 && probe.Height is > 0
+                    ? $"{probe.Width} × {probe.Height}"
+                    : "—";
+                MediaInspectorColorDepth = probe.ColorDepth is > 0 ? $"{probe.ColorDepth}-bit" : "—";
+                MediaInspectorAlpha = probe.HasAlpha.HasValue ? loc[probe.HasAlpha.Value ? "Common_Yes" : "Common_No"] : "—";
+                MediaInspectorFrames = probe.FrameCount is > 0 ? probe.FrameCount.Value.ToString() : "1";
+                MediaInspectorExif = probe.HasExif.HasValue ? loc[probe.HasExif.Value ? "Inspector_ExifPresent" : "Inspector_ExifNone"] : "—";
+                MediaInspectorColorSpace = string.IsNullOrWhiteSpace(probe.ColorSpace) ? "—" : probe.ColorSpace;
+                return;
+            }
+
             MediaInspectorContainer = string.IsNullOrWhiteSpace(probe.ContainerFormat)
                 ? System.IO.Path.GetExtension(probe.FilePath).TrimStart('.').ToUpperInvariant()
                 : probe.ContainerFormat;
-            MediaInspectorSize = ByteFormatter.FormatBytes(probe.FileSizeBytes);
             MediaInspectorDuration = probe.DurationSeconds > 0
                 ? ByteFormatter.FormatDuration(TimeSpan.FromSeconds(probe.DurationSeconds))
                 : "—";

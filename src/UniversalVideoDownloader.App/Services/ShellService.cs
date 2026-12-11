@@ -275,13 +275,26 @@ public sealed class ShellService
         return dialog.ShowDialog() == true ? dialog.FileName : null;
     }
 
-    public string[] PickMediaFiles(string title)
+    public string[] PickMediaFiles(string title, Core.Enums.MediaCategory preferredCategory = Core.Enums.MediaCategory.Auto)
     {
+        const string allMedia = "*.mp4;*.mkv;*.mov;*.webm;*.avi;*.flv;*.wmv;*.m4v;*.ts;*.mts;*.3gp;*.ogv;*.mp3;*.wav;*.flac;*.m4a;*.ogg;*.opus;*.aac;*.wma;*.jpg;*.jpeg;*.png;*.webp;*.avif;*.heic;*.heif;*.bmp;*.tiff;*.tif;*.ico;*.gif";
+        const string imageOnly = "*.jpg;*.jpeg;*.png;*.webp;*.avif;*.heic;*.heif;*.bmp;*.tiff;*.tif;*.ico;*.gif";
+        const string audioOnly = "*.mp3;*.wav;*.flac;*.m4a;*.ogg;*.opus;*.aac;*.wma;*.mp4;*.mkv;*.mov;*.webm";
+        const string videoOnly = "*.mp4;*.mkv;*.mov;*.webm;*.avi;*.flv;*.wmv;*.m4v;*.ts;*.mts;*.3gp;*.ogv";
+
+        var filter = preferredCategory switch
+        {
+            Core.Enums.MediaCategory.Image => $"Images ({imageOnly})|{imageOnly}|All media ({allMedia})|{allMedia}|All files (*.*)|*.*",
+            Core.Enums.MediaCategory.Audio => $"Audio & Video ({audioOnly})|{audioOnly}|All media ({allMedia})|{allMedia}|All files (*.*)|*.*",
+            Core.Enums.MediaCategory.Video => $"Videos ({videoOnly})|{videoOnly}|All media ({allMedia})|{allMedia}|All files (*.*)|*.*",
+            _ => $"Media files ({allMedia})|{allMedia}|Images ({imageOnly})|{imageOnly}|All files (*.*)|*.*"
+        };
+
         var dialog = new OpenFileDialog
         {
             Title = title,
             Multiselect = true,
-            Filter = "Media files (*.mp4;*.mkv;*.mov;*.webm;*.avi;*.flv;*.wmv;*.m4v;*.ts;*.mp3;*.wav;*.flac;*.m4a;*.ogg;*.opus;*.aac)|*.mp4;*.mkv;*.mov;*.webm;*.avi;*.flv;*.wmv;*.m4v;*.ts;*.mp3;*.wav;*.flac;*.m4a;*.ogg;*.opus;*.aac|All files (*.*)|*.*",
+            Filter = filter,
             CheckFileExists = true
         };
 

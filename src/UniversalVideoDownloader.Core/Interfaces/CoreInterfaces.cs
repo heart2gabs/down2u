@@ -9,11 +9,15 @@ public interface IMediaExtractor
     int Priority { get; }
     bool CanHandle(Uri uri, PlatformDescriptor platform);
     Task<MediaAnalysisResult?> ExtractAsync(Uri uri, PlatformDescriptor platform, CancellationToken cancellationToken = default);
+    Task<MediaAnalysisResult?> ExtractAsync(Uri uri, PlatformDescriptor platform, MediaCategory hint, int? maxItems = null, CancellationToken cancellationToken = default) =>
+        ExtractAsync(uri, platform, cancellationToken);
 }
 
 public interface IMediaAnalysisService
 {
     Task<MediaAnalysisResult> AnalyzeAsync(string rawUrl, CancellationToken cancellationToken = default);
+    Task<MediaAnalysisResult> AnalyzeAsync(string rawUrl, MediaCategory hint, int? maxItems = null, CancellationToken cancellationToken = default) =>
+        AnalyzeAsync(rawUrl, cancellationToken);
 }
 
 public interface IDownloadManager
@@ -53,6 +57,16 @@ public interface IHistoryRepository
         string sortBy = "date_desc",
         int limit = 500,
         CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<HistoryEntry>> QueryFilteredAsync(
+        string? search = null,
+        string? platformId = null,
+        string? format = null,
+        MediaKind? mediaKind = null,
+        HistoryOperationType? operationType = null,
+        string sortBy = "date_desc",
+        int limit = 500,
+        CancellationToken cancellationToken = default) =>
+        QueryAsync(search, platformId, format, sortBy, limit, cancellationToken);
     Task<HistoryEntry?> FindDuplicateAsync(
         string? url,
         string? mediaId = null,
@@ -93,6 +107,10 @@ public interface IDependencyManager
     Task<DependencyStatus> CheckForUpdatesAsync(CancellationToken cancellationToken = default);
     Task<bool> EnsureYtDlpAsync(IProgress<(double Percent, string Message)>? progress = null, bool forceUpdate = false, CancellationToken cancellationToken = default);
     Task<bool> EnsureFfmpegAsync(IProgress<(double Percent, string Message)>? progress = null, bool forceUpdate = false, CancellationToken cancellationToken = default);
+    Task<bool> EnsureGalleryDlAsync(IProgress<(double Percent, string Message)>? progress = null, bool forceUpdate = false, CancellationToken cancellationToken = default) =>
+        Task.FromResult(false);
+    Task<bool> RemoveGalleryDlAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult(false);
     string ResolveToolsDirectory();
 }
 
@@ -145,5 +163,22 @@ public interface ILocalMediaConverterService
         ThumbnailImageFormat imageFormat,
         string? outputDirectory = null,
         DuplicateFilePolicy duplicatePolicy = DuplicateFilePolicy.AutoRename,
+        CancellationToken cancellationToken = default);
+}
+
+public interface ILocalImageProcessingService
+{
+    Task<LocalMediaProbeResult?> ProbeImageAsync(string filePath, CancellationToken cancellationToken = default);
+    Task<LocalConversionResult> ConvertImageAsync(
+        LocalImageConvertRequest request,
+        IProgress<(double Percent, string Status)>? progress = null,
+        CancellationToken cancellationToken = default);
+    Task<LocalConversionResult> CompressImageAsync(
+        LocalImageCompressRequest request,
+        IProgress<(double Percent, string Status)>? progress = null,
+        CancellationToken cancellationToken = default);
+    Task<LocalConversionResult> ResizeImageAsync(
+        LocalImageResizeRequest request,
+        IProgress<(double Percent, string Status)>? progress = null,
         CancellationToken cancellationToken = default);
 }

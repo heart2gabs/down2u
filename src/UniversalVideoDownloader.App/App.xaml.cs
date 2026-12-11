@@ -511,10 +511,13 @@ public partial class App : Application
         // Modular Extractor Chain (priority-ordered)
         services.AddSingleton<IMediaExtractor, ThreadsExtractor>();
         services.AddSingleton<IMediaExtractor, KwaiExtractor>();
+        services.AddSingleton<IMediaExtractor, DirectImageExtractor>();
         services.AddSingleton<IMediaExtractor, YtDlpExtractor>();
+        services.AddSingleton<IMediaExtractor, GalleryDlExtractor>();
         services.AddSingleton<IMediaExtractor, PublicMediaFallbackExtractor>();
         services.AddSingleton<IMediaAnalysisService, MediaAnalysisService>();
 
+        services.AddSingleton<ILocalImageProcessingService, LocalImageProcessingService>();
         services.AddSingleton<IDownloadManager, DownloadManager>();
         services.AddSingleton<ILocalMediaConverterService, LocalMediaConverterService>();
         services.AddSingleton<IAppUpdateService, AppUpdateService>();
