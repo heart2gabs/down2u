@@ -8,11 +8,14 @@ using UniversalVideoDownloader.Core.Enums;
 using UniversalVideoDownloader.Core.Interfaces;
 using UniversalVideoDownloader.Core.Models;
 using UniversalVideoDownloader.Core.Services;
+using UniversalVideoDownloader.Infrastructure.Downloads;
 using UniversalVideoDownloader.Infrastructure.Extractors;
+using UniversalVideoDownloader.Infrastructure.Media;
+using UniversalVideoDownloader.Infrastructure.Storage;
 
 namespace UniversalVideoDownloader.App.ViewModels;
 
-public sealed partial class RecentDownloadItemViewModel : ObservableObject
+public sealed partial class RecentDownloadItemViewModel : ObservableObject, IDraggableFileItem
 {
     public string Id { get; init; } = string.Empty;
 
@@ -27,17 +30,26 @@ public sealed partial class RecentDownloadItemViewModel : ObservableObject
 
     public bool CanOpenFile => Status == DownloadStatus.Completed && FileExists;
     public bool CanDragOut => CanOpenFile;
+    public bool CanSendToConverter => CanOpenFile && LocalMediaConverterService.IsSupportedMediaFile(FilePath);
+    public string? DraggableFilePath => CanOpenFile ? FilePath : null;
 
     partial void OnStatusChanged(DownloadStatus value)
     {
         OnPropertyChanged(nameof(CanOpenFile));
         OnPropertyChanged(nameof(CanDragOut));
+        OnPropertyChanged(nameof(CanSendToConverter));
     }
 
     partial void OnFileExistsChanged(bool value)
     {
         OnPropertyChanged(nameof(CanOpenFile));
         OnPropertyChanged(nameof(CanDragOut));
+        OnPropertyChanged(nameof(CanSendToConverter));
+    }
+
+    partial void OnFilePathChanged(string? value)
+    {
+        OnPropertyChanged(nameof(CanSendToConverter));
     }
 }
 
@@ -98,6 +110,7 @@ public sealed partial class HomeViewModel : ObservableObject
     private readonly IMediaAnalysisService _analysisService;
     private readonly IDownloadManager _downloadManager;
     private readonly IHistoryRepository _historyRepo;
+    private readonly IDependencyManager _dependencyManager;
     private readonly ISettingsService _settingsService;
     private readonly ShellService _shell;
     private readonly IDiagnosticsLogger _logger;
@@ -107,6 +120,9 @@ public sealed partial class HomeViewModel : ObservableObject
     private string _lastAnalyzedUrl = string.Empty;
 
     public event EventHandler? NavigateToDownloadsRequested;
+    public event EventHandler<string>? SendToConverterRequested;
+    public event EventHandler<string>? InspectMediaRequested;
+    public event EventHandler<(string Message, bool IsError)>? TransientNoticeRequested;
 
     public ObservableCollection<RecentDownloadItemViewModel> RecentDownloads { get; } = [];
     [ObservableProperty] private bool _hasRecentDownloads;
@@ -120,6 +136,10 @@ public sealed partial class HomeViewModel : ObservableObject
     [ObservableProperty] private string _batchDetectedSummary = string.Empty;
     [ObservableProperty] private int _batchValidCount;
     [ObservableProperty] private DownloadMode _batchMode = DownloadMode.QuickMp4;
+    [ObservableProperty] private VideoQualityPreset _batchVideoQuality = VideoQualityPreset.Best;
+    [ObservableProperty] private AudioFormat _batchAudioFormat = AudioFormat.Mp3;
+    [ObservableProperty] private string _batchOutputDirectory = string.Empty;
+    [ObservableProperty] private bool _batchSkipDuplicates;
     [ObservableProperty] private bool _isPlatformsDialogOpen;
 
     // Analysis Result state
@@ -147,8 +167,23 @@ public sealed partial class HomeViewModel : ObservableObject
     [ObservableProperty] private string _subtitleLanguages = "pt,en,es";
     [ObservableProperty] private bool _embedSubtitles;
     [ObservableProperty] private bool _downloadThumbnail;
+    [ObservableProperty] private bool _embedAudioCoverArt;
     [ObservableProperty] private bool _preserveMetadata = true;
     [ObservableProperty] private string _outputDirectory = string.Empty;
+    [ObservableProperty] private string _outputDriveFreeSpaceText = string.Empty;
+
+    // v2.0.5 Audio Track / Language Selection (anti auto-dub)
+    public ObservableCollection<AudioTrackOption> AvailableAudioTracks { get; } = [];
+    [ObservableProperty] private AudioTrackOption? _selectedAudioTrack;
+    [ObservableProperty] private bool _hasMultipleAudioTracks;
+
+    // v2.0.5 Playlist Search & Subfolder
+    [ObservableProperty] private string _collectionSearchQuery = string.Empty;
+    [ObservableProperty] private bool _createPlaylistSubfolder;
+
+    // v2.0.5 Recent & Favorite Folders
+    public ObservableCollection<string> RecentOutputDirectories { get; } = [];
+    public ObservableCollection<string> FavoriteOutputDirectories { get; } = [];
 
     // Live Conversion Assessment
     [ObservableProperty] private bool _requiresConversion;
@@ -157,10 +192,13 @@ public sealed partial class HomeViewModel : ObservableObject
     [ObservableProperty] private string _effectiveOutputExt = "MP4";
     [ObservableProperty] private string _conversionNotice = string.Empty;
 
-    // Error Banner
+    // Error Banner & yt-dlp Auto-Recovery
+    [ObservableProperty] private DownloadErrorKind _errorKind = DownloadErrorKind.None;
     [ObservableProperty] private string _errorMessage = string.Empty;
     [ObservableProperty] private string _errorTechnicalDetails = string.Empty;
     [ObservableProperty] private bool _showTechnicalDetails;
+    [ObservableProperty] private bool _isRecoveringYtDlp;
+    [ObservableProperty] private string _recoveryStatusText = string.Empty;
 
     // v2.0 Clip / Trim & Chapters
     [ObservableProperty] private bool _isClipPanelOpen;
@@ -184,8 +222,10 @@ public sealed partial class HomeViewModel : ObservableObject
     [ObservableProperty] private string _skipDuplicatesText = string.Empty;
 
     public ObservableCollection<SelectableMediaItemViewModel> CollectionItems { get; } = [];
+    public ObservableCollection<SelectableMediaItemViewModel> FilteredCollectionItems { get; } = [];
     public ObservableCollection<ChapterChipViewModel> Chapters { get; } = [];
     public ObservableCollection<VideoQualityPreset> AvailableQualities { get; } = [];
+    public IReadOnlyList<VideoQualityPreset> AllVideoQualities { get; } = Enum.GetValues<VideoQualityPreset>();
     public IReadOnlyList<PlatformDescriptor> PriorityPlatforms => PlatformRegistry.PriorityPlatforms;
 
     public IReadOnlyList<VideoContainer> VideoContainers { get; } = Enum.GetValues<VideoContainer>();
@@ -197,9 +237,16 @@ public sealed partial class HomeViewModel : ObservableObject
     public bool IsVideoMode => SelectedMode == DownloadMode.Video;
     public bool IsAudioMode => SelectedMode == DownloadMode.AudioOnly;
     public bool IsImageMode => SelectedMode == DownloadMode.ImageOrCarousel;
+    public bool IsBatchVideoMode => BatchMode is DownloadMode.QuickMp4 or DownloadMode.Video;
+    public bool IsBatchAudioMode => BatchMode == DownloadMode.AudioOnly;
     public bool ShowVideoQualitySelector => SelectedMode is DownloadMode.QuickMp4 or DownloadMode.Video;
+    public bool ShowAudioTrackSelector => HasMultipleAudioTracks && !IsImageMode;
     public bool ShowSubtitlesCheckbox => !IsImageMode && !IsAudioMode;
     public bool ShowEmbedSubtitlesCheckbox => ShowSubtitlesCheckbox && DownloadSubtitles;
+    public bool ShowEmbedAudioCoverArtCheckbox => IsAudioMode && YtDlpArgumentBuilder.SupportsEmbeddedCoverArt(SelectedAudioFormat);
+    public bool CanRecoverYtDlp => ErrorKind == DownloadErrorKind.OutdatedDependencies && !IsRecoveringYtDlp;
+    public bool IsCurrentFolderFavorite => FavoriteOutputDirectories.Any(d =>
+        string.Equals(d, NormalizeDirectoryPath(OutputDirectory), StringComparison.OrdinalIgnoreCase));
     public bool CanUseClip => HasAnalysisResult && !IsCollectionResult && !IsImageMode;
     public bool HasCollectionDuplicates => CollectionDuplicateCount > 0;
     public int SelectedCollectionCount => CollectionItems.Count(i => i.IsSelected);
@@ -227,6 +274,7 @@ public sealed partial class HomeViewModel : ObservableObject
         IMediaAnalysisService analysisService,
         IDownloadManager downloadManager,
         IHistoryRepository historyRepo,
+        IDependencyManager dependencyManager,
         ISettingsService settingsService,
         ShellService shell,
         IDiagnosticsLogger logger)
@@ -234,6 +282,7 @@ public sealed partial class HomeViewModel : ObservableObject
         _analysisService = analysisService;
         _downloadManager = downloadManager;
         _historyRepo = historyRepo;
+        _dependencyManager = dependencyManager;
         _settingsService = settingsService;
         _shell = shell;
         _logger = logger;
@@ -251,6 +300,7 @@ public sealed partial class HomeViewModel : ObservableObject
         {
             RecalculateAssessment();
             ValidateClipInputs();
+            UpdateOutputDriveFreeSpace();
             if (AnalysisResult is not null && AnalysisResult.IsCollection)
                 PreviewDuration = LocalizationService.Instance.Format("Preview_ItemsCount", AnalysisResult.Items.Count);
             OnPropertyChanged(nameof(DownloadButtonText));
@@ -258,7 +308,11 @@ public sealed partial class HomeViewModel : ObservableObject
         };
 
         _downloadManager.JobAdded += (_, _) => _ = RefreshRecentDownloadsAsync();
-        _downloadManager.JobCompleted += (_, _) => _ = RefreshRecentDownloadsAsync();
+        _downloadManager.JobCompleted += (_, _) =>
+        {
+            _ = RefreshRecentDownloadsAsync();
+            Application.Current?.Dispatcher.BeginInvoke(UpdateOutputDriveFreeSpace);
+        };
         _downloadManager.JobFailed += (_, _) => _ = RefreshRecentDownloadsAsync();
         _downloadManager.JobRemoved += (_, _) => _ = RefreshRecentDownloadsAsync();
         _downloadManager.JobUpdated += (_, _) =>
@@ -371,6 +425,26 @@ public sealed partial class HomeViewModel : ObservableObject
     [RelayCommand] private void OpenRecentFile(RecentDownloadItemViewModel? item) => _shell.OpenFile(item?.FilePath);
     [RelayCommand] private void OpenRecentFolder(RecentDownloadItemViewModel? item) => _shell.OpenInExplorer(item?.FilePath);
     [RelayCommand] private void CopyRecentLink(RecentDownloadItemViewModel? item) => _shell.CopyTextSafely(item?.Url);
+    [RelayCommand]
+    private void CopyRecentFile(RecentDownloadItemViewModel? item)
+    {
+        if (item?.CanOpenFile != true || string.IsNullOrWhiteSpace(item.FilePath))
+            return;
+        if (_shell.CopyFileToClipboard(item.FilePath) > 0)
+            TransientNoticeRequested?.Invoke(this, (LocalizationService.Instance["Notice_FileCopied"], false));
+    }
+    [RelayCommand]
+    private void SendRecentToConverter(RecentDownloadItemViewModel? item)
+    {
+        if (item?.CanSendToConverter == true && !string.IsNullOrWhiteSpace(item.FilePath))
+            SendToConverterRequested?.Invoke(this, item.FilePath);
+    }
+    [RelayCommand]
+    private void InspectRecentMedia(RecentDownloadItemViewModel? item)
+    {
+        if (item?.CanOpenFile == true && !string.IsNullOrWhiteSpace(item.FilePath))
+            InspectMediaRequested?.Invoke(this, item.FilePath);
+    }
     [RelayCommand] private Task RedownloadRecentAsync(RecentDownloadItemViewModel? item) =>
         item is null ? Task.CompletedTask : AnalyzeUrlExternalAsync(item.Url);
     [RelayCommand] private Task RemoveRecentAsync(RecentDownloadItemViewModel? item) =>
@@ -414,6 +488,7 @@ public sealed partial class HomeViewModel : ObservableObject
 
     private void SyncDefaultsFromSettingsIfIdle(AppSettings s)
     {
+        SyncFolderShortcuts(s);
         // Never wipe active analysis selections when settings are saved (P2-04)
         if (!HasAnalysisResult)
         {
@@ -429,8 +504,11 @@ public sealed partial class HomeViewModel : ObservableObject
     private void SyncDefaultsFromSettings(AppSettings s)
     {
         OutputDirectory = s.OutputDirectory;
+        BatchOutputDirectory = s.OutputDirectory;
         SelectedMode = s.DefaultDownloadMode;
         BatchMode = s.DefaultDownloadMode;
+        BatchVideoQuality = s.DefaultVideoQuality;
+        BatchAudioFormat = s.DefaultAudioFormat;
         SelectedQuality = s.DefaultVideoQuality;
         SelectedVideoContainer = s.DefaultVideoContainer;
         SelectedAudioFormat = s.DefaultAudioFormat;
@@ -440,7 +518,42 @@ public sealed partial class HomeViewModel : ObservableObject
         SubtitleLanguages = s.SubtitleLanguages;
         EmbedSubtitles = s.EmbedSubtitles;
         DownloadThumbnail = s.DownloadThumbnail;
+        EmbedAudioCoverArt = s.EmbedAudioCoverArt;
+        CreatePlaylistSubfolder = s.CreatePlaylistSubfolder;
         PreserveMetadata = s.PreserveMetadata;
+        SyncFolderShortcuts(s);
+        UpdateOutputDriveFreeSpace();
+    }
+
+    private void SyncFolderShortcuts(AppSettings s)
+    {
+        RecentOutputDirectories.Clear();
+        foreach (var d in s.RecentOutputDirectories ?? [])
+            RecentOutputDirectories.Add(d);
+
+        FavoriteOutputDirectories.Clear();
+        foreach (var d in s.FavoriteOutputDirectories ?? [])
+            FavoriteOutputDirectories.Add(d);
+
+        OnPropertyChanged(nameof(IsCurrentFolderFavorite));
+    }
+
+    private void UpdateOutputDriveFreeSpace()
+    {
+        var dir = string.IsNullOrWhiteSpace(OutputDirectory)
+            ? _settingsService.Current.OutputDirectory
+            : OutputDirectory;
+        var info = StorageMaintenanceService.GetDriveFreeSpace(dir);
+        OutputDriveFreeSpaceText = info is not null
+            ? LocalizationService.Instance.Format("Storage_FreeSpaceShort", ByteFormatter.FormatBytes(info.AvailableBytes), info.DriveName)
+            : string.Empty;
+    }
+
+    private static string NormalizeDirectoryPath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return string.Empty;
+        try { return Path.GetFullPath(path.Trim()).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar); }
+        catch { return path.Trim(); }
     }
 
     partial void OnUrlInputChanged(string value)
@@ -477,6 +590,28 @@ public sealed partial class HomeViewModel : ObservableObject
         OnPropertyChanged(nameof(CanEnqueueBatch));
     }
 
+    partial void OnBatchModeChanged(DownloadMode value)
+    {
+        OnPropertyChanged(nameof(IsBatchVideoMode));
+        OnPropertyChanged(nameof(IsBatchAudioMode));
+    }
+
+    partial void OnOutputDirectoryChanged(string value)
+    {
+        OnPropertyChanged(nameof(IsCurrentFolderFavorite));
+        UpdateOutputDriveFreeSpace();
+    }
+
+    partial void OnHasMultipleAudioTracksChanged(bool value) =>
+        OnPropertyChanged(nameof(ShowAudioTrackSelector));
+
+    partial void OnSelectedAudioTrackChanged(AudioTrackOption? value) => RecalculateAssessment();
+
+    partial void OnCollectionSearchQueryChanged(string value) => RebuildFilteredCollectionItems();
+
+    partial void OnErrorKindChanged(DownloadErrorKind value) => OnPropertyChanged(nameof(CanRecoverYtDlp));
+    partial void OnIsRecoveringYtDlpChanged(bool value) => OnPropertyChanged(nameof(CanRecoverYtDlp));
+
     partial void OnSelectedModeChanged(DownloadMode value)
     {
         OnPropertyChanged(nameof(IsQuickMode));
@@ -484,8 +619,10 @@ public sealed partial class HomeViewModel : ObservableObject
         OnPropertyChanged(nameof(IsAudioMode));
         OnPropertyChanged(nameof(IsImageMode));
         OnPropertyChanged(nameof(ShowVideoQualitySelector));
+        OnPropertyChanged(nameof(ShowAudioTrackSelector));
         OnPropertyChanged(nameof(ShowSubtitlesCheckbox));
         OnPropertyChanged(nameof(ShowEmbedSubtitlesCheckbox));
+        OnPropertyChanged(nameof(ShowEmbedAudioCoverArtCheckbox));
         OnPropertyChanged(nameof(CanUseClip));
         RecalculateAssessment();
     }
@@ -513,7 +650,11 @@ public sealed partial class HomeViewModel : ObservableObject
 
     partial void OnSelectedQualityChanged(VideoQualityPreset value) => RecalculateAssessment();
     partial void OnSelectedVideoContainerChanged(VideoContainer value) => RecalculateAssessment();
-    partial void OnSelectedAudioFormatChanged(AudioFormat value) => RecalculateAssessment();
+    partial void OnSelectedAudioFormatChanged(AudioFormat value)
+    {
+        OnPropertyChanged(nameof(ShowEmbedAudioCoverArtCheckbox));
+        RecalculateAssessment();
+    }
     partial void OnSelectedAudioBitrateChanged(AudioBitrate value) => RecalculateAssessment();
     partial void OnSelectedCodecChanged(VideoCodecPreference value) => RecalculateAssessment();
     partial void OnPreferWatermarkFreeChanged(bool value) => RecalculateAssessment();
@@ -578,7 +719,95 @@ public sealed partial class HomeViewModel : ObservableObject
     {
         var picked = _shell.PickFolder(OutputDirectory, LocalizationService.Instance["Settings_OutputDir"]);
         if (!string.IsNullOrWhiteSpace(picked))
-            OutputDirectory = picked;
+        {
+            SelectOutputDirectory(picked);
+        }
+    }
+
+    [RelayCommand]
+    private void SelectOutputDirectory(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            return;
+
+        OutputDirectory = path;
+        var s = _settingsService.Current;
+        SettingsService.RecordRecentOutputDirectory(s, path);
+        SyncFolderShortcuts(s);
+        _ = _settingsService.SaveSilentAsync(s);
+    }
+
+    [RelayCommand]
+    private void ToggleCurrentFolderFavorite()
+    {
+        var current = string.IsNullOrWhiteSpace(OutputDirectory)
+            ? _settingsService.Current.OutputDirectory
+            : OutputDirectory;
+        if (string.IsNullOrWhiteSpace(current))
+            return;
+
+        var s = _settingsService.Current;
+        SettingsService.ToggleFavoriteOutputDirectory(s, current);
+        SyncFolderShortcuts(s);
+        _ = _settingsService.SaveSilentAsync(s);
+    }
+
+    [RelayCommand]
+    private void BrowseBatchOutputDirectory()
+    {
+        var startDir = string.IsNullOrWhiteSpace(BatchOutputDirectory) ? OutputDirectory : BatchOutputDirectory;
+        var picked = _shell.PickFolder(startDir, LocalizationService.Instance["Settings_OutputDir"]);
+        if (!string.IsNullOrWhiteSpace(picked))
+        {
+            BatchOutputDirectory = picked;
+            var s = _settingsService.Current;
+            SettingsService.RecordRecentOutputDirectory(s, picked);
+            SyncFolderShortcuts(s);
+            _ = _settingsService.SaveSilentAsync(s);
+        }
+    }
+
+    [RelayCommand]
+    private async Task UpdateYtDlpAndRetryAnalysisAsync()
+    {
+        if (IsRecoveringYtDlp)
+            return;
+
+        var loc = LocalizationService.Instance;
+        IsRecoveringYtDlp = true;
+        RecoveryStatusText = loc["Recovery_UpdatingYtDlp"];
+
+        var progress = new Progress<(double Percent, string Message)>(p =>
+        {
+            var pct = Math.Clamp((int)Math.Round(p.Percent), 0, 100);
+            RecoveryStatusText = loc.Format("Deps_DownloadingYtDlp", pct);
+        });
+
+        try
+        {
+            var ok = await _dependencyManager.EnsureYtDlpAsync(progress, forceUpdate: true);
+            if (ok)
+            {
+                RecoveryStatusText = string.Empty;
+                ErrorKind = DownloadErrorKind.None;
+                ErrorMessage = string.Empty;
+                ErrorTechnicalDetails = string.Empty;
+                await AnalyzeAsync();
+            }
+            else
+            {
+                RecoveryStatusText = loc["Settings_YtDlpUpdatedFail"];
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.Warn("Home", $"yt-dlp auto-recovery failed: {ex.Message}");
+            RecoveryStatusText = loc["Settings_YtDlpUpdatedFail"];
+        }
+        finally
+        {
+            IsRecoveringYtDlp = false;
+        }
     }
 
     [RelayCommand]
@@ -610,62 +839,97 @@ public sealed partial class HomeViewModel : ObservableObject
         if (urls.Count == 0)
             return;
 
-        var settings = _settingsService.Current;
-        var batchContainer = BatchMode == DownloadMode.QuickMp4 ? VideoContainer.Mp4 : settings.DefaultVideoContainer;
-        var requests = urls.Select(u =>
-        {
-            var platform = PlatformRegistry.Detect(u);
-            var eval = FormatSelectionEngine.Evaluate(
-                BatchMode,
-                settings.DefaultVideoQuality,
-                batchContainer,
-                settings.DefaultAudioFormat,
-                settings.DefaultAudioBitrate,
-                settings.DefaultVideoCodec,
-                preferWatermarkFree: true,
-                preferRemuxOverRecode: settings.PreferRemuxOverRecode,
-                availableFormats: null);
-
-            return new DownloadRequest
-            {
-                Url = u.AbsoluteUri,
-                Title = $"{platform.DisplayName} — {u.Host}",
-                Author = platform.DisplayName,
-                PlatformId = platform.Id,
-                PlatformName = platform.DisplayName,
-                Mode = BatchMode,
-                VideoQuality = settings.DefaultVideoQuality,
-                VideoContainer = batchContainer,
-                AudioFormat = settings.DefaultAudioFormat,
-                AudioBitrate = settings.DefaultAudioBitrate,
-                CodecPreference = settings.DefaultVideoCodec,
-                PreferWatermarkFree = true,
-                DownloadSubtitles = settings.AutoDownloadSubtitles,
-                SubtitleLanguages = settings.SubtitleLanguages,
-                EmbedSubtitles = settings.EmbedSubtitles,
-                DownloadThumbnail = settings.DownloadThumbnail,
-                PreserveMetadata = settings.PreserveMetadata,
-                OutputDirectory = OutputDirectory,
-                OrganizeByPlatform = settings.OrganizeByPlatform,
-                FilenameTemplate = settings.FilenameTemplate,
-                DuplicatePolicy = settings.DuplicatePolicy,
-                SpeedLimitKbps = settings.SpeedLimitKbps,
-                HardwareAcceleration = settings.HardwareAcceleration,
-                FormatSelectorOverride = eval.FormatSelector,
-                RequiresConversion = eval.RequiresReencode,
-                QualityLabel = eval.EffectiveQualityLabel,
-                FormatLabel = eval.OutputExtension.ToUpperInvariant(),
-                CodecLabel = eval.EffectiveCodecLabel,
-                NeedsPreAnalysis = true
-            };
-        }).ToList();
-
         IsEnqueuing = true;
         try
         {
+            var skippedDupes = 0;
+            IReadOnlyList<Uri> urlsToEnqueue = urls;
+
+            if (BatchSkipDuplicates)
+            {
+                var lookup = urls.Select((u, idx) => (Key: idx.ToString(), (string?)u.AbsoluteUri, (string?)null, (string?)PlatformRegistry.Detect(u).Id));
+                var dupes = await _historyRepo.FindDuplicatesBatchAsync(lookup);
+                var filtered = new List<Uri>(urls.Count);
+                for (var i = 0; i < urls.Count; i++)
+                {
+                    if (dupes.ContainsKey(i.ToString()))
+                        skippedDupes++;
+                    else
+                        filtered.Add(urls[i]);
+                }
+
+                urlsToEnqueue = filtered;
+                if (urlsToEnqueue.Count == 0)
+                {
+                    TransientNoticeRequested?.Invoke(this, (LocalizationService.Instance.Format("Home_BatchAllDuplicates", skippedDupes), false));
+                    return;
+                }
+            }
+
+            var settings = _settingsService.Current;
+            var batchContainer = BatchMode == DownloadMode.QuickMp4 ? VideoContainer.Mp4 : settings.DefaultVideoContainer;
+            var effectiveDir = !string.IsNullOrWhiteSpace(BatchOutputDirectory)
+                ? BatchOutputDirectory
+                : (string.IsNullOrWhiteSpace(OutputDirectory) ? settings.OutputDirectory : OutputDirectory);
+
+            var requests = urlsToEnqueue.Select(u =>
+            {
+                var platform = PlatformRegistry.Detect(u);
+                var eval = FormatSelectionEngine.Evaluate(
+                    BatchMode,
+                    BatchVideoQuality,
+                    batchContainer,
+                    BatchAudioFormat,
+                    settings.DefaultAudioBitrate,
+                    settings.DefaultVideoCodec,
+                    preferWatermarkFree: true,
+                    preferRemuxOverRecode: settings.PreferRemuxOverRecode,
+                    availableFormats: null,
+                    preferredAudioLanguage: settings.PreferredAudioLanguage);
+
+                return new DownloadRequest
+                {
+                    Url = u.AbsoluteUri,
+                    Title = $"{platform.DisplayName} — {u.Host}",
+                    Author = platform.DisplayName,
+                    PlatformId = platform.Id,
+                    PlatformName = platform.DisplayName,
+                    Mode = BatchMode,
+                    VideoQuality = BatchVideoQuality,
+                    VideoContainer = batchContainer,
+                    AudioFormat = BatchAudioFormat,
+                    AudioBitrate = settings.DefaultAudioBitrate,
+                    CodecPreference = settings.DefaultVideoCodec,
+                    AudioLanguage = settings.PreferredAudioLanguage,
+                    EmbedAudioCoverArt = settings.EmbedAudioCoverArt,
+                    PreferWatermarkFree = true,
+                    DownloadSubtitles = settings.AutoDownloadSubtitles,
+                    SubtitleLanguages = settings.SubtitleLanguages,
+                    EmbedSubtitles = settings.EmbedSubtitles,
+                    DownloadThumbnail = settings.DownloadThumbnail,
+                    PreserveMetadata = settings.PreserveMetadata,
+                    OutputDirectory = effectiveDir,
+                    OrganizeByPlatform = settings.OrganizeByPlatform,
+                    FilenameTemplate = settings.FilenameTemplate,
+                    DuplicatePolicy = settings.DuplicatePolicy,
+                    SpeedLimitKbps = settings.SpeedLimitKbps,
+                    HardwareAcceleration = settings.HardwareAcceleration,
+                    FormatSelectorOverride = eval.FormatSelector,
+                    RequiresConversion = eval.RequiresReencode,
+                    QualityLabel = eval.EffectiveQualityLabel,
+                    FormatLabel = eval.OutputExtension.ToUpperInvariant(),
+                    CodecLabel = eval.EffectiveCodecLabel,
+                    NeedsPreAnalysis = true
+                };
+            }).ToList();
+
             await _downloadManager.EnqueueBatchAsync(requests);
             BatchUrlsText = string.Empty;
             IsBatchPanelOpen = false;
+            if (skippedDupes > 0)
+            {
+                TransientNoticeRequested?.Invoke(this, (LocalizationService.Instance.Format("Home_BatchSkippedDuplicates", requests.Count, skippedDupes), false));
+            }
             NavigateToDownloadsRequested?.Invoke(this, EventArgs.Empty);
         }
         finally
@@ -747,8 +1011,10 @@ public sealed partial class HomeViewModel : ObservableObject
         try { previousCts?.Cancel(); } catch { }
         try { previousCts?.Dispose(); } catch { }
 
+        ErrorKind = DownloadErrorKind.None;
         ErrorMessage = string.Empty;
         ErrorTechnicalDetails = string.Empty;
+        RecoveryStatusText = string.Empty;
         ShowTechnicalDetails = false;
         IsAnalyzing = true;
 
@@ -770,6 +1036,7 @@ public sealed partial class HomeViewModel : ObservableObject
             if (!ReferenceEquals(_analysisCts, localCts))
                 return;
             ClearAnalysis();
+            ErrorKind = ex.ErrorKind;
             ErrorMessage = LocalizationService.Instance[ex.ResourceKey];
             ErrorTechnicalDetails = ex.TechnicalDetails;
         }
@@ -779,6 +1046,7 @@ public sealed partial class HomeViewModel : ObservableObject
                 return;
             ClearAnalysis();
             var classified = ErrorClassifier.Classify(ex.Message, ex);
+            ErrorKind = classified.Kind;
             ErrorMessage = LocalizationService.Instance[classified.ResourceKey];
             ErrorTechnicalDetails = classified.SanitizedTechnicalDetails;
         }
@@ -848,6 +1116,7 @@ public sealed partial class HomeViewModel : ObservableObject
             PreviewMaxResolution = "Original";
         }
 
+        CollectionSearchQuery = string.Empty;
         CollectionItems.Clear();
         foreach (var item in result.Items)
         {
@@ -863,9 +1132,26 @@ public sealed partial class HomeViewModel : ObservableObject
             };
             CollectionItems.Add(vm);
         }
+        RebuildFilteredCollectionItems();
         OnPropertyChanged(nameof(SelectedCollectionCount));
         OnPropertyChanged(nameof(CanStartDownload));
         OnPropertyChanged(nameof(DownloadButtonText));
+
+        // Populate discreet Audio Track / Language selector ONLY when multiple languages exist
+        AvailableAudioTracks.Clear();
+        var tracks = first.AudioTracks.Count > 0
+            ? first.AudioTracks
+            : FormatSelectionEngine.ExtractAudioTracks(first.Formats);
+        var loc = LocalizationService.Instance;
+        foreach (var track in tracks)
+        {
+            var label = track.IsOriginal
+                ? $"{track.DisplayName} ({loc["AudioTrack_OriginalTag"]})"
+                : track.DisplayName;
+            AvailableAudioTracks.Add(track with { DisplayName = label });
+        }
+        HasMultipleAudioTracks = AvailableAudioTracks.Count > 1;
+        SelectedAudioTrack = SelectDefaultAudioTrack(AvailableAudioTracks, _settingsService.Current.PreferredAudioLanguage);
 
         // Populate ONLY qualities genuinely available for this media (never upscale artificially!)
         AvailableQualities.Clear();
@@ -889,9 +1175,52 @@ public sealed partial class HomeViewModel : ObservableObject
         HasAnalysisResult = true;
     }
 
+    private static AudioTrackOption? SelectDefaultAudioTrack(IReadOnlyList<AudioTrackOption> tracks, string? preferredLang)
+    {
+        if (tracks.Count == 0)
+            return null;
+
+        var pref = FormatSelectionEngine.SanitizeLanguageCode(preferredLang);
+        if (string.IsNullOrEmpty(pref) || pref.Equals("original", StringComparison.OrdinalIgnoreCase))
+        {
+            return tracks.FirstOrDefault(t => t.IsOriginal) ?? tracks[0];
+        }
+
+        if (pref.Equals("auto", StringComparison.OrdinalIgnoreCase))
+            return tracks[0];
+
+        var exact = tracks.FirstOrDefault(t => t.LanguageCode.Equals(pref, StringComparison.OrdinalIgnoreCase));
+        if (exact is not null)
+            return exact;
+
+        var baseCode = pref.Split(['-', '_'])[0];
+        return tracks.FirstOrDefault(t => t.LanguageCode.StartsWith(baseCode, StringComparison.OrdinalIgnoreCase))
+               ?? tracks.FirstOrDefault(t => t.IsOriginal)
+               ?? tracks[0];
+    }
+
+    private void RebuildFilteredCollectionItems()
+    {
+        FilteredCollectionItems.Clear();
+        var q = CollectionSearchQuery?.Trim() ?? string.Empty;
+        foreach (var item in CollectionItems)
+        {
+            if (string.IsNullOrEmpty(q) ||
+                item.Title.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                item.Author.Contains(q, StringComparison.OrdinalIgnoreCase))
+            {
+                FilteredCollectionItems.Add(item);
+            }
+        }
+    }
+
     private void RecalculateAssessment()
     {
         var formats = AnalysisResult?.Items.FirstOrDefault()?.Formats;
+        var audioLang = HasMultipleAudioTracks && SelectedAudioTrack is not null
+            ? SelectedAudioTrack.LanguageCode
+            : _settingsService.Current.PreferredAudioLanguage;
+
         var assessment = FormatSelectionEngine.Evaluate(
             SelectedMode,
             SelectedQuality,
@@ -901,7 +1230,8 @@ public sealed partial class HomeViewModel : ObservableObject
             SelectedCodec,
             PreferWatermarkFree && ShowWatermarkFreeOption,
             _settingsService.Current.PreferRemuxOverRecode,
-            formats);
+            formats,
+            audioLang);
 
         RequiresConversion = assessment.RequiresReencode;
         EffectiveQualityLabel = assessment.EffectiveQualityLabel;
@@ -921,13 +1251,15 @@ public sealed partial class HomeViewModel : ObservableObject
     [RelayCommand]
     private void SelectAllItems()
     {
-        foreach (var item in CollectionItems) item.IsSelected = true;
+        var target = string.IsNullOrWhiteSpace(CollectionSearchQuery) ? CollectionItems : FilteredCollectionItems;
+        foreach (var item in target) item.IsSelected = true;
     }
 
     [RelayCommand]
     private void DeselectAllItems()
     {
-        foreach (var item in CollectionItems) item.IsSelected = false;
+        var target = string.IsNullOrWhiteSpace(CollectionSearchQuery) ? CollectionItems : FilteredCollectionItems;
+        foreach (var item in target) item.IsSelected = false;
     }
 
     [RelayCommand]
@@ -1169,6 +1501,11 @@ public sealed partial class HomeViewModel : ObservableObject
         HasAnalysisResult = false;
         IsCollectionResult = false;
         CollectionItems.Clear();
+        FilteredCollectionItems.Clear();
+        CollectionSearchQuery = string.Empty;
+        AvailableAudioTracks.Clear();
+        SelectedAudioTrack = null;
+        HasMultipleAudioTracks = false;
         Chapters.Clear();
         HasChapters = false;
         IsClipPanelOpen = false;
@@ -1183,8 +1520,10 @@ public sealed partial class HomeViewModel : ObservableObject
         CollectionDuplicateCount = 0;
         SkipDuplicatesText = string.Empty;
         ShowWatermarkFreeOption = false;
+        ErrorKind = DownloadErrorKind.None;
         ErrorMessage = string.Empty;
         ErrorTechnicalDetails = string.Empty;
+        RecoveryStatusText = string.Empty;
     }
 
     [RelayCommand]
@@ -1200,17 +1539,42 @@ public sealed partial class HomeViewModel : ObservableObject
             return;
         }
 
-        var selectedItems = IsCollectionResult
-            ? CollectionItems.Where(i => i.IsSelected).Select(i => i.Model).ToList()
-            : AnalysisResult.Items.Take(1).ToList();
+        List<(MediaItemInfo Item, int Index)> selectedEntries;
+        if (IsCollectionResult)
+        {
+            selectedEntries = CollectionItems
+                .Select((vm, idx) => (vm, Index: idx + 1))
+                .Where(x => x.vm.IsSelected)
+                .Select(x => (x.vm.Model, x.Index))
+                .ToList();
+        }
+        else
+        {
+            selectedEntries = AnalysisResult.Items.Take(1).Select(m => (m, 1)).ToList();
+        }
 
-        if (selectedItems.Count == 0) return;
+        if (selectedEntries.Count == 0) return;
 
         IsEnqueuing = true;
         try
         {
             var settings = _settingsService.Current;
-            var requests = selectedItems.Select(item => BuildRequestForItem(item, SelectedMode, settings, clipStart, clipEnd)).ToList();
+            var playlistTitle = IsCollectionResult ? AnalysisResult.Title : null;
+            var playlistCount = IsCollectionResult ? CollectionItems.Count : (int?)null;
+            var usePlaylistSubfolder = IsCollectionResult && CreatePlaylistSubfolder;
+
+            var requests = selectedEntries
+                .Select(entry => BuildRequestForItem(
+                    entry.Item,
+                    SelectedMode,
+                    settings,
+                    clipStart,
+                    clipEnd,
+                    playlistTitle,
+                    IsCollectionResult ? entry.Index : null,
+                    playlistCount,
+                    usePlaylistSubfolder))
+                .ToList();
             await _downloadManager.EnqueueBatchAsync(requests);
 
             ClearAnalysis();
@@ -1228,7 +1592,11 @@ public sealed partial class HomeViewModel : ObservableObject
         DownloadMode mode,
         AppSettings settings,
         double? clipStartSec = null,
-        double? clipEndSec = null)
+        double? clipEndSec = null,
+        string? playlistTitle = null,
+        int? playlistIndex = null,
+        int? playlistCount = null,
+        bool createPlaylistSubfolder = false)
     {
         var effectiveMode = item.MediaKind is MediaKind.Image or MediaKind.Gif
             ? DownloadMode.ImageOrCarousel
@@ -1237,6 +1605,10 @@ public sealed partial class HomeViewModel : ObservableObject
         var effectiveContainer = effectiveMode == DownloadMode.QuickMp4
             ? VideoContainer.Mp4
             : SelectedVideoContainer;
+
+        var audioLang = HasMultipleAudioTracks && SelectedAudioTrack is not null
+            ? SelectedAudioTrack.LanguageCode
+            : settings.PreferredAudioLanguage;
 
         var eval = FormatSelectionEngine.Evaluate(
             effectiveMode,
@@ -1247,7 +1619,8 @@ public sealed partial class HomeViewModel : ObservableObject
             SelectedCodec,
             PreferWatermarkFree && item.IsWatermarkFreeAvailable,
             settings.PreferRemuxOverRecode,
-            item.Formats);
+            item.Formats,
+            audioLang);
 
         string? directUrl = item.DirectMediaUrl;
         if (PreferWatermarkFree && item.IsWatermarkFreeAvailable)
@@ -1277,6 +1650,8 @@ public sealed partial class HomeViewModel : ObservableObject
             AudioFormat = SelectedAudioFormat,
             AudioBitrate = SelectedAudioBitrate,
             CodecPreference = SelectedCodec,
+            AudioLanguage = audioLang,
+            EmbedAudioCoverArt = effectiveMode == DownloadMode.AudioOnly && EmbedAudioCoverArt,
             PreferWatermarkFree = PreferWatermarkFree && item.IsWatermarkFreeAvailable,
             DownloadSubtitles = DownloadSubtitles,
             SubtitleLanguages = SubtitleLanguages,
@@ -1287,6 +1662,10 @@ public sealed partial class HomeViewModel : ObservableObject
             ClipEndSeconds = effectiveMode is DownloadMode.QuickMp4 or DownloadMode.Video or DownloadMode.AudioOnly ? clipEndSec : null,
             OutputDirectory = string.IsNullOrWhiteSpace(OutputDirectory) ? settings.OutputDirectory : OutputDirectory,
             OrganizeByPlatform = settings.OrganizeByPlatform,
+            CreatePlaylistSubfolder = createPlaylistSubfolder,
+            PlaylistTitle = playlistTitle,
+            PlaylistIndex = playlistIndex,
+            PlaylistCount = playlistCount,
             FilenameTemplate = settings.FilenameTemplate,
             DuplicatePolicy = settings.DuplicatePolicy,
             SpeedLimitKbps = settings.SpeedLimitKbps,

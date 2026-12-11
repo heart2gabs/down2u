@@ -1,7 +1,9 @@
+using System.Collections.ObjectModel;
 using System.IO;
 using System.Windows;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using UniversalVideoDownloader.App.Converters;
 using UniversalVideoDownloader.App.Services;
 using UniversalVideoDownloader.Core.Enums;
 using UniversalVideoDownloader.Core.Interfaces;
@@ -9,6 +11,7 @@ using UniversalVideoDownloader.Core.Models;
 using UniversalVideoDownloader.Core.Services;
 using UniversalVideoDownloader.Infrastructure.Companion;
 using UniversalVideoDownloader.Infrastructure.Dependencies;
+using UniversalVideoDownloader.Infrastructure.Storage;
 
 namespace UniversalVideoDownloader.App.ViewModels;
 
@@ -27,11 +30,14 @@ public sealed partial class SettingsViewModel : ObservableObject
     private readonly ClipboardMonitorService _clipboardMonitor;
     private readonly ShellService _shell;
     private readonly IDiagnosticsLogger _logger;
+    private readonly AppPaths _paths;
     private bool _suppressSave;
     private DependencyStatus? _lastDepStatus;
     private HardwareEncoderCapabilities? _lastHwCaps;
+    private CacheUsageInfo? _lastCacheUsage;
 
     public event EventHandler<AppUpdateInfo>? AppUpdateAvailable;
+    public event EventHandler<(string Message, bool IsError)>? TransientNoticeRequested;
 
     public string AppVersionDisplay => $"down2u v{_appUpdateService.CurrentVersion}";
     public string AppVersionShort => $"v{_appUpdateService.CurrentVersion}";
@@ -50,16 +56,21 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private DownloadMode _clipboardAutoDownloadMode = DownloadMode.QuickMp4;
     [ObservableProperty] private bool _autoCheckAppUpdates = true;
     [ObservableProperty] private bool _enableBrowserCompanion = true;
+    [ObservableProperty] private bool _enableExplorerContextMenu;
     [ObservableProperty] private string _companionStatusText = string.Empty;
     [ObservableProperty] private bool _isCheckingAppUpdate;
     [ObservableProperty] private string _appUpdateCheckMessage = string.Empty;
 
     // Downloads
     [ObservableProperty] private string _outputDirectory = string.Empty;
+    [ObservableProperty] private string _outputDriveFreeSpaceText = string.Empty;
     [ObservableProperty] private DownloadMode _defaultDownloadMode = DownloadMode.QuickMp4;
     [ObservableProperty] private VideoQualityPreset _defaultVideoQuality = VideoQualityPreset.Best;
     [ObservableProperty] private VideoContainer _defaultVideoContainer = VideoContainer.Mp4;
     [ObservableProperty] private AudioFormat _defaultAudioFormat = AudioFormat.Mp3;
+    [ObservableProperty] private string _preferredAudioLanguage = "original";
+    [ObservableProperty] private bool _embedAudioCoverArt;
+    [ObservableProperty] private bool _createPlaylistSubfolder;
     [ObservableProperty] private int _maxConcurrentDownloads = 3;
     [ObservableProperty] private int _speedLimitKbps;
     [ObservableProperty] private int _autoRetryAttempts = 2;
@@ -91,6 +102,12 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private double _dependencyUpdatePercent;
     [ObservableProperty] private string _dependencyUpdateMessage = string.Empty;
     [ObservableProperty] private string _recentLogsText = string.Empty;
+    [ObservableProperty] private string _cacheUsageText = "—";
+    [ObservableProperty] private bool _isCleaningCache;
+    [ObservableProperty] private string _cacheStatusMessage = string.Empty;
+    [ObservableProperty] private string _settingsBackupMessage = string.Empty;
+
+    public ObservableCollection<FilterOption> PreferredAudioLanguageOptions { get; } = [];
 
     public IReadOnlyList<FilterOption> LanguageOptions { get; } =
     [
@@ -133,7 +150,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         WindowsStartupService startupService,
         ClipboardMonitorService clipboardMonitor,
         ShellService shell,
-        IDiagnosticsLogger logger)
+        IDiagnosticsLogger logger,
+        AppPaths paths)
     {
         _settingsService = settingsService;
         _dependencyManager = dependencyManager;
@@ -146,14 +164,81 @@ public sealed partial class SettingsViewModel : ObservableObject
         _clipboardMonitor = clipboardMonitor;
         _shell = shell;
         _logger = logger;
+        _paths = paths;
 
+        RebuildPreferredAudioLanguageOptions();
         LoadFromModel(settingsService.Current);
         RefreshCompanionStatus();
+        UpdateOutputDriveFreeSpace();
+
+        _settingsService.SettingsChanged += (_, s) =>
+        {
+            var disp = Application.Current?.Dispatcher;
+            void SyncExternal()
+            {
+                if (_suppressSave) return;
+                if (SpeedLimitKbps != s.SpeedLimitKbps)
+                {
+                    _suppressSave = true;
+                    try
+                    {
+                        SpeedLimitKbps = s.SpeedLimitKbps;
+                        SpeedLimitKbpsText = s.SpeedLimitKbps.ToString();
+                    }
+                    finally
+                    {
+                        _suppressSave = false;
+                    }
+                }
+            }
+
+            if (disp is null || disp.CheckAccess()) SyncExternal();
+            else disp.BeginInvoke(SyncExternal);
+        };
+
         LocalizationService.Instance.LanguageChanged += (_, _) =>
         {
+            RebuildPreferredAudioLanguageOptions();
             RefreshCompanionStatus();
             RefreshLocalizedDiagnosticsDisplay();
+            UpdateOutputDriveFreeSpace();
+            RefreshCacheUsageDisplay();
+            if (EnableExplorerContextMenu)
+                _startupService.SetExplorerContextMenuEnabled(true);
         };
+    }
+
+    private void RebuildPreferredAudioLanguageOptions()
+    {
+        var current = PreferredAudioLanguage;
+        var prevSuppress = _suppressSave;
+        _suppressSave = true;
+        try
+        {
+            var loc = LocalizationService.Instance;
+            PreferredAudioLanguageOptions.Clear();
+            PreferredAudioLanguageOptions.Add(new("original", loc["Settings_AudioLangOriginal"]));
+            PreferredAudioLanguageOptions.Add(new("auto", loc["Settings_AudioLangAuto"]));
+            PreferredAudioLanguageOptions.Add(new("pt", "Português (pt)"));
+            PreferredAudioLanguageOptions.Add(new("en", "English (en)"));
+            PreferredAudioLanguageOptions.Add(new("es", "Español (es)"));
+            PreferredAudioLanguageOptions.Add(new("ja", "日本語 (ja)"));
+            PreferredAudioLanguageOptions.Add(new("fr", "Français (fr)"));
+            PreferredAudioLanguageOptions.Add(new("de", "Deutsch (de)"));
+            PreferredAudioLanguageOptions.Add(new("it", "Italiano (it)"));
+
+            if (!string.IsNullOrWhiteSpace(current) &&
+                !PreferredAudioLanguageOptions.Any(o => o.Value.Equals(current, StringComparison.OrdinalIgnoreCase)))
+            {
+                PreferredAudioLanguageOptions.Add(new(current, $"{FormatSelectionEngine.GetLanguageDisplayName(current)} ({current})"));
+            }
+
+            PreferredAudioLanguage = string.IsNullOrWhiteSpace(current) ? "original" : current;
+        }
+        finally
+        {
+            _suppressSave = prevSuppress;
+        }
     }
 
     public async Task InitializeDiagnosticsAsync()
@@ -161,8 +246,36 @@ public sealed partial class SettingsViewModel : ObservableObject
         var status = await _dependencyManager.GetStatusAsync();
         _lastDepStatus = status;
         _lastHwCaps = await _hwDetector.DetectAsync(status.FfmpegPath);
-        await Application.Current.Dispatcher.InvokeAsync(RefreshLocalizedDiagnosticsDisplay);
+        _lastCacheUsage = await Task.Run(() => StorageMaintenanceService.CalculateCacheUsage(_paths, _logger.CurrentLogFilePath));
+        await Application.Current.Dispatcher.InvokeAsync(() =>
+        {
+            RefreshLocalizedDiagnosticsDisplay();
+            RefreshCacheUsageDisplay();
+            UpdateOutputDriveFreeSpace();
+        });
         await RefreshLogsAsync();
+    }
+
+    private void RefreshCacheUsageDisplay()
+    {
+        if (_lastCacheUsage is not { } usage)
+            return;
+
+        CacheUsageText = LocalizationService.Instance.Format(
+            "Settings_CacheUsageFormat",
+            ByteFormatter.FormatBytes(usage.TotalBytes),
+            usage.FileCount);
+    }
+
+    private void UpdateOutputDriveFreeSpace()
+    {
+        var dir = string.IsNullOrWhiteSpace(OutputDirectory)
+            ? AppSettings.GetDefaultDownloadsFolder()
+            : OutputDirectory;
+        var info = StorageMaintenanceService.GetDriveFreeSpace(dir);
+        OutputDriveFreeSpaceText = info is not null
+            ? LocalizationService.Instance.Format("Storage_FreeSpaceShort", ByteFormatter.FormatBytes(info.AvailableBytes), info.DriveName)
+            : string.Empty;
     }
 
     private void RefreshLocalizedDiagnosticsDisplay()
@@ -208,12 +321,16 @@ public sealed partial class SettingsViewModel : ObservableObject
             ClipboardAutoDownloadMode = s.ClipboardAutoDownloadMode;
             AutoCheckAppUpdates = s.AutoCheckAppUpdates;
             EnableBrowserCompanion = s.EnableBrowserCompanion;
+            EnableExplorerContextMenu = s.EnableExplorerContextMenu || _startupService.IsExplorerContextMenuEnabled();
 
             OutputDirectory = s.OutputDirectory;
             DefaultDownloadMode = s.DefaultDownloadMode;
             DefaultVideoQuality = s.DefaultVideoQuality;
             DefaultVideoContainer = s.DefaultVideoContainer;
             DefaultAudioFormat = s.DefaultAudioFormat;
+            PreferredAudioLanguage = string.IsNullOrWhiteSpace(s.PreferredAudioLanguage) ? "original" : s.PreferredAudioLanguage;
+            EmbedAudioCoverArt = s.EmbedAudioCoverArt;
+            CreatePlaylistSubfolder = s.CreatePlaylistSubfolder;
             MaxConcurrentDownloads = Math.Clamp(s.MaxConcurrentDownloads, 1, 10);
             SpeedLimitKbps = Math.Max(0, s.SpeedLimitKbps);
             AutoRetryAttempts = Math.Clamp(s.AutoRetryAttempts, 0, 5);
@@ -248,7 +365,14 @@ public sealed partial class SettingsViewModel : ObservableObject
         OnPropertyChanged(nameof(IsDownloadsTab));
         OnPropertyChanged(nameof(IsAdvancedTab));
         if (value == "advanced")
+        {
             _ = RefreshLogsAsync();
+            _ = RefreshCacheUsageAsync();
+        }
+        else if (value == "downloads")
+        {
+            UpdateOutputDriveFreeSpace();
+        }
     }
 
     partial void OnLanguageChanged(string value)
@@ -302,17 +426,31 @@ public sealed partial class SettingsViewModel : ObservableObject
         PersistSettings();
     }
 
+    partial void OnEnableExplorerContextMenuChanged(bool value)
+    {
+        if (!_suppressSave)
+            _startupService.SetExplorerContextMenuEnabled(value);
+        PersistSettings();
+    }
+
     private void RefreshCompanionStatus()
     {
         CompanionStatusText = _companionBridge.IsRunning
             ? $"127.0.0.1:{_companionBridge.Port}"
             : LocalizationService.Instance["Settings_CompanionOffline"];
     }
-    partial void OnOutputDirectoryChanged(string value) => PersistSettings();
+    partial void OnOutputDirectoryChanged(string value)
+    {
+        UpdateOutputDriveFreeSpace();
+        PersistSettings();
+    }
     partial void OnDefaultDownloadModeChanged(DownloadMode value) => PersistSettings();
     partial void OnDefaultVideoQualityChanged(VideoQualityPreset value) => PersistSettings();
     partial void OnDefaultVideoContainerChanged(VideoContainer value) => PersistSettings();
     partial void OnDefaultAudioFormatChanged(AudioFormat value) => PersistSettings();
+    partial void OnPreferredAudioLanguageChanged(string value) => PersistSettings();
+    partial void OnEmbedAudioCoverArtChanged(bool value) => PersistSettings();
+    partial void OnCreatePlaylistSubfolderChanged(bool value) => PersistSettings();
     partial void OnMaxConcurrentDownloadsChanged(int value) => PersistSettings();
     partial void OnSpeedLimitKbpsChanged(int value) => PersistSettings();
     partial void OnAutoRetryAttemptsChanged(int value) => PersistSettings();
@@ -406,7 +544,10 @@ public sealed partial class SettingsViewModel : ObservableObject
             "YouTube",
             "1080p",
             "abc123",
-            "2026-12-03");
+            "2026-12-11",
+            playlistName: "My Playlist",
+            playlistIndex: 1,
+            playlistCount: 12);
         FilenamePreview = $"{sample}.mp4";
     }
 
@@ -426,12 +567,16 @@ public sealed partial class SettingsViewModel : ObservableObject
         s.ClipboardAutoDownloadMode = ClipboardAutoDownloadMode;
         s.AutoCheckAppUpdates = AutoCheckAppUpdates;
         s.EnableBrowserCompanion = EnableBrowserCompanion;
+        s.EnableExplorerContextMenu = EnableExplorerContextMenu;
 
         s.OutputDirectory = OutputDirectory;
         s.DefaultDownloadMode = DefaultDownloadMode;
         s.DefaultVideoQuality = DefaultVideoQuality;
         s.DefaultVideoContainer = DefaultVideoContainer;
         s.DefaultAudioFormat = DefaultAudioFormat;
+        s.PreferredAudioLanguage = PreferredAudioLanguage;
+        s.EmbedAudioCoverArt = EmbedAudioCoverArt;
+        s.CreatePlaylistSubfolder = CreatePlaylistSubfolder;
         s.MaxConcurrentDownloads = Math.Clamp(MaxConcurrentDownloads, 1, 10);
         s.SpeedLimitKbps = Math.Max(0, SpeedLimitKbps);
         s.AutoRetryAttempts = Math.Clamp(AutoRetryAttempts, 0, 5);
@@ -461,7 +606,10 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         var picked = _shell.PickFolder(OutputDirectory, LocalizationService.Instance["Settings_OutputDir"]);
         if (!string.IsNullOrWhiteSpace(picked))
+        {
+            SettingsService.RecordRecentOutputDirectory(_settingsService.Current, picked);
             OutputDirectory = picked;
+        }
     }
 
     [RelayCommand]
@@ -627,6 +775,100 @@ public sealed partial class SettingsViewModel : ObservableObject
         await Application.Current.Dispatcher.InvokeAsync(() => RecentLogsText = text);
     }
 
+    private async Task RefreshCacheUsageAsync()
+    {
+        _lastCacheUsage = await Task.Run(() => StorageMaintenanceService.CalculateCacheUsage(_paths, _logger.CurrentLogFilePath));
+        await Application.Current.Dispatcher.InvokeAsync(RefreshCacheUsageDisplay);
+    }
+
+    [RelayCommand]
+    private async Task ClearCacheAsync()
+    {
+        if (IsCleaningCache) return;
+        IsCleaningCache = true;
+        CacheStatusMessage = string.Empty;
+        try
+        {
+            FilePathToImageConverter.ClearCache();
+            var (deleted, freed) = await StorageMaintenanceService.ClearCacheAsync(_paths, _logger.CurrentLogFilePath);
+            await RefreshCacheUsageAsync();
+            var loc = LocalizationService.Instance;
+            CacheStatusMessage = deleted > 0
+                ? loc.Format("Settings_CacheClearedResult", ByteFormatter.FormatBytes(freed), deleted)
+                : loc["Settings_CacheAlreadyClean"];
+        }
+        finally
+        {
+            IsCleaningCache = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task ExportSettingsAsync()
+    {
+        var loc = LocalizationService.Instance;
+        var dest = _shell.PickSaveFile(
+            loc["Settings_ExportJson"],
+            $"down2u-settings-{DateTime.Now:yyyy-MM-dd}.json",
+            "JSON (*.json)|*.json");
+        if (string.IsNullOrWhiteSpace(dest))
+            return;
+
+        try
+        {
+            await _settingsService.ExportToFileAsync(dest);
+            SettingsBackupMessage = loc.Format("Settings_ExportSuccess", Path.GetFileName(dest));
+            TransientNoticeRequested?.Invoke(this, (SettingsBackupMessage, false));
+        }
+        catch (Exception ex)
+        {
+            _logger.Warn("Settings", $"Settings export failed: {ex.Message}");
+            SettingsBackupMessage = loc["Settings_ExportFailed"];
+            TransientNoticeRequested?.Invoke(this, (SettingsBackupMessage, true));
+        }
+    }
+
+    [RelayCommand]
+    private async Task ImportSettingsAsync()
+    {
+        var loc = LocalizationService.Instance;
+        var src = _shell.PickOpenFile(loc["Settings_ImportJson"], "JSON (*.json)|*.json");
+        if (string.IsNullOrWhiteSpace(src))
+            return;
+
+        try
+        {
+            var imported = await _settingsService.ImportFromFileAsync(src);
+            ApplyFullSettingsLive(imported);
+            SettingsBackupMessage = loc.Format("Settings_ImportSuccess", Path.GetFileName(src));
+            TransientNoticeRequested?.Invoke(this, (SettingsBackupMessage, false));
+        }
+        catch (Exception ex)
+        {
+            _logger.Warn("Settings", $"Settings import failed: {ex.Message}");
+            SettingsBackupMessage = loc["Settings_ImportInvalid"];
+            TransientNoticeRequested?.Invoke(this, (SettingsBackupMessage, true));
+        }
+    }
+
+    private void ApplyFullSettingsLive(AppSettings s)
+    {
+        RebuildPreferredAudioLanguageOptions();
+        LoadFromModel(s);
+        LocalizationService.Instance.SetLanguage(s.Language);
+        _themeManager.ApplyTheme(s.Theme, s.AccentColorHex, Application.Current.MainWindow);
+        _startupService.SetEnabled(s.StartWithWindows);
+        _startupService.SetExplorerContextMenuEnabled(s.EnableExplorerContextMenu);
+        _clipboardMonitor.SetEnabled(s.EnableClipboardMonitor);
+        if (s.EnableBrowserCompanion)
+            _companionBridge.Start(s.BrowserCompanionPort);
+        else
+            _companionBridge.Stop();
+        RefreshCompanionStatus();
+        UpdateOutputDriveFreeSpace();
+        _downloadManager.ApplySettings(s);
+    }
+
     [RelayCommand]
     private async Task RestoreDefaultsAsync()
     {
@@ -640,16 +882,6 @@ public sealed partial class SettingsViewModel : ObservableObject
         if (result != MessageBoxResult.Yes) return;
 
         var defaults = await _settingsService.ResetToDefaultsAsync();
-        LoadFromModel(defaults);
-        LocalizationService.Instance.SetLanguage(defaults.Language);
-        _themeManager.ApplyTheme(defaults.Theme, defaults.AccentColorHex, Application.Current.MainWindow);
-        _startupService.SetEnabled(defaults.StartWithWindows);
-        _clipboardMonitor.SetEnabled(defaults.EnableClipboardMonitor);
-        if (defaults.EnableBrowserCompanion)
-            _companionBridge.Start(defaults.BrowserCompanionPort);
-        else
-            _companionBridge.Stop();
-        RefreshCompanionStatus();
-        _downloadManager.ApplySettings(defaults);
+        ApplyFullSettingsLive(defaults);
     }
 }

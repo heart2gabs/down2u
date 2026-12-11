@@ -27,6 +27,8 @@ public sealed record MediaFormatOption
     public double? VideoBitrateKbps { get; init; }
     public double? AudioBitrateKbps { get; init; }
     public string FormatNote { get; init; } = string.Empty;
+    public string? AudioLanguage { get; init; }
+    public bool IsOriginalAudio { get; init; }
     public bool IsWatermarkFree { get; init; }
     public string? DirectUrl { get; init; }
 
@@ -35,6 +37,11 @@ public sealed record MediaFormatOption
     public bool IsVideoOnly => HasVideo && !HasAudio;
     public bool IsAudioOnly => !HasVideo && HasAudio;
 }
+
+public sealed record AudioTrackOption(
+    string LanguageCode,
+    string DisplayName,
+    bool IsOriginal = false);
 
 public sealed record SubtitleTrack(
     string LanguageCode,
@@ -60,6 +67,7 @@ public sealed class MediaItemInfo
     public string? LocalThumbnailPath { get; set; }
     public MediaKind MediaKind { get; init; } = MediaKind.Video;
     public List<MediaFormatOption> Formats { get; init; } = [];
+    public List<AudioTrackOption> AudioTracks { get; init; } = [];
     public List<SubtitleTrack> Subtitles { get; init; } = [];
     public List<MediaChapter> Chapters { get; init; } = [];
     public string? DirectMediaUrl { get; init; }
@@ -108,6 +116,8 @@ public sealed class DownloadRequest
     public AudioFormat AudioFormat { get; init; } = AudioFormat.Mp3;
     public AudioBitrate AudioBitrate { get; init; } = AudioBitrate.Original;
     public VideoCodecPreference CodecPreference { get; init; } = VideoCodecPreference.Auto;
+    public string? AudioLanguage { get; init; }
+    public bool EmbedAudioCoverArt { get; init; }
     public bool PreferWatermarkFree { get; init; }
     public bool DownloadSubtitles { get; init; }
     public string SubtitleLanguages { get; init; } = "pt,en,es";
@@ -121,6 +131,10 @@ public sealed class DownloadRequest
     public bool HasClipRange => ClipStartSeconds.HasValue || ClipEndSeconds.HasValue;
     public string OutputDirectory { get; init; } = string.Empty;
     public bool OrganizeByPlatform { get; init; }
+    public bool CreatePlaylistSubfolder { get; init; }
+    public string? PlaylistTitle { get; init; }
+    public int? PlaylistIndex { get; init; }
+    public int? PlaylistCount { get; init; }
     public string FilenameTemplate { get; init; } = "{title}";
     public DuplicateFilePolicy DuplicatePolicy { get; init; } = DuplicateFilePolicy.AutoRename;
     public int SpeedLimitKbps { get; init; }
@@ -161,6 +175,7 @@ public sealed class DownloadJob
     public string? ErrorMessage { get; set; }
     public string? ErrorTechnicalDetails { get; set; }
     public int RetryCount { get; set; }
+    public int Priority { get; set; }
     public DateTime CreatedAtUtc { get; init; } = DateTime.UtcNow;
     public DateTime UpdatedAtUtc { get; set; } = DateTime.UtcNow;
     public DateTime? CompletedAtUtc { get; set; }
@@ -192,6 +207,7 @@ public sealed class DownloadJob
         ErrorMessage = ErrorMessage,
         ErrorTechnicalDetails = ErrorTechnicalDetails,
         RetryCount = RetryCount,
+        Priority = Priority,
         CreatedAtUtc = CreatedAtUtc,
         UpdatedAtUtc = UpdatedAtUtc,
         CompletedAtUtc = CompletedAtUtc,
@@ -271,7 +287,18 @@ public sealed record LocalMediaProbeResult(
     string AudioCodec,
     bool HasVideo,
     bool HasAudio,
-    bool IsValid = true);
+    bool IsValid = true,
+    double? Fps = null,
+    long? BitrateBps = null,
+    string? ColorSpace = null,
+    string? ColorTransfer = null,
+    string? ColorPrimaries = null,
+    string? PixelFormat = null,
+    bool IsHdr = false,
+    bool IsVariableFrameRate = false,
+    int? AudioSampleRate = null,
+    int? AudioChannels = null,
+    string? ContainerFormat = null);
 
 public sealed record LocalConversionRequest
 {
@@ -283,10 +310,36 @@ public sealed record LocalConversionRequest
     public AudioBitrate AudioBitrate { get; init; } = AudioBitrate.Kbps320;
     public int AnimatedFps { get; init; } = 15;
     public int AnimatedMaxWidth { get; init; } = 480;
+    public double? TrimStartSeconds { get; init; }
+    public double? TrimEndSeconds { get; init; }
+    public bool HasTrimRange => TrimStartSeconds.HasValue || TrimEndSeconds.HasValue;
+    public int TargetResizeHeight { get; init; } = 1080;
+    public double TargetCfrFps { get; init; }
     public HardwareAccelerationMode HardwareAcceleration { get; init; } = HardwareAccelerationMode.Auto;
     public string ConversionPreset { get; init; } = "medium";
     public DuplicateFilePolicy DuplicatePolicy { get; init; } = DuplicateFilePolicy.AutoRename;
 }
+
+public sealed record LocalConcatenationRequest
+{
+    public IReadOnlyList<string> InputFilePaths { get; init; } = [];
+    public string? OutputDirectory { get; init; }
+    public HardwareAccelerationMode HardwareAcceleration { get; init; } = HardwareAccelerationMode.Auto;
+    public string ConversionPreset { get; init; } = "medium";
+    public DuplicateFilePolicy DuplicatePolicy { get; init; } = DuplicateFilePolicy.AutoRename;
+}
+
+public sealed record CacheUsageInfo(
+    long TotalBytes,
+    int FileCount,
+    long ThumbnailBytes,
+    long OldLogBytes,
+    long TempBytes);
+
+public sealed record DriveFreeSpaceInfo(
+    long AvailableBytes,
+    long TotalBytes,
+    string DriveName);
 
 public sealed record LocalConversionResult(
     bool Success,

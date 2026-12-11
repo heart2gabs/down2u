@@ -17,15 +17,21 @@ public sealed class AppSettings
     public bool AutoCheckAppUpdates { get; set; } = true;
     public bool EnableBrowserCompanion { get; set; } = true;
     public int BrowserCompanionPort { get; set; } = 47291;
+    public bool EnableExplorerContextMenu { get; set; } = false; // Opt-in per-user HKCU Explorer menu
 
     // Downloads
     public string OutputDirectory { get; set; } = GetDefaultDownloadsFolder();
+    public List<string> RecentOutputDirectories { get; set; } = [];
+    public List<string> FavoriteOutputDirectories { get; set; } = [];
     public DownloadMode DefaultDownloadMode { get; set; } = DownloadMode.QuickMp4;
     public VideoQualityPreset DefaultVideoQuality { get; set; } = VideoQualityPreset.Best;
     public VideoContainer DefaultVideoContainer { get; set; } = VideoContainer.Mp4;
     public AudioFormat DefaultAudioFormat { get; set; } = AudioFormat.Mp3;
     public AudioBitrate DefaultAudioBitrate { get; set; } = AudioBitrate.Kbps320;
     public VideoCodecPreference DefaultVideoCodec { get; set; } = VideoCodecPreference.Auto;
+    public string PreferredAudioLanguage { get; set; } = "original"; // "original", "auto", or ISO language code (e.g. "pt", "en")
+    public bool EmbedAudioCoverArt { get; set; } = false;
+    public bool CreatePlaylistSubfolder { get; set; } = false;
     public int MaxConcurrentDownloads { get; set; } = 3;
     public int SpeedLimitKbps { get; set; } = 0; // 0 = unlimited
     public int AutoRetryAttempts { get; set; } = 2;

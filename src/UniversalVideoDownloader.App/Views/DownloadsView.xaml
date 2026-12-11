@@ -12,17 +12,50 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <!-- Header & Global Queue Controls (wraps cleanly on narrow Snap Layouts) -->
-        <DockPanel Grid.Row="0" Margin="0,0,0,16" LastChildFill="False">
-            <TextBlock DockPanel.Dock="Left" Text="{DynamicResource Downloads_Title}" Style="{StaticResource PageTitleText}"
-                       VerticalAlignment="Top" Margin="0,0,16,8" />
+        <!-- Header & Global Queue Controls -->
+        <StackPanel Grid.Row="0" Margin="0,0,0,12">
+            <DockPanel LastChildFill="False" Margin="0,0,0,10">
+                <TextBlock DockPanel.Dock="Left" Text="{DynamicResource Downloads_Title}" Style="{StaticResource PageTitleText}"
+                           VerticalAlignment="Center" Margin="0,0,16,0" />
 
-            <WrapPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                <!-- v2.0 Post-Queue Action Selector -->
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,10,8">
+                <WrapPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Style="{StaticResource SecondaryButton}" Padding="10,6" MinHeight="32" Margin="0,0,8,0"
+                            Command="{Binding OpenDownloadsFolderCommand}"
+                            ToolTip="{DynamicResource Downloads_OpenDownloadsFolder}"
+                            AutomationProperties.Name="{DynamicResource Downloads_OpenDownloadsFolder}">
+                        <TextBlock Text="&#xE838;" Style="{StaticResource GlyphIcon}" FontSize="13" />
+                    </Button>
+                    <Button Style="{StaticResource SecondaryButton}" Padding="11,6" MinHeight="32" Margin="0,0,8,0"
+                            Visibility="{Binding HasFailedItems, Converter={StaticResource BoolToVis}}"
+                            Command="{Binding RetryAllFailedCommand}" Content="{DynamicResource Downloads_RetryAllFailed}" />
+                    <Button Style="{StaticResource SecondaryButton}" Padding="11,6" MinHeight="32" Margin="0,0,8,0"
+                            IsEnabled="{Binding HasPausableItems}"
+                            Command="{Binding PauseAllCommand}" Content="{DynamicResource Downloads_PauseAll}" />
+                    <Button Style="{StaticResource SecondaryButton}" Padding="11,6" MinHeight="32" Margin="0,0,8,0"
+                            IsEnabled="{Binding HasResumableItems}"
+                            Command="{Binding ResumeAllCommand}" Content="{DynamicResource Downloads_ResumeAll}" />
+                    <Button Style="{StaticResource GhostButton}" Padding="10,6" MinHeight="32"
+                            IsEnabled="{Binding HasClearableItems}"
+                            Command="{Binding ClearCompletedCommand}" Content="{DynamicResource Downloads_ClearCompleted}" />
+                </WrapPanel>
+            </DockPanel>
+
+            <!-- Compact Quick Settings Strip (Speed Limit & Post-Queue Action) -->
+            <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,16,4">
+                    <TextBlock Text="{DynamicResource Downloads_SpeedLimitLabel}" Style="{StaticResource CaptionText}"
+                               VerticalAlignment="Center" Margin="0,0,6,0" />
+                    <ComboBox Width="118" MinHeight="30"
+                              ToolTip="{DynamicResource Downloads_SpeedLimitTooltip}"
+                              ItemsSource="{Binding SpeedLimitOptions}"
+                              SelectedItem="{Binding SelectedSpeedLimit}"
+                              DisplayMemberPath="Label" />
+                </StackPanel>
+
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,4">
                     <TextBlock Text="{DynamicResource Downloads_PostQueueLabel}" Style="{StaticResource CaptionText}"
-                               VerticalAlignment="Center" Margin="0,0,7,0" />
-                    <ComboBox Width="140" MinHeight="32"
+                               VerticalAlignment="Center" Margin="0,0,6,0" />
+                    <ComboBox Width="144" MinHeight="30"
                               ToolTip="{DynamicResource Downloads_PostQueueTooltip}"
                               ItemsSource="{Binding PostQueueActions}"
                               SelectedItem="{Binding SelectedPostQueueAction}">
@@ -33,24 +66,8 @@
                         </ComboBox.ItemTemplate>
                     </ComboBox>
                 </StackPanel>
-
-                <Button Style="{StaticResource SecondaryButton}" Padding="10,7" MinHeight="34" Margin="0,0,8,8"
-                        Command="{Binding OpenDownloadsFolderCommand}"
-                        ToolTip="{DynamicResource Downloads_OpenDownloadsFolder}"
-                        AutomationProperties.Name="{DynamicResource Downloads_OpenDownloadsFolder}">
-                    <TextBlock Text="&#xE838;" Style="{StaticResource GlyphIcon}" FontSize="13" />
-                </Button>
-                <Button Style="{StaticResource SecondaryButton}" Padding="12,7" MinHeight="34" Margin="0,0,8,8"
-                        IsEnabled="{Binding HasPausableItems}"
-                        Command="{Binding PauseAllCommand}" Content="{DynamicResource Downloads_PauseAll}" />
-                <Button Style="{StaticResource SecondaryButton}" Padding="12,7" MinHeight="34" Margin="0,0,8,8"
-                        IsEnabled="{Binding HasResumableItems}"
-                        Command="{Binding ResumeAllCommand}" Content="{DynamicResource Downloads_ResumeAll}" />
-                <Button Style="{StaticResource GhostButton}" Padding="11,7" MinHeight="34" Margin="0,0,0,8"
-                        IsEnabled="{Binding HasClearableItems}"
-                        Command="{Binding ClearCompletedCommand}" Content="{DynamicResource Downloads_ClearCompleted}" />
             </WrapPanel>
-        </DockPanel>
+        </StackPanel>
 
         <!-- Filter Tabs & Search (responsive wrap so no filter tab is ever clipped) -->
         <WrapPanel Grid.Row="1" Margin="0,0,0,14" VerticalAlignment="Center">
@@ -108,12 +125,13 @@
         </StackPanel>
 
         <!-- Virtualized Modern File-Manager Style List -->
-        <ListBox Grid.Row="2" ItemsSource="{Binding FilteredItems}"
+        <ListBox x:Name="DownloadsListBox" Grid.Row="2" ItemsSource="{Binding FilteredItems}"
                  Background="Transparent" BorderThickness="0"
                  Foreground="{DynamicResource TextPrimaryBrush}"
                  ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                  VirtualizingPanel.IsVirtualizing="True"
                  VirtualizingPanel.ScrollUnit="Pixel"
+                 PreviewKeyDown="DownloadsListBox_OnPreviewKeyDown"
                  Visibility="{Binding IsEmpty, Converter={StaticResource InverseBoolToVis}}">
             <ListBox.ItemContainerStyle>
                 <Style TargetType="ListBoxItem">
@@ -148,6 +166,7 @@
                         </Border.Style>
                         <Border.ContextMenu>
                             <ContextMenu>
+                                <MenuItem Header="{DynamicResource Action_MoveToTop}" Command="{Binding MoveToTopCommand}" IsEnabled="{Binding CanMoveToTop}" />
                                 <MenuItem Header="{DynamicResource Action_Pause}" Command="{Binding PauseCommand}" IsEnabled="{Binding CanPause}" />
                                 <MenuItem Header="{DynamicResource Action_Resume}" Command="{Binding ResumeCommand}" IsEnabled="{Binding CanResume}" />
                                 <MenuItem Header="{DynamicResource Action_Cancel}" Command="{Binding CancelCommand}" IsEnabled="{Binding CanCancel}" />
@@ -155,6 +174,9 @@
                                 <Separator />
                                 <MenuItem Header="{DynamicResource Action_OpenFile}" Command="{Binding OpenFileCommand}" IsEnabled="{Binding CanOpenFile}" />
                                 <MenuItem Header="{DynamicResource Action_OpenFolder}" Command="{Binding OpenFolderCommand}" />
+                                <MenuItem Header="{DynamicResource Action_CopyFile}" InputGestureText="Ctrl+C" Command="{Binding CopyFileCommand}" IsEnabled="{Binding CanOpenFile}" />
+                                <MenuItem Header="{DynamicResource Action_SendToConverter}" Command="{Binding SendToConverterCommand}" IsEnabled="{Binding CanSendToConverter}" />
+                                <MenuItem Header="{DynamicResource Action_MediaDetails}" Command="{Binding InspectMediaCommand}" IsEnabled="{Binding CanOpenFile}" />
                                 <MenuItem Header="{DynamicResource Action_CopyLink}" Command="{Binding CopyLinkCommand}" />
                                 <Separator />
                                 <MenuItem Header="{DynamicResource Action_Remove}" Command="{Binding RemoveCommand}" />
@@ -230,6 +252,11 @@
 
                                 <!-- Quick Row Actions -->
                                 <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button Style="{StaticResource GhostButton}" Command="{Binding MoveToTopCommand}"
+                                            Visibility="{Binding CanMoveToTop, Converter={StaticResource BoolToVis}}"
+                                            ToolTip="{DynamicResource Action_MoveToTop}" AutomationProperties.Name="{DynamicResource Action_MoveToTop}">
+                                        <TextBlock Text="&#xE74A;" Style="{StaticResource GlyphIcon}" FontSize="12" />
+                                    </Button>
                                     <Button Style="{StaticResource GhostButton}" Command="{Binding PauseCommand}"
                                             Visibility="{Binding CanPause, Converter={StaticResource BoolToVis}}"
                                             ToolTip="{DynamicResource Action_Pause}" AutomationProperties.Name="{DynamicResource Action_Pause}">
@@ -244,6 +271,11 @@
                                             Visibility="{Binding CanRetry, Converter={StaticResource BoolToVis}}"
                                             ToolTip="{DynamicResource Action_Retry}" AutomationProperties.Name="{DynamicResource Action_Retry}">
                                         <TextBlock Text="&#xE72C;" Style="{StaticResource GlyphIcon}" FontSize="13" />
+                                    </Button>
+                                    <Button Style="{StaticResource GhostButton}" Command="{Binding SendToConverterCommand}"
+                                            Visibility="{Binding CanSendToConverter, Converter={StaticResource BoolToVis}}"
+                                            ToolTip="{DynamicResource Action_SendToConverter}" AutomationProperties.Name="{DynamicResource Action_SendToConverter}">
+                                        <TextBlock Text="&#xE8AB;" Style="{StaticResource GlyphIcon}" FontSize="13" />
                                     </Button>
                                     <Button Style="{StaticResource GhostButton}" Command="{Binding OpenFileCommand}"
                                             Visibility="{Binding CanOpenFile, Converter={StaticResource BoolToVis}}"
@@ -282,6 +314,16 @@
                                         <TextBlock Text="{DynamicResource Action_TechnicalDetails}" FontSize="11" />
                                     </Button>
                                 </Grid>
+                                <WrapPanel Margin="0,6,0,0" VerticalAlignment="Center">
+                                    <Button Style="{StaticResource PrimaryButton}" Padding="10,4" MinHeight="26" Margin="0,0,8,0"
+                                            Visibility="{Binding CanRecoverYtDlp, Converter={StaticResource BoolToVis}}"
+                                            Command="{Binding UpdateYtDlpAndRetryCommand}">
+                                        <TextBlock Text="{DynamicResource Recovery_UpdateYtDlpAndRetry}" FontSize="11.5" FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource PrimaryCtaFgBrush}" />
+                                    </Button>
+                                    <TextBlock Text="{Binding RecoveryStatusText}" Style="{StaticResource CaptionText}" VerticalAlignment="Center"
+                                               Visibility="{Binding RecoveryStatusText, Converter={StaticResource StringToVis}}" />
+                                </WrapPanel>
                                 <TextBox Margin="0,6,0,0" IsReadOnly="True" Text="{Binding ErrorTechnicalDetails, Mode=OneWay}"
                                          FontFamily="Consolas" FontSize="11" TextWrapping="Wrap" MaxHeight="90"
                                          VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Top"

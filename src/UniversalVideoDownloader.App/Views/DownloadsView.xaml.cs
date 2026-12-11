@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using UniversalVideoDownloader.App.ViewModels;
 
@@ -25,6 +26,19 @@ public partial class DownloadsView : UserControl
             item.CanOpenFile)
         {
             item.OpenFileCommand.Execute(null);
+            e.Handled = true;
+        }
+    }
+
+    private void DownloadsListBox_OnPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.C &&
+            (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control &&
+            Keyboard.FocusedElement is not TextBoxBase &&
+            DownloadsListBox.SelectedItem is DownloadItemViewModel item &&
+            item.CanOpenFile)
+        {
+            item.CopyFileCommand.Execute(null);
             e.Handled = true;
         }
     }

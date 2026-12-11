@@ -1,3 +1,4 @@
+using System.Collections.Specialized;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -197,6 +198,46 @@ public sealed class ShellService
         }
     }
 
+    public int CopyFileToClipboard(string? filePath) =>
+        CopyFilesToClipboard([filePath]);
+
+    public int CopyFilesToClipboard(IEnumerable<string?> filePaths)
+    {
+        if (filePaths is null) return 0;
+
+        var valid = new StringCollection();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var raw in filePaths)
+        {
+            if (string.IsNullOrWhiteSpace(raw) || !File.Exists(raw))
+                continue;
+
+            try
+            {
+                var full = Path.GetFullPath(raw);
+                if (seen.Add(full))
+                    valid.Add(full);
+            }
+            catch
+            {
+                // Skip invalid path
+            }
+        }
+
+        if (valid.Count == 0)
+            return 0;
+
+        try
+        {
+            Clipboard.SetFileDropList(valid);
+            return valid.Count;
+        }
+        catch
+        {
+            return 0;
+        }
+    }
+
     public string? GetClipboardText()
     {
         try
@@ -245,6 +286,32 @@ public sealed class ShellService
         };
 
         return dialog.ShowDialog() == true ? dialog.FileNames : [];
+    }
+
+    public string? PickSaveFile(string title, string defaultFileName, string filter)
+    {
+        var dialog = new SaveFileDialog
+        {
+            Title = title,
+            FileName = defaultFileName,
+            Filter = filter,
+            AddExtension = true,
+            OverwritePrompt = true
+        };
+
+        return dialog.ShowDialog() == true ? dialog.FileName : null;
+    }
+
+    public string? PickOpenFile(string title, string filter)
+    {
+        var dialog = new OpenFileDialog
+        {
+            Title = title,
+            Filter = filter,
+            CheckFileExists = true
+        };
+
+        return dialog.ShowDialog() == true ? dialog.FileName : null;
     }
 
     public bool SleepComputer()

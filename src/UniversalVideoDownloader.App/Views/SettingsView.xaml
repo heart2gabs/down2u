@@ -221,6 +221,21 @@
                         </StackPanel>
                     </Border>
 
+                    <!-- Opt-in Windows Explorer Context Menu (Per-User HKCU) -->
+                    <Border Style="{StaticResource SurfacePanel}" Padding="20,16" Margin="0,0,0,12">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                                <TextBlock Text="{DynamicResource Settings_ExplorerContextMenu}" Style="{StaticResource SectionHeadingText}" />
+                                <TextBlock Text="{DynamicResource Settings_ExplorerContextMenuDesc}" Style="{StaticResource SecondaryText}" Margin="0,2,0,0" TextWrapping="Wrap" />
+                            </StackPanel>
+                            <CheckBox Grid.Column="1" Style="{StaticResource ToggleSwitchStyle}" IsChecked="{Binding EnableExplorerContextMenu}" />
+                        </Grid>
+                    </Border>
+
                     <!-- App Version & GitHub Releases Self-Updater -->
                     <Border Style="{StaticResource SurfacePanel}" Padding="20,16" Margin="0,0,0,20">
                         <StackPanel>
@@ -284,6 +299,8 @@
                                     <TextBlock Text="&#xE838;" Style="{StaticResource GlyphIcon}" FontSize="13" />
                                 </Button>
                             </Grid>
+                            <TextBlock Text="{Binding OutputDriveFreeSpaceText}" Style="{StaticResource CaptionText}" Margin="2,6,0,0"
+                                       Visibility="{Binding OutputDriveFreeSpaceText, Converter={StaticResource StringToVis}}" />
                         </StackPanel>
                     </Border>
 
@@ -360,19 +377,70 @@
                         </Grid>
                     </Border>
 
-                    <!-- Organize by Platform -->
+                    <!-- Organize by Platform & Playlist Subfolder -->
                     <Border Style="{StaticResource SurfacePanel}" Padding="20,16" Margin="0,0,0,12">
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <StackPanel Grid.Column="0" Margin="0,0,16,0">
-                                <TextBlock Text="{DynamicResource Settings_OrganizeByPlatform}" Style="{StaticResource SectionHeadingText}" />
-                                <TextBlock Text="{DynamicResource Settings_OrganizeByPlatformDesc}" Style="{StaticResource SecondaryText}" Margin="0,2,0,0" TextWrapping="Wrap" />
-                            </StackPanel>
-                            <CheckBox Grid.Column="1" Style="{StaticResource ToggleSwitchStyle}" IsChecked="{Binding OrganizeByPlatform}" />
-                        </Grid>
+                        <StackPanel>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                                    <TextBlock Text="{DynamicResource Settings_OrganizeByPlatform}" Style="{StaticResource SectionHeadingText}" />
+                                    <TextBlock Text="{DynamicResource Settings_OrganizeByPlatformDesc}" Style="{StaticResource SecondaryText}" Margin="0,2,0,0" TextWrapping="Wrap" />
+                                </StackPanel>
+                                <CheckBox Grid.Column="1" Style="{StaticResource ToggleSwitchStyle}" IsChecked="{Binding OrganizeByPlatform}" />
+                            </Grid>
+
+                            <Border Height="1" Background="{DynamicResource HairlineBorderBrush}" Margin="0,12" />
+
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                                    <TextBlock Text="{DynamicResource Settings_CreatePlaylistSubfolder}" Style="{StaticResource SectionHeadingText}" />
+                                    <TextBlock Text="{DynamicResource Settings_CreatePlaylistSubfolderDesc}" Style="{StaticResource SecondaryText}" Margin="0,2,0,0" TextWrapping="Wrap" />
+                                </StackPanel>
+                                <CheckBox Grid.Column="1" Style="{StaticResource ToggleSwitchStyle}" IsChecked="{Binding CreatePlaylistSubfolder}" />
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Preferred Audio Language & Embedded Cover Art -->
+                    <Border Style="{StaticResource SurfacePanel}" Padding="20,16" Margin="0,0,0,12">
+                        <StackPanel>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="220" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Margin="0,0,16,0" VerticalAlignment="Center">
+                                    <TextBlock Text="{DynamicResource Settings_PreferredAudioLang}" Style="{StaticResource SectionHeadingText}" />
+                                    <TextBlock Text="{DynamicResource Settings_PreferredAudioLangDesc}" Style="{StaticResource SecondaryText}" Margin="0,2,0,0" TextWrapping="Wrap" />
+                                </StackPanel>
+                                <ComboBox Grid.Column="1" VerticalAlignment="Center"
+                                          ItemsSource="{Binding PreferredAudioLanguageOptions}"
+                                          SelectedValue="{Binding PreferredAudioLanguage}"
+                                          SelectedValuePath="Value"
+                                          DisplayMemberPath="Label" />
+                            </Grid>
+
+                            <Border Height="1" Background="{DynamicResource HairlineBorderBrush}" Margin="0,12" />
+
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                                    <TextBlock Text="{DynamicResource Settings_EmbedAudioCoverArt}" Style="{StaticResource SectionHeadingText}" />
+                                    <TextBlock Text="{DynamicResource Settings_EmbedAudioCoverArtDesc}" Style="{StaticResource SecondaryText}" Margin="0,2,0,0" TextWrapping="Wrap" />
+                                </StackPanel>
+                                <CheckBox Grid.Column="1" Style="{StaticResource ToggleSwitchStyle}" IsChecked="{Binding EmbedAudioCoverArt}" />
+                            </Grid>
+                        </StackPanel>
                     </Border>
 
                     <!-- Filename Template & Duplicate Policy -->
@@ -559,6 +627,57 @@
                         </StackPanel>
                     </Border>
 
+                    <!-- Cache & Temporary Files Cleanup -->
+                    <Border Style="{StaticResource SurfacePanel}" Padding="20,18" Margin="0,0,0,12">
+                        <StackPanel>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="{DynamicResource Settings_CacheTitle}" Style="{StaticResource SectionHeadingText}" VerticalAlignment="Center" />
+                                        <Border Margin="10,0,0,0" Padding="7,1.5" CornerRadius="5" VerticalAlignment="Center"
+                                                Background="{DynamicResource BadgeNeutralBgBrush}">
+                                            <TextBlock Text="{Binding CacheUsageText}" FontSize="11" FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource TextPrimaryBrush}" />
+                                        </Border>
+                                    </StackPanel>
+                                    <TextBlock Text="{DynamicResource Settings_CacheDesc}" Style="{StaticResource SecondaryText}" Margin="0,3,0,0" TextWrapping="Wrap" />
+                                </StackPanel>
+                                <Button Grid.Column="1" Style="{StaticResource SecondaryButton}" VerticalAlignment="Center"
+                                        Command="{Binding ClearCacheCommand}"
+                                        IsEnabled="{Binding IsCleaningCache, Converter={StaticResource InverseBool}}"
+                                        Content="{DynamicResource Settings_ClearCache}" />
+                            </Grid>
+                            <TextBlock Text="{Binding CacheStatusMessage}" Style="{StaticResource CaptionText}" Margin="0,8,0,0"
+                                       Foreground="{DynamicResource SuccessBrush}"
+                                       Visibility="{Binding CacheStatusMessage, Converter={StaticResource StringToVis}}" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Settings Backup (Export / Import JSON) -->
+                    <Border Style="{StaticResource SurfacePanel}" Padding="20,18" Margin="0,0,0,12">
+                        <StackPanel>
+                            <TextBlock Text="{DynamicResource Settings_BackupTitle}" Style="{StaticResource SectionHeadingText}" />
+                            <TextBlock Text="{DynamicResource Settings_BackupDesc}" Style="{StaticResource SecondaryText}" Margin="0,3,0,12" TextWrapping="Wrap" />
+                            <WrapPanel>
+                                <Button Style="{StaticResource SecondaryButton}" Margin="0,0,10,6"
+                                        Command="{Binding ExportSettingsCommand}"
+                                        Content="{DynamicResource Settings_ExportJson}" />
+                                <Button Style="{StaticResource SecondaryButton}" Margin="0,0,10,6"
+                                        Command="{Binding ImportSettingsCommand}"
+                                        Content="{DynamicResource Settings_ImportJson}" />
+                                <Button Style="{StaticResource GhostButton}" Margin="0,0,0,6"
+                                        Command="{Binding RestoreDefaultsCommand}"
+                                        Content="{DynamicResource Settings_RestoreDefaults}" />
+                            </WrapPanel>
+                            <TextBlock Text="{Binding SettingsBackupMessage}" Style="{StaticResource CaptionText}" Margin="0,4,0,0"
+                                       Visibility="{Binding SettingsBackupMessage, Converter={StaticResource StringToVis}}" />
+                        </StackPanel>
+                    </Border>
+
                     <!-- Diagnostic Logs -->
                     <Border Style="{StaticResource SurfacePanel}" Padding="20,18" Margin="0,0,0,12">
                         <StackPanel>
@@ -577,25 +696,17 @@
                         </StackPanel>
                     </Border>
 
-                    <!-- Restore Defaults & down2u Brand Footer -->
-                    <Grid Margin="0,6,0,24">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <Button Grid.Column="0" Style="{StaticResource SecondaryButton}" HorizontalAlignment="Left" Margin="0,0,12,0"
-                                Command="{Binding RestoreDefaultsCommand}" Content="{DynamicResource Settings_RestoreDefaults}" />
-                        <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                            <Image Source="pack://application:,,,/Assets/logo-mark.png" Width="22" Height="22"
-                                   RenderOptions.BitmapScalingMode="HighQuality" Margin="0,0,8,0" />
-                            <TextBlock Text="{Binding AppVersionDisplay}" FontSize="12" FontWeight="SemiBold"
-                                       Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
-                            <TextBlock Text=" · " FontSize="12" Foreground="{DynamicResource TextTertiaryBrush}" VerticalAlignment="Center" />
-                            <TextBlock Text="{DynamicResource App_Slogan}" FontSize="11.5"
-                                       Foreground="{DynamicResource TextTertiaryBrush}" VerticalAlignment="Center"
-                                       TextTrimming="CharacterEllipsis" />
-                        </StackPanel>
-                    </Grid>
+                    <!-- down2u Brand Footer -->
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,6,0,24">
+                        <Image Source="pack://application:,,,/Assets/logo-mark.png" Width="22" Height="22"
+                               RenderOptions.BitmapScalingMode="HighQuality" Margin="0,0,8,0" />
+                        <TextBlock Text="{Binding AppVersionDisplay}" FontSize="12" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                        <TextBlock Text=" · " FontSize="12" Foreground="{DynamicResource TextTertiaryBrush}" VerticalAlignment="Center" />
+                        <TextBlock Text="{DynamicResource App_Slogan}" FontSize="11.5"
+                                   Foreground="{DynamicResource TextTertiaryBrush}" VerticalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
                 </StackPanel>
 
             </StackPanel>

@@ -32,6 +32,8 @@ public interface IDownloadManager
     Task ResumeAsync(string jobId);
     Task CancelAsync(string jobId);
     Task RetryAsync(string jobId);
+    Task RetryAllFailedAsync();
+    Task MoveToTopAsync(string jobId);
     Task PauseAllAsync();
     Task ResumeAllAsync();
     Task RemoveAsync(string jobId);
@@ -60,6 +62,7 @@ public interface IHistoryRepository
         IEnumerable<(string Key, string? Url, string? MediaId, string? PlatformId)> items,
         CancellationToken cancellationToken = default);
     Task DeleteAsync(string id, CancellationToken cancellationToken = default);
+    Task DeleteBatchAsync(IEnumerable<string> ids, CancellationToken cancellationToken = default);
     Task ClearAsync(CancellationToken cancellationToken = default);
 }
 
@@ -80,6 +83,8 @@ public interface ISettingsService
     Task SaveAsync(AppSettings settings, CancellationToken cancellationToken = default);
     Task SaveSilentAsync(AppSettings settings, CancellationToken cancellationToken = default) => SaveAsync(settings, cancellationToken);
     Task<AppSettings> ResetToDefaultsAsync(CancellationToken cancellationToken = default);
+    Task ExportToFileAsync(string destinationPath, CancellationToken cancellationToken = default);
+    Task<AppSettings> ImportFromFileAsync(string sourcePath, CancellationToken cancellationToken = default);
 }
 
 public interface IDependencyManager
@@ -129,5 +134,16 @@ public interface ILocalMediaConverterService
     Task<LocalConversionResult> ConvertAsync(
         LocalConversionRequest request,
         IProgress<(double Percent, string Status)>? progress = null,
+        CancellationToken cancellationToken = default);
+    Task<LocalConversionResult> ConcatenateAsync(
+        LocalConcatenationRequest request,
+        IProgress<(double Percent, string Status)>? progress = null,
+        CancellationToken cancellationToken = default);
+    Task<LocalConversionResult> CaptureFrameAsync(
+        string inputFilePath,
+        double timestampSeconds,
+        ThumbnailImageFormat imageFormat,
+        string? outputDirectory = null,
+        DuplicateFilePolicy duplicatePolicy = DuplicateFilePolicy.AutoRename,
         CancellationToken cancellationToken = default);
 }

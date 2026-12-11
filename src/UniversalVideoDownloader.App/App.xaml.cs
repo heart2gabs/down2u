@@ -47,9 +47,9 @@ public partial class App : Application
         _instanceMutex = new Mutex(initiallyOwned: true, effectiveMutexName, out var isFirstInstance);
         if (!isFirstInstance)
         {
-            // Forward any CLI / down2u:// launch URL to the running instance via user-scoped Named Pipe (P1-16)
-            var forwardUrl = ExtractLaunchUrl(e.Args);
-            var signaledRunningInstance = TrySendToRunningInstance(forwardUrl);
+            // Forward any CLI (--convert, URL, down2u://) launch action to the running instance via user-scoped Named Pipe
+            var launchAction = LaunchArgumentsParser.ParseCliArgs(e.Args);
+            var signaledRunningInstance = TrySendToRunningInstance(launchAction);
 
             if (!signaledRunningInstance)
             {
@@ -130,6 +130,10 @@ public partial class App : Application
         if (!isVisualQaMode)
         {
             startupService.EnsureUriProtocolRegistered();
+            if (settings.EnableExplorerContextMenu)
+            {
+                startupService.SetExplorerContextMenuEnabled(true);
+            }
         }
 
         var companionBridge = _serviceProvider.GetRequiredService<CompanionBridgeServer>();
@@ -162,12 +166,22 @@ public partial class App : Application
             mainWindow.Show();
         }
 
-        // Handle direct URL argument or custom down2u:// protocol launch
-        var launchUrl = ExtractLaunchUrl(e.Args);
-        if (!string.IsNullOrWhiteSpace(launchUrl))
+        // Handle direct URL argument, down2u:// protocol launch, or Explorer --convert "<path>" launch
+        var initialAction = LaunchArgumentsParser.ParseCliArgs(e.Args);
+        if (initialAction.Kind == LaunchActionKind.AnalyzeUrl && !string.IsNullOrWhiteSpace(initialAction.Url))
         {
             var vm = _serviceProvider.GetRequiredService<MainViewModel>();
-            _ = vm.Home.AnalyzeUrlExternalAsync(launchUrl);
+            _ = vm.Home.AnalyzeUrlExternalAsync(initialAction.Url);
+        }
+        else if (initialAction.Kind == LaunchActionKind.ConvertFiles && initialAction.FilePaths is { Count: > 0 })
+        {
+            var vm = _serviceProvider.GetRequiredService<MainViewModel>();
+            var validFiles = LocalMediaConverterService.ExpandSupportedMediaPaths(initialAction.FilePaths);
+            if (validFiles.Count > 0)
+            {
+                vm.SelectedTabIndex = 3;
+                _ = vm.Converter.AddFilesAsync(validFiles);
+            }
         }
 
 #if DEBUG
@@ -180,38 +194,6 @@ public partial class App : Application
             _ = RunVisualQaCaptureAsync(mainWindow, vm, themeManager, outDir);
         }
 #endif
-    }
-
-    private static string? ExtractLaunchUrl(string[] args)
-    {
-        foreach (var raw in args)
-        {
-            if (raw.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
-                raw.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
-            {
-                return raw;
-            }
-
-            if (raw.StartsWith("down2u://", StringComparison.OrdinalIgnoreCase) &&
-                Uri.TryCreate(raw, UriKind.Absolute, out var customUri))
-            {
-                var query = customUri.Query.TrimStart('?');
-                foreach (var pair in query.Split('&', StringSplitOptions.RemoveEmptyEntries))
-                {
-                    var eq = pair.IndexOf('=');
-                    if (eq > 0 && pair[..eq].Equals("url", StringComparison.OrdinalIgnoreCase))
-                    {
-                        var decoded = Uri.UnescapeDataString(pair[(eq + 1)..]);
-                        if (decoded.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
-                            decoded.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
-                        {
-                            return decoded;
-                        }
-                    }
-                }
-            }
-        }
-        return null;
     }
 
 #if DEBUG
@@ -316,14 +298,14 @@ public partial class App : Application
     }
 #endif
 
-    private static bool TrySendToRunningInstance(string? launchUrl)
+    private static bool TrySendToRunningInstance(LaunchAction action)
     {
         try
         {
             using var client = new NamedPipeClientStream(".", SingleInstancePipeName, PipeDirection.Out, PipeOptions.CurrentUserOnly);
             client.Connect(timeout: 800);
             using var writer = new StreamWriter(client, new UTF8Encoding(false), leaveOpen: true);
-            writer.WriteLine(string.IsNullOrWhiteSpace(launchUrl) ? "SHOW" : launchUrl);
+            writer.WriteLine(LaunchArgumentsParser.SerializeIpcPayload(action));
             writer.Flush();
             return true;
         }
@@ -350,7 +332,7 @@ public partial class App : Application
                         PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
 
                     await server.WaitForConnectionAsync(token).ConfigureAwait(false);
-                    using var reader = new StreamReader(server, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, bufferSize: 2048, leaveOpen: true);
+                    using var reader = new StreamReader(server, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, bufferSize: 4096, leaveOpen: true);
                     var payload = await reader.ReadLineAsync(token).ConfigureAwait(false);
 
                     _ = Dispatcher.BeginInvoke(async () =>
@@ -358,14 +340,24 @@ public partial class App : Application
                         try
                         {
                             window.BringToForeground();
-                            if (!string.IsNullOrWhiteSpace(payload) &&
-                                !payload.Equals("SHOW", StringComparison.OrdinalIgnoreCase) &&
-                                UrlValidator.Validate(payload).IsValid &&
-                                _serviceProvider is not null)
+                            if (_serviceProvider is null)
+                                return;
+
+                            var parsed = LaunchArgumentsParser.ParseIpcPayload(payload);
+                            var vm = _serviceProvider.GetRequiredService<MainViewModel>();
+                            if (parsed.Kind == LaunchActionKind.AnalyzeUrl && !string.IsNullOrWhiteSpace(parsed.Url))
                             {
-                                var vm = _serviceProvider.GetRequiredService<MainViewModel>();
                                 vm.SelectedTabIndex = 0;
-                                await vm.Home.AnalyzeUrlExternalAsync(payload);
+                                await vm.Home.AnalyzeUrlExternalAsync(parsed.Url);
+                            }
+                            else if (parsed.Kind == LaunchActionKind.ConvertFiles && parsed.FilePaths is { Count: > 0 })
+                            {
+                                var valid = LocalMediaConverterService.ExpandSupportedMediaPaths(parsed.FilePaths);
+                                if (valid.Count > 0)
+                                {
+                                    vm.SelectedTabIndex = 3;
+                                    await vm.Converter.AddFilesAsync(valid);
+                                }
                             }
                         }
                         catch

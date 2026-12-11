@@ -10,14 +10,16 @@ using UniversalVideoDownloader.Core.Interfaces;
 using UniversalVideoDownloader.Core.Models;
 using UniversalVideoDownloader.Core.Services;
 using UniversalVideoDownloader.Infrastructure.Media;
+using UniversalVideoDownloader.Infrastructure.Storage;
 
 namespace UniversalVideoDownloader.App.ViewModels;
 
-public sealed partial class ConverterItemViewModel : ObservableObject
+public sealed partial class ConverterItemViewModel : ObservableObject, IDraggableFileItem
 {
     public string InputFilePath { get; }
     public string FileName { get; }
     public long InputSizeBytes { get; }
+    public LocalMediaProbeResult? ProbeResult { get; private set; }
 
     [ObservableProperty] private string _inputMetadataLine = string.Empty;
     [ObservableProperty] private double _progressPercent;
@@ -30,8 +32,12 @@ public sealed partial class ConverterItemViewModel : ObservableObject
     [ObservableProperty] private string _outputSummaryText = string.Empty;
     [ObservableProperty] private string? _errorMessage;
 
+    public bool HasVideo => ProbeResult?.HasVideo ?? true;
+    public double DurationSeconds => ProbeResult?.DurationSeconds ?? 0;
     public bool CanOpenOutput => IsCompleted && !string.IsNullOrWhiteSpace(OutputFilePath) && File.Exists(OutputFilePath);
     public bool CanDragOut => CanOpenOutput;
+    public string? DraggableFilePath => CanOpenOutput ? OutputFilePath : null;
+    public string InspectTargetPath => CanOpenOutput && !string.IsNullOrWhiteSpace(OutputFilePath) ? OutputFilePath : InputFilePath;
 
     public ConverterItemViewModel(string inputFilePath)
     {
@@ -44,6 +50,7 @@ public sealed partial class ConverterItemViewModel : ObservableObject
 
     public void ApplyProbe(LocalMediaProbeResult probe)
     {
+        ProbeResult = probe;
         var parts = new List<string> { ByteFormatter.FormatBytes(probe.FileSizeBytes) };
         if (probe.DurationSeconds > 0)
             parts.Add(ByteFormatter.FormatDuration(TimeSpan.FromSeconds(probe.DurationSeconds)));
@@ -53,20 +60,28 @@ public sealed partial class ConverterItemViewModel : ObservableObject
             parts.Add(FormatSelectionEngine.NormalizeCodecDisplay(probe.VideoCodec));
         else if (!string.IsNullOrWhiteSpace(probe.AudioCodec))
             parts.Add(probe.AudioCodec.ToUpperInvariant());
+        if (probe.IsHdr)
+            parts.Add("HDR");
+        if (probe.IsVariableFrameRate)
+            parts.Add("VFR");
 
         InputMetadataLine = string.Join(" · ", parts);
+        OnPropertyChanged(nameof(HasVideo));
+        OnPropertyChanged(nameof(DurationSeconds));
     }
 
     partial void OnIsCompletedChanged(bool value)
     {
         OnPropertyChanged(nameof(CanOpenOutput));
         OnPropertyChanged(nameof(CanDragOut));
+        OnPropertyChanged(nameof(InspectTargetPath));
     }
 
     partial void OnOutputFilePathChanged(string? value)
     {
         OnPropertyChanged(nameof(CanOpenOutput));
         OnPropertyChanged(nameof(CanDragOut));
+        OnPropertyChanged(nameof(InspectTargetPath));
     }
 }
 
@@ -80,17 +95,25 @@ public sealed partial class ConverterViewModel : ObservableObject
     private Task? _activeBatchTask;
 
     public event EventHandler? ConversionProgressChanged;
+    public event EventHandler<string>? InspectMediaRequested;
+    public event EventHandler<(string Message, bool IsError)>? TransientNoticeRequested;
+    public event EventHandler<string?>? PreviewSourceChanged;
+    public event EventHandler? ReleasePreviewMediaRequested;
 
     public ObservableCollection<ConverterItemViewModel> Items { get; } = [];
+    public ObservableCollection<string> RecentOutputDirectories { get; } = [];
+    public ObservableCollection<string> FavoriteOutputDirectories { get; } = [];
 
     public IReadOnlyList<LocalConversionPreset> Presets { get; } = Enum.GetValues<LocalConversionPreset>();
     public IReadOnlyList<AudioFormat> AudioFormats { get; } = Enum.GetValues<AudioFormat>();
     public IReadOnlyList<AudioBitrate> AudioBitrates { get; } = Enum.GetValues<AudioBitrate>();
+    public IReadOnlyList<int> ResizeHeights { get; } = [1080, 720, 480];
 
     [ObservableProperty] private LocalConversionPreset _selectedPreset = LocalConversionPreset.CompressDiscord10Mb;
     [ObservableProperty] private string _customTargetMbText = "10";
     [ObservableProperty] private AudioFormat _selectedAudioFormat = AudioFormat.Mp3;
     [ObservableProperty] private AudioBitrate _selectedAudioBitrate = AudioBitrate.Kbps320;
+    [ObservableProperty] private int _selectedResizeHeight = 1080;
     [ObservableProperty] private int _animatedFps = 15;
     [ObservableProperty] private int _animatedMaxWidth = 480;
     [ObservableProperty] private string _animatedFpsText = "15";
@@ -104,14 +127,52 @@ public sealed partial class ConverterViewModel : ObservableObject
     [ObservableProperty] private bool _isOverallIndeterminate;
     [ObservableProperty] private string _batchStatusText = string.Empty;
 
+    // v2.0.5 Trim In/Out + Native Mini-Preview + Frame Capture
+    [ObservableProperty] private ConverterItemViewModel? _selectedItem;
+    [ObservableProperty] private bool _isTrimPreviewOpen;
+    [ObservableProperty] private string _trimStartText = string.Empty;
+    [ObservableProperty] private string _trimEndText = string.Empty;
+    [ObservableProperty] private string _trimValidationError = string.Empty;
+    [ObservableProperty] private string _trimRangeBadgeText = string.Empty;
+    [ObservableProperty] private double _previewPositionSeconds;
+    [ObservableProperty] private double _previewDurationSeconds;
+    [ObservableProperty] private bool _isPreviewPlaying;
+    [ObservableProperty] private bool _isCapturingFrame;
+
+    // v2.0.5 Concatenation Output Banner
+    [ObservableProperty] private string? _lastConcatOutputPath;
+    [ObservableProperty] private string _lastConcatSummaryText = string.Empty;
+    [ObservableProperty] private string? _lastConcatErrorMessage;
+
     public bool IsCustomSizeSelected => SelectedPreset == LocalConversionPreset.CompressCustomTargetMb;
     public bool IsExtractAudioSelected => SelectedPreset == LocalConversionPreset.ExtractAudio;
     public bool IsAnimatedSelected => SelectedPreset is LocalConversionPreset.ConvertToGif or LocalConversionPreset.ConvertToWebP;
+    public bool IsResizeSelected => SelectedPreset == LocalConversionPreset.ResizeResolution;
+    public bool IsConcatSelected => SelectedPreset == LocalConversionPreset.ConcatenateClips;
+    public bool ShowTrimToggle => !IsConcatSelected && HasItems;
+    public bool HasPreviewItem => SelectedItem is not null && File.Exists(SelectedItem.InputFilePath);
+    public bool PreviewItemHasVideo => HasPreviewItem && SelectedItem!.HasVideo;
+    public bool CanCaptureFrame => PreviewItemHasVideo && !IsCapturingFrame && !IsConverting;
+    public string PreviewPositionText => ByteFormatter.FormatTimestamp(PreviewPositionSeconds);
+    public string PreviewDurationText => ByteFormatter.FormatTimestamp(PreviewDurationSeconds);
+    public bool HasConcatOutput => !string.IsNullOrWhiteSpace(LastConcatOutputPath) && File.Exists(LastConcatOutputPath);
+    public bool IsCurrentCustomFolderFavorite => FavoriteOutputDirectories.Any(d =>
+        string.Equals(d, NormalizeDir(CustomOutputDirectory), StringComparison.OrdinalIgnoreCase));
+
     public int PendingCount => Items.Count(i => !i.IsCompleted);
-    public bool CanStartConvert => !IsConverting && PendingCount > 0;
-    public string ConvertButtonText => PendingCount > 0
-        ? LocalizationService.Instance.Format("Converter_StartAll", PendingCount)
-        : LocalizationService.Instance["Converter_AllDone"];
+    public bool CanStartConvert => !IsConverting && (IsConcatSelected ? Items.Count >= 2 : PendingCount > 0);
+    public string ConvertButtonText
+    {
+        get
+        {
+            var loc = LocalizationService.Instance;
+            if (IsConcatSelected)
+                return loc.Format("Converter_JoinClips", Items.Count);
+            return PendingCount > 0
+                ? loc.Format("Converter_StartAll", PendingCount)
+                : loc["Converter_AllDone"];
+        }
+    }
 
     public ConverterViewModel(
         ILocalMediaConverterService converterService,
@@ -124,14 +185,53 @@ public sealed partial class ConverterViewModel : ObservableObject
         _shell = shell;
         _notifications = notifications;
         CustomOutputDirectory = settingsService.Current.OutputDirectory;
+        SyncFolderShortcuts(settingsService.Current);
+
+        settingsService.SettingsChanged += (_, s) =>
+        {
+            var disp = Application.Current?.Dispatcher;
+            if (disp is null || disp.CheckAccess())
+                SyncFolderShortcuts(s);
+            else
+                disp.BeginInvoke(() => SyncFolderShortcuts(s));
+        };
 
         Items.CollectionChanged += (_, _) => NotifyQueueMetricsChanged();
-        LocalizationService.Instance.LanguageChanged += (_, _) => NotifyQueueMetricsChanged();
+        LocalizationService.Instance.LanguageChanged += (_, _) =>
+        {
+            NotifyQueueMetricsChanged();
+            ValidateTrimInputs();
+            OnPropertyChanged(nameof(Presets));
+        };
+    }
+
+    private void SyncFolderShortcuts(AppSettings s)
+    {
+        RecentOutputDirectories.Clear();
+        foreach (var d in s.RecentOutputDirectories ?? [])
+            RecentOutputDirectories.Add(d);
+
+        FavoriteOutputDirectories.Clear();
+        foreach (var d in s.FavoriteOutputDirectories ?? [])
+            FavoriteOutputDirectories.Add(d);
+
+        OnPropertyChanged(nameof(IsCurrentCustomFolderFavorite));
     }
 
     private void NotifyQueueMetricsChanged()
     {
         HasItems = Items.Count > 0;
+        if (!HasItems)
+        {
+            SelectedItem = null;
+            IsTrimPreviewOpen = false;
+        }
+        else if (SelectedItem is null || !Items.Contains(SelectedItem))
+        {
+            SelectedItem = Items[0];
+        }
+
+        OnPropertyChanged(nameof(ShowTrimToggle));
         OnPropertyChanged(nameof(PendingCount));
         OnPropertyChanged(nameof(CanStartConvert));
         OnPropertyChanged(nameof(ConvertButtonText));
@@ -140,7 +240,56 @@ public sealed partial class ConverterViewModel : ObservableObject
     partial void OnIsConvertingChanged(bool value)
     {
         OnPropertyChanged(nameof(CanStartConvert));
+        OnPropertyChanged(nameof(CanCaptureFrame));
         ConversionProgressChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    partial void OnIsCapturingFrameChanged(bool value) => OnPropertyChanged(nameof(CanCaptureFrame));
+
+    partial void OnCustomOutputDirectoryChanged(string value) => OnPropertyChanged(nameof(IsCurrentCustomFolderFavorite));
+
+    partial void OnLastConcatOutputPathChanged(string? value) => OnPropertyChanged(nameof(HasConcatOutput));
+
+    partial void OnSelectedItemChanged(ConverterItemViewModel? value)
+    {
+        PreviewPositionSeconds = 0;
+        PreviewDurationSeconds = value?.DurationSeconds ?? 0;
+        IsPreviewPlaying = false;
+        OnPropertyChanged(nameof(HasPreviewItem));
+        OnPropertyChanged(nameof(PreviewItemHasVideo));
+        OnPropertyChanged(nameof(CanCaptureFrame));
+        OnPropertyChanged(nameof(PreviewPositionText));
+        OnPropertyChanged(nameof(PreviewDurationText));
+
+        if (IsTrimPreviewOpen)
+        {
+            PreviewSourceChanged?.Invoke(this, value?.InputFilePath);
+        }
+    }
+
+    partial void OnIsTrimPreviewOpenChanged(bool value)
+    {
+        if (value && SelectedItem is null && Items.Count > 0)
+        {
+            SelectedItem = Items[0];
+        }
+
+        PreviewSourceChanged?.Invoke(this, value ? SelectedItem?.InputFilePath : null);
+    }
+
+    partial void OnPreviewPositionSecondsChanged(double value) => OnPropertyChanged(nameof(PreviewPositionText));
+    partial void OnPreviewDurationSecondsChanged(double value) => OnPropertyChanged(nameof(PreviewDurationText));
+
+    partial void OnTrimStartTextChanged(string value)
+    {
+        ValidateTrimInputs();
+        ResetCompletedItemsForReconversion();
+    }
+
+    partial void OnTrimEndTextChanged(string value)
+    {
+        ValidateTrimInputs();
+        ResetCompletedItemsForReconversion();
     }
 
     partial void OnSelectedPresetChanged(LocalConversionPreset value)
@@ -148,11 +297,26 @@ public sealed partial class ConverterViewModel : ObservableObject
         OnPropertyChanged(nameof(IsCustomSizeSelected));
         OnPropertyChanged(nameof(IsExtractAudioSelected));
         OnPropertyChanged(nameof(IsAnimatedSelected));
+        OnPropertyChanged(nameof(IsResizeSelected));
+        OnPropertyChanged(nameof(IsConcatSelected));
+        OnPropertyChanged(nameof(ShowTrimToggle));
+        OnPropertyChanged(nameof(CanStartConvert));
+        OnPropertyChanged(nameof(ConvertButtonText));
+
+        if (value == LocalConversionPreset.LosslessTrim && HasItems)
+            IsTrimPreviewOpen = true;
+        else if (value == LocalConversionPreset.ConcatenateClips)
+            IsTrimPreviewOpen = false;
+
+        LastConcatOutputPath = null;
+        LastConcatSummaryText = string.Empty;
+        LastConcatErrorMessage = null;
         ResetCompletedItemsForReconversion();
     }
 
     partial void OnSelectedAudioFormatChanged(AudioFormat value) => ResetCompletedItemsForReconversion();
     partial void OnSelectedAudioBitrateChanged(AudioBitrate value) => ResetCompletedItemsForReconversion();
+    partial void OnSelectedResizeHeightChanged(int value) => ResetCompletedItemsForReconversion();
     partial void OnCustomTargetMbTextChanged(string value) => ResetCompletedItemsForReconversion();
 
     partial void OnAnimatedFpsTextChanged(string value)
@@ -193,6 +357,84 @@ public sealed partial class ConverterViewModel : ObservableObject
     }
 
     [RelayCommand]
+    private void ToggleTrimPreview()
+    {
+        if (!HasItems) return;
+        IsTrimPreviewOpen = !IsTrimPreviewOpen;
+    }
+
+    [RelayCommand]
+    private void OpenItemPreview(ConverterItemViewModel? item)
+    {
+        if (item is null) return;
+        SelectedItem = item;
+        IsTrimPreviewOpen = true;
+        PreviewSourceChanged?.Invoke(this, item.InputFilePath);
+    }
+
+    [RelayCommand]
+    private void MarkTrimIn()
+    {
+        TrimStartText = ByteFormatter.FormatTimestamp(PreviewPositionSeconds, alwaysIncludeHours: PreviewDurationSeconds >= 3600);
+    }
+
+    [RelayCommand]
+    private void MarkTrimOut()
+    {
+        TrimEndText = ByteFormatter.FormatTimestamp(PreviewPositionSeconds, alwaysIncludeHours: PreviewDurationSeconds >= 3600);
+    }
+
+    [RelayCommand]
+    private void ClearTrim()
+    {
+        TrimStartText = string.Empty;
+        TrimEndText = string.Empty;
+        TrimValidationError = string.Empty;
+        TrimRangeBadgeText = string.Empty;
+    }
+
+    [RelayCommand]
+    private async Task CaptureFrameAsync(string? formatName)
+    {
+        if (!CanCaptureFrame || SelectedItem is null)
+            return;
+
+        IsCapturingFrame = true;
+        try
+        {
+            var fmt = Enum.TryParse<ThumbnailImageFormat>(formatName, ignoreCase: true, out var parsed)
+                ? parsed
+                : ThumbnailImageFormat.Png;
+
+            var settings = _settingsService.Current;
+            var outDir = SaveInSourceFolder ? null : CustomOutputDirectory;
+            var result = await _converterService.CaptureFrameAsync(
+                SelectedItem.InputFilePath,
+                PreviewPositionSeconds,
+                fmt,
+                outDir,
+                settings.DuplicatePolicy);
+
+            var loc = LocalizationService.Instance;
+            if (result.Success && !string.IsNullOrWhiteSpace(result.OutputFilePath))
+            {
+                TransientNoticeRequested?.Invoke(this, (loc.Format("Converter_FrameSaved", Path.GetFileName(result.OutputFilePath)), false));
+            }
+            else
+            {
+                var err = string.IsNullOrWhiteSpace(result.ErrorResourceKey)
+                    ? loc["Error_ConversionFailure"]
+                    : loc[result.ErrorResourceKey];
+                TransientNoticeRequested?.Invoke(this, (err, true));
+            }
+        }
+        finally
+        {
+            IsCapturingFrame = false;
+        }
+    }
+
+    [RelayCommand]
     private async Task BrowseFilesAsync()
     {
         var files = _shell.PickMediaFiles(LocalizationService.Instance["Converter_AddFiles"]);
@@ -206,9 +448,34 @@ public sealed partial class ConverterViewModel : ObservableObject
         var picked = _shell.PickFolder(CustomOutputDirectory, LocalizationService.Instance["Settings_OutputDir"]);
         if (!string.IsNullOrWhiteSpace(picked))
         {
-            CustomOutputDirectory = picked;
-            SaveInSourceFolder = false;
+            SelectCustomOutputDirectory(picked);
         }
+    }
+
+    [RelayCommand]
+    private void SelectCustomOutputDirectory(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            return;
+
+        CustomOutputDirectory = path;
+        SaveInSourceFolder = false;
+        var s = _settingsService.Current;
+        SettingsService.RecordRecentOutputDirectory(s, path);
+        SyncFolderShortcuts(s);
+        _ = _settingsService.SaveSilentAsync(s);
+    }
+
+    [RelayCommand]
+    private void ToggleCurrentCustomFolderFavorite()
+    {
+        if (string.IsNullOrWhiteSpace(CustomOutputDirectory))
+            return;
+
+        var s = _settingsService.Current;
+        SettingsService.ToggleFavoriteOutputDirectory(s, CustomOutputDirectory);
+        SyncFolderShortcuts(s);
+        _ = _settingsService.SaveSilentAsync(s);
     }
 
     public async Task AddFilesAsync(IEnumerable<string> paths)
@@ -232,15 +499,44 @@ public sealed partial class ConverterViewModel : ObservableObject
             var probe = await _converterService.ProbeAsync(item.InputFilePath);
             if (probe is not null)
             {
-                await Application.Current.Dispatcher.InvokeAsync(() => item.ApplyProbe(probe));
+                await Application.Current.Dispatcher.InvokeAsync(() =>
+                {
+                    item.ApplyProbe(probe);
+                    if (ReferenceEquals(SelectedItem, item))
+                    {
+                        PreviewDurationSeconds = item.DurationSeconds;
+                        OnPropertyChanged(nameof(PreviewItemHasVideo));
+                        OnPropertyChanged(nameof(CanCaptureFrame));
+                    }
+                });
             }
         }
+    }
+
+    [RelayCommand]
+    private void MoveItemUp(ConverterItemViewModel? item)
+    {
+        if (item is null || IsConverting) return;
+        var idx = Items.IndexOf(item);
+        if (idx > 0)
+            Items.Move(idx, idx - 1);
+    }
+
+    [RelayCommand]
+    private void MoveItemDown(ConverterItemViewModel? item)
+    {
+        if (item is null || IsConverting) return;
+        var idx = Items.IndexOf(item);
+        if (idx >= 0 && idx < Items.Count - 1)
+            Items.Move(idx, idx + 1);
     }
 
     [RelayCommand]
     private void RemoveItem(ConverterItemViewModel? item)
     {
         if (item is null || IsConverting) return;
+        if (ReferenceEquals(SelectedItem, item))
+            ReleasePreviewMediaRequested?.Invoke(this, EventArgs.Empty);
         Items.Remove(item);
     }
 
@@ -248,7 +544,11 @@ public sealed partial class ConverterViewModel : ObservableObject
     private void ClearList()
     {
         if (IsConverting) return;
+        ReleasePreviewMediaRequested?.Invoke(this, EventArgs.Empty);
         Items.Clear();
+        LastConcatOutputPath = null;
+        LastConcatSummaryText = string.Empty;
+        LastConcatErrorMessage = null;
     }
 
     [RelayCommand]
@@ -257,15 +557,164 @@ public sealed partial class ConverterViewModel : ObservableObject
         if (IsConverting)
             return Task.CompletedTask;
 
+        if (IsConcatSelected)
+        {
+            if (Items.Count < 2)
+                return Task.CompletedTask;
+
+            ReleasePreviewMediaRequested?.Invoke(this, EventArgs.Empty);
+            _activeBatchTask = RunConcatenationAsync(Items.ToList());
+            return _activeBatchTask;
+        }
+
+        var (trimStart, trimEnd, trimValid) = ParseTrimRange();
+        if (!trimValid)
+        {
+            IsTrimPreviewOpen = true;
+            ValidateTrimInputs();
+            return Task.CompletedTask;
+        }
+
         var pending = Items.Where(i => !i.IsCompleted).ToList();
         if (pending.Count == 0)
             return Task.CompletedTask;
 
-        _activeBatchTask = RunBatchConversionAsync(pending);
+        ReleasePreviewMediaRequested?.Invoke(this, EventArgs.Empty);
+        _activeBatchTask = RunBatchConversionAsync(pending, trimStart, trimEnd);
         return _activeBatchTask;
     }
 
-    private async Task RunBatchConversionAsync(List<ConverterItemViewModel> pending)
+    private async Task RunConcatenationAsync(List<ConverterItemViewModel> clips)
+    {
+        IsConverting = true;
+        ActiveProcessingCount = clips.Count;
+        OverallProgressPercent = 0;
+        IsOverallIndeterminate = true;
+        LastConcatOutputPath = null;
+        LastConcatSummaryText = string.Empty;
+        LastConcatErrorMessage = null;
+
+        _cts?.Dispose();
+        _cts = new CancellationTokenSource();
+        var ct = _cts.Token;
+        var loc = LocalizationService.Instance;
+        var settings = _settingsService.Current;
+
+        BatchStatusText = loc.Format("Converter_JoiningStatus", clips.Count);
+        foreach (var item in clips)
+        {
+            item.IsProcessing = true;
+            item.IsIndeterminate = true;
+            item.HasFailed = false;
+            item.ErrorMessage = null;
+            item.StatusText = loc["Converter_Processing"];
+        }
+        ConversionProgressChanged?.Invoke(this, EventArgs.Empty);
+
+        try
+        {
+            var req = new LocalConcatenationRequest
+            {
+                InputFilePaths = clips.Select(c => c.InputFilePath).ToList(),
+                OutputDirectory = SaveInSourceFolder ? null : CustomOutputDirectory,
+                HardwareAcceleration = settings.HardwareAcceleration,
+                ConversionPreset = settings.ConversionPreset,
+                DuplicatePolicy = settings.DuplicatePolicy
+            };
+
+            var progress = new Progress<(double Percent, string Status)>(p =>
+            {
+                if (p.Percent < 0)
+                {
+                    IsOverallIndeterminate = true;
+                }
+                else
+                {
+                    IsOverallIndeterminate = false;
+                    OverallProgressPercent = Math.Clamp(p.Percent, 1, 99);
+                }
+
+                var stText = p.Status is "Status_Analyzing" or "Status_Converting" or "Converter_Done"
+                    ? loc[p.Status]
+                    : p.Status;
+                foreach (var c in clips)
+                {
+                    c.IsIndeterminate = p.Percent < 0;
+                    if (p.Percent >= 0) c.ProgressPercent = p.Percent;
+                    c.StatusText = stText;
+                }
+                ConversionProgressChanged?.Invoke(this, EventArgs.Empty);
+            });
+
+            var result = await _converterService.ConcatenateAsync(req, progress, ct);
+            foreach (var c in clips)
+            {
+                c.IsProcessing = false;
+                c.IsIndeterminate = false;
+            }
+
+            if (result.Success && !string.IsNullOrWhiteSpace(result.OutputFilePath))
+            {
+                LastConcatOutputPath = result.OutputFilePath;
+                LastConcatSummaryText = $"{Path.GetFileName(result.OutputFilePath)} · {ByteFormatter.FormatBytes(result.OutputSizeBytes)}";
+                foreach (var c in clips)
+                {
+                    c.IsCompleted = true;
+                    c.ProgressPercent = 100;
+                    c.OutputFilePath = result.OutputFilePath;
+                    c.StatusText = loc["Converter_Done"];
+                }
+                _notifications.ShowConversionCompleted(1, result.OutputFilePath);
+            }
+            else
+            {
+                var errMsg = string.IsNullOrWhiteSpace(result.ErrorResourceKey)
+                    ? loc["Error_ConversionFailure"]
+                    : loc[result.ErrorResourceKey];
+                LastConcatErrorMessage = errMsg;
+                foreach (var c in clips)
+                {
+                    c.HasFailed = true;
+                    c.StatusText = loc["Status_Failed"];
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            foreach (var c in clips)
+            {
+                c.IsProcessing = false;
+                c.IsIndeterminate = false;
+                c.StatusText = loc["Status_Cancelled"];
+            }
+        }
+        catch (Exception ex)
+        {
+            var classified = ErrorClassifier.Classify(ex.Message, ex);
+            LastConcatErrorMessage = classified.Kind != DownloadErrorKind.Unknown
+                ? loc[classified.ResourceKey]
+                : loc["Error_ConversionFailure"];
+            foreach (var c in clips)
+            {
+                c.IsProcessing = false;
+                c.IsIndeterminate = false;
+                c.HasFailed = true;
+                c.StatusText = loc["Status_Failed"];
+            }
+        }
+        finally
+        {
+            IsConverting = false;
+            ActiveProcessingCount = 0;
+            OverallProgressPercent = 0;
+            IsOverallIndeterminate = false;
+            BatchStatusText = string.Empty;
+            NotifyQueueMetricsChanged();
+            ConversionProgressChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    private async Task RunBatchConversionAsync(List<ConverterItemViewModel> pending, double? trimStart, double? trimEnd)
     {
         IsConverting = true;
         ActiveProcessingCount = pending.Count;
@@ -324,6 +773,9 @@ public sealed partial class ConverterViewModel : ObservableObject
                     CustomTargetSizeMb = customMb,
                     AudioFormat = SelectedAudioFormat,
                     AudioBitrate = SelectedAudioBitrate,
+                    TargetResizeHeight = SelectedResizeHeight,
+                    TrimStartSeconds = trimStart,
+                    TrimEndSeconds = trimEnd,
                     AnimatedFps = Math.Clamp(AnimatedFps, 5, 30),
                     AnimatedMaxWidth = Math.Clamp(AnimatedMaxWidth, 160, 1280),
                     HardwareAcceleration = settings.HardwareAcceleration,
@@ -423,22 +875,75 @@ public sealed partial class ConverterViewModel : ObservableObject
         }
     }
 
+    private (double? StartSec, double? EndSec, bool IsValid) ParseTrimRange()
+    {
+        var hasStart = !string.IsNullOrWhiteSpace(TrimStartText);
+        var hasEnd = !string.IsNullOrWhiteSpace(TrimEndText);
+        if (!hasStart && !hasEnd)
+            return (null, null, true);
+
+        double? start = null;
+        double? end = null;
+
+        if (hasStart)
+        {
+            if (!ByteFormatter.TryParseTimestamp(TrimStartText, out var s))
+                return (null, null, false);
+            start = s;
+        }
+
+        if (hasEnd)
+        {
+            if (!ByteFormatter.TryParseTimestamp(TrimEndText, out var e))
+                return (null, null, false);
+            end = e;
+        }
+
+        var effectiveStart = start ?? 0;
+        if (end.HasValue && end.Value <= effectiveStart)
+            return (start, end, false);
+
+        return (start, end, true);
+    }
+
+    private void ValidateTrimInputs()
+    {
+        var (start, end, isValid) = ParseTrimRange();
+        if (!isValid)
+        {
+            TrimValidationError = LocalizationService.Instance["Preview_ClipInvalid"];
+            TrimRangeBadgeText = string.Empty;
+            return;
+        }
+
+        TrimValidationError = string.Empty;
+        if (start.HasValue || end.HasValue)
+        {
+            var from = ByteFormatter.FormatTimestamp(start ?? 0);
+            var to = end.HasValue ? ByteFormatter.FormatTimestamp(end.Value) : LocalizationService.Instance["Preview_ClipEndWord"];
+            TrimRangeBadgeText = $"{from} – {to}";
+        }
+        else
+        {
+            TrimRangeBadgeText = string.Empty;
+        }
+    }
+
     [RelayCommand]
     private void CancelConversion()
     {
         try { _cts?.Cancel(); } catch { }
     }
 
-    /// <summary>
-    /// Non-blocking cancellation for App.OnExit so UI thread never deadlocks awaiting a UI continuation (P1-14).
-    /// </summary>
     public void CancelForShutdown()
     {
+        ReleasePreviewMediaRequested?.Invoke(this, EventArgs.Empty);
         try { _cts?.Cancel(); } catch { }
     }
 
     public async Task ShutdownAndCleanupAsync()
     {
+        ReleasePreviewMediaRequested?.Invoke(this, EventArgs.Empty);
         try { _cts?.Cancel(); } catch { }
         var task = _activeBatchTask;
         if (task is not null && !task.IsCompleted)
@@ -456,4 +961,34 @@ public sealed partial class ConverterViewModel : ObservableObject
 
     [RelayCommand] private void OpenOutputFile(ConverterItemViewModel? item) => _shell.OpenFile(item?.OutputFilePath);
     [RelayCommand] private void OpenOutputFolder(ConverterItemViewModel? item) => _shell.OpenInExplorer(item?.OutputFilePath ?? item?.InputFilePath);
+    [RelayCommand]
+    private void CopyOutputFile(ConverterItemViewModel? item)
+    {
+        var path = item?.CanOpenOutput == true ? item.OutputFilePath : item?.InputFilePath;
+        if (string.IsNullOrWhiteSpace(path)) return;
+        if (_shell.CopyFileToClipboard(path) > 0)
+            TransientNoticeRequested?.Invoke(this, (LocalizationService.Instance["Notice_FileCopied"], false));
+    }
+    [RelayCommand]
+    private void InspectItemMedia(ConverterItemViewModel? item)
+    {
+        if (item is null) return;
+        InspectMediaRequested?.Invoke(this, item.InspectTargetPath);
+    }
+
+    [RelayCommand] private void OpenConcatOutputFile() => _shell.OpenFile(LastConcatOutputPath);
+    [RelayCommand] private void OpenConcatOutputFolder() => _shell.OpenInExplorer(LastConcatOutputPath);
+    [RelayCommand]
+    private void CopyConcatOutputFile()
+    {
+        if (HasConcatOutput && _shell.CopyFileToClipboard(LastConcatOutputPath) > 0)
+            TransientNoticeRequested?.Invoke(this, (LocalizationService.Instance["Notice_FileCopied"], false));
+    }
+
+    private static string NormalizeDir(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return string.Empty;
+        try { return Path.GetFullPath(path.Trim()).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar); }
+        catch { return path.Trim(); }
+    }
 }

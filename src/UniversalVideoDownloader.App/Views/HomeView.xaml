@@ -240,7 +240,7 @@
                                 </StackPanel>
                             </Button>
 
-                            <ComboBox Margin="0,0,10,6" MinWidth="156"
+                            <ComboBox Margin="0,0,8,6" MinWidth="150"
                                       SelectedItem="{Binding BatchMode}">
                                 <ComboBox.ItemsSource>
                                     <x:Array Type="{x:Type enums:DownloadMode}" xmlns:enums="clr-namespace:UniversalVideoDownloader.Core.Enums;assembly=UniversalVideoDownloader.Core">
@@ -256,12 +256,53 @@
                                 </ComboBox.ItemTemplate>
                             </ComboBox>
 
+                            <ComboBox Margin="0,0,8,6" MinWidth="126"
+                                      ItemsSource="{Binding AllVideoQualities}"
+                                      SelectedItem="{Binding BatchVideoQuality}"
+                                      Visibility="{Binding IsBatchVideoMode, Converter={StaticResource BoolToVis}}">
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding Converter={StaticResource EnumLabel}}" />
+                                    </DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
+
+                            <ComboBox Margin="0,0,8,6" MinWidth="104"
+                                      ItemsSource="{Binding AudioFormats}"
+                                      SelectedItem="{Binding BatchAudioFormat}"
+                                      Visibility="{Binding IsBatchAudioMode, Converter={StaticResource BoolToVis}}">
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding Converter={StaticResource EnumLabel}}" />
+                                    </DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
+
                             <Button Style="{StaticResource PrimaryButton}" Margin="0,0,0,6"
                                     Command="{Binding EnqueueBatchCommand}"
                                     IsEnabled="{Binding CanEnqueueBatch}">
                                 <TextBlock Text="{DynamicResource Home_BatchEnqueue}" Foreground="{DynamicResource PrimaryCtaFgBrush}" />
                             </Button>
                         </WrapPanel>
+
+                        <Grid Margin="0,8,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
+                                <TextBlock Text="&#xE8B7;" Style="{StaticResource GlyphIcon}" FontSize="12"
+                                           Foreground="{DynamicResource TextTertiaryBrush}" Margin="0,0,6,0" />
+                                <TextBlock Text="{Binding BatchOutputDirectory}" Style="{StaticResource CaptionText}"
+                                           MaxWidth="320" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                                           ToolTip="{Binding BatchOutputDirectory}" />
+                                <Button Style="{StaticResource GhostButton}" Margin="6,0,0,0" Padding="6,2" MinHeight="24"
+                                        Command="{Binding BrowseBatchOutputDirectoryCommand}"
+                                        Content="{DynamicResource Preview_Change}" />
+                            </StackPanel>
+                            <CheckBox Grid.Column="1" IsChecked="{Binding BatchSkipDuplicates}" VerticalAlignment="Center"
+                                      Content="{DynamicResource Home_BatchSkipDuplicates}" />
+                        </Grid>
                     </StackPanel>
                 </Border>
 
@@ -287,6 +328,21 @@
                                 <TextBlock Text="{DynamicResource Action_TechnicalDetails}" FontSize="11.5" />
                             </Button>
                         </Grid>
+                        <WrapPanel Margin="26,10,0,0" VerticalAlignment="Center">
+                            <Button Style="{StaticResource PrimaryButton}" Padding="12,5" MinHeight="30" Margin="0,0,10,0"
+                                    Visibility="{Binding CanRecoverYtDlp, Converter={StaticResource BoolToVis}}"
+                                    Command="{Binding UpdateYtDlpAndRetryAnalysisCommand}">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="&#xE72C;" Style="{StaticResource GlyphIcon}" FontSize="12"
+                                               Foreground="{DynamicResource PrimaryCtaFgBrush}" Margin="0,0,7,0" />
+                                    <TextBlock Text="{DynamicResource Recovery_UpdateYtDlpAndRetry}"
+                                               Foreground="{DynamicResource PrimaryCtaFgBrush}" FontSize="12" FontWeight="SemiBold" />
+                                </StackPanel>
+                            </Button>
+                            <TextBlock Text="{Binding RecoveryStatusText}" Style="{StaticResource CaptionText}"
+                                       VerticalAlignment="Center"
+                                       Visibility="{Binding RecoveryStatusText, Converter={StaticResource StringToVis}}" />
+                        </WrapPanel>
                         <TextBox Margin="0,10,0,0" IsReadOnly="True" Text="{Binding ErrorTechnicalDetails, Mode=OneWay}"
                                  TextWrapping="Wrap" FontFamily="Consolas" FontSize="11.5" MaxHeight="120"
                                  VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Top"
@@ -400,7 +456,12 @@
                                     </StackPanel>
                                 </Grid>
 
-                                <ListBox ItemsSource="{Binding CollectionItems}" MaxHeight="185"
+                                <TextBox Text="{Binding CollectionSearchQuery, UpdateSourceTrigger=PropertyChanged}"
+                                         Tag="{DynamicResource Preview_PlaylistSearchPlaceholder}"
+                                         MinHeight="30" Padding="10,4" Margin="0,0,0,8"
+                                         AutomationProperties.Name="{DynamicResource Preview_PlaylistSearchPlaceholder}" />
+
+                                <ListBox ItemsSource="{Binding FilteredCollectionItems}" MaxHeight="185"
                                          Background="Transparent" BorderThickness="0"
                                          Foreground="{DynamicResource TextPrimaryBrush}"
                                          ScrollViewer.HorizontalScrollBarVisibility="Disabled">
@@ -445,6 +506,9 @@
                                         </DataTemplate>
                                     </ListBox.ItemTemplate>
                                 </ListBox>
+
+                                <CheckBox Margin="2,8,0,0" IsChecked="{Binding CreatePlaylistSubfolder}"
+                                          Content="{DynamicResource Preview_CreatePlaylistSubfolder}" />
                             </StackPanel>
                         </Border>
 
@@ -653,6 +717,26 @@
                             </StackPanel>
                         </Grid>
 
+                        <!-- Discreet Audio Track / Language Selector (shown ONLY when multiple audio languages exist) -->
+                        <Grid Margin="0,12,0,0" Visibility="{Binding ShowAudioTrackSelector, Converter={StaticResource BoolToVis}}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="260" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
+                                <TextBlock Text="&#xE7F6;" Style="{StaticResource GlyphIcon}" FontSize="13"
+                                           Foreground="{DynamicResource AccentBrush}" Margin="0,0,7,0" />
+                                <TextBlock Text="{DynamicResource Preview_AudioTrack}" Style="{StaticResource CaptionText}"
+                                           FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                            </StackPanel>
+                            <ComboBox Grid.Column="1"
+                                      ItemsSource="{Binding AvailableAudioTracks}"
+                                      SelectedItem="{Binding SelectedAudioTrack}"
+                                      DisplayMemberPath="DisplayName"
+                                      AutomationProperties.Name="{DynamicResource Preview_AudioTrack}" />
+                        </Grid>
+
                         <!-- Options checkboxes -->
                         <WrapPanel Margin="0,14,0,0">
                             <CheckBox IsChecked="{Binding PreferWatermarkFree}" Margin="0,0,16,6"
@@ -664,6 +748,9 @@
                             <CheckBox IsChecked="{Binding EmbedSubtitles}" Margin="0,0,16,6"
                                       Content="{DynamicResource Preview_EmbedSubtitles}"
                                       Visibility="{Binding ShowEmbedSubtitlesCheckbox, Converter={StaticResource BoolToVis}}" />
+                            <CheckBox IsChecked="{Binding EmbedAudioCoverArt}" Margin="0,0,16,6"
+                                      Content="{DynamicResource Preview_EmbedCoverArt}"
+                                      Visibility="{Binding ShowEmbedAudioCoverArtCheckbox, Converter={StaticResource BoolToVis}}" />
                             <CheckBox IsChecked="{Binding DownloadThumbnail}" Margin="0,0,16,6"
                                       Content="{DynamicResource Preview_Thumbnail}" />
                             <CheckBox IsChecked="{Binding PreserveMetadata}" Margin="0,0,16,6"
@@ -725,28 +812,40 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
 
-                            <Grid Grid.Column="0" VerticalAlignment="Center" Margin="0,0,10,0">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Grid.Column="0" Text="&#xE8B7;" Style="{StaticResource GlyphIcon}" FontSize="13"
-                                           Foreground="{DynamicResource TextTertiaryBrush}" Margin="0,0,6,0" />
-                                <TextBlock Grid.Column="1" Text="{Binding OutputDirectory}" Style="{StaticResource CaptionText}"
-                                           TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
-                                           ToolTip="{Binding OutputDirectory}" />
-                                <Button Grid.Column="2" Style="{StaticResource GhostButton}" Margin="6,0,0,0" Padding="6,2" MinHeight="24"
-                                        Command="{Binding BrowseOutputDirectoryCommand}"
-                                        Content="{DynamicResource Preview_Change}" />
-                                <Button Grid.Column="3" Style="{StaticResource GhostButton}" Margin="2,0,0,0" Padding="6,2" MinHeight="24"
-                                        Command="{Binding OpenOutputDirectoryCommand}"
-                                        ToolTip="{DynamicResource Downloads_OpenDownloadsFolder}"
-                                        AutomationProperties.Name="{DynamicResource Downloads_OpenDownloadsFolder}">
-                                    <TextBlock Text="&#xE838;" Style="{StaticResource GlyphIcon}" FontSize="12" />
-                                </Button>
-                            </Grid>
+                            <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,10,0">
+                                <Grid VerticalAlignment="Center">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="&#xE8B7;" Style="{StaticResource GlyphIcon}" FontSize="13"
+                                               Foreground="{DynamicResource TextTertiaryBrush}" Margin="0,0,6,0" />
+                                    <TextBlock Grid.Column="1" Text="{Binding OutputDirectory}" Style="{StaticResource CaptionText}"
+                                               TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                                               ToolTip="{Binding OutputDirectory}" />
+                                    <Button Grid.Column="2" Style="{StaticResource GhostButton}" Margin="6,0,0,0" Padding="6,2" MinHeight="24"
+                                            Command="{Binding BrowseOutputDirectoryCommand}"
+                                            Content="{DynamicResource Preview_Change}" />
+                                    <Button Grid.Column="3" Style="{StaticResource GhostButton}" Margin="2,0,0,0" Padding="6,2" MinHeight="24"
+                                            Click="FolderShortcutsButton_OnClick"
+                                            ToolTip="{DynamicResource Folder_RecentFavoritesTooltip}"
+                                            AutomationProperties.Name="{DynamicResource Folder_RecentFavoritesTooltip}">
+                                        <TextBlock Text="&#xE70D;" Style="{StaticResource GlyphIcon}" FontSize="10" />
+                                    </Button>
+                                    <Button Grid.Column="4" Style="{StaticResource GhostButton}" Margin="2,0,0,0" Padding="6,2" MinHeight="24"
+                                            Command="{Binding OpenOutputDirectoryCommand}"
+                                            ToolTip="{DynamicResource Downloads_OpenDownloadsFolder}"
+                                            AutomationProperties.Name="{DynamicResource Downloads_OpenDownloadsFolder}">
+                                        <TextBlock Text="&#xE838;" Style="{StaticResource GlyphIcon}" FontSize="12" />
+                                    </Button>
+                                </Grid>
+                                <TextBlock Text="{Binding OutputDriveFreeSpaceText}" Style="{StaticResource CaptionText}"
+                                           FontSize="10.5" Margin="19,2,0,0"
+                                           Visibility="{Binding OutputDriveFreeSpaceText, Converter={StaticResource StringToVis}}" />
+                            </StackPanel>
 
                             <Button Grid.Column="1" Style="{StaticResource SecondaryButton}" Margin="8,0,0,0"
                                     Command="{Binding ClearAnalysisCommand}" Content="{DynamicResource Preview_Clear}" />
@@ -814,6 +913,15 @@
                                             <MenuItem Header="{DynamicResource Action_OpenFolder}"
                                                       Command="{Binding PlacementTarget.Tag.OpenRecentFolderCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
                                                       CommandParameter="{Binding}" />
+                                            <MenuItem Header="{DynamicResource Action_CopyFile}" InputGestureText="Ctrl+C"
+                                                      Command="{Binding PlacementTarget.Tag.CopyRecentFileCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                                      CommandParameter="{Binding}" IsEnabled="{Binding CanOpenFile}" />
+                                            <MenuItem Header="{DynamicResource Action_SendToConverter}"
+                                                      Command="{Binding PlacementTarget.Tag.SendRecentToConverterCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                                      CommandParameter="{Binding}" IsEnabled="{Binding CanSendToConverter}" />
+                                            <MenuItem Header="{DynamicResource Action_MediaDetails}"
+                                                      Command="{Binding PlacementTarget.Tag.InspectRecentMediaCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                                      CommandParameter="{Binding}" IsEnabled="{Binding CanOpenFile}" />
                                             <MenuItem Header="{DynamicResource Action_CopyLink}"
                                                       Command="{Binding PlacementTarget.Tag.CopyRecentLinkCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
                                                       CommandParameter="{Binding}" />
@@ -832,6 +940,7 @@
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="74" />
                                             <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
                                             <ColumnDefinition Width="Auto" />
                                             <ColumnDefinition Width="Auto" />
                                             <ColumnDefinition Width="Auto" />
@@ -867,8 +976,17 @@
                                                    Foreground="{Binding Status, Converter={StaticResource StatusToBrush}}"
                                                    VerticalAlignment="Center" Margin="0,0,8,0" />
 
-                                        <!-- Direct Open File Button -->
+                                        <!-- Send to Converter Quick Button -->
                                         <Button Grid.Column="3" Style="{StaticResource GhostButton}" Padding="7,4" MinHeight="28" Margin="0,0,2,0"
+                                                Visibility="{Binding CanSendToConverter, Converter={StaticResource BoolToVis}}"
+                                                Command="{Binding DataContext.SendRecentToConverterCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                CommandParameter="{Binding}"
+                                                ToolTip="{DynamicResource Action_SendToConverter}" AutomationProperties.Name="{DynamicResource Action_SendToConverter}">
+                                            <TextBlock Text="&#xE8AB;" Style="{StaticResource GlyphIcon}" FontSize="13" />
+                                        </Button>
+
+                                        <!-- Direct Open File Button -->
+                                        <Button Grid.Column="4" Style="{StaticResource GhostButton}" Padding="7,4" MinHeight="28" Margin="0,0,2,0"
                                                 Visibility="{Binding CanOpenFile, Converter={StaticResource BoolToVis}}"
                                                 Command="{Binding DataContext.OpenRecentFileCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                 CommandParameter="{Binding}"
@@ -877,7 +995,7 @@
                                         </Button>
 
                                         <!-- Direct Open Folder Button -->
-                                        <Button Grid.Column="4" Style="{StaticResource GhostButton}" Padding="7,4" MinHeight="28" Margin="0,0,2,0"
+                                        <Button Grid.Column="5" Style="{StaticResource GhostButton}" Padding="7,4" MinHeight="28" Margin="0,0,2,0"
                                                 Command="{Binding DataContext.OpenRecentFolderCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                 CommandParameter="{Binding}"
                                                 ToolTip="{DynamicResource Action_OpenFolder}" AutomationProperties.Name="{DynamicResource Action_OpenFolder}">
@@ -885,7 +1003,7 @@
                                         </Button>
 
                                         <!-- Individual Remove Button -->
-                                        <Button Grid.Column="5" Style="{StaticResource DangerGhostButton}" Padding="7,4" MinHeight="28" Margin="0,0,2,0"
+                                        <Button Grid.Column="6" Style="{StaticResource DangerGhostButton}" Padding="7,4" MinHeight="28" Margin="0,0,2,0"
                                                 Command="{Binding DataContext.RemoveRecentCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                 CommandParameter="{Binding}"
                                                 ToolTip="{DynamicResource Action_Remove}" AutomationProperties.Name="{DynamicResource Action_Remove}">
@@ -893,7 +1011,7 @@
                                         </Button>
 
                                         <!-- Overflow Menu Button (...) -->
-                                        <Button Grid.Column="6" Style="{StaticResource GhostButton}" Padding="7,4" MinHeight="28"
+                                        <Button Grid.Column="7" Style="{StaticResource GhostButton}" Padding="7,4" MinHeight="28"
                                                 Click="RecentOverflowButton_OnClick"
                                                 ToolTip="{DynamicResource Action_MoreOptions}" AutomationProperties.Name="{DynamicResource Action_MoreOptions}">
                                             <TextBlock Text="&#xE712;" Style="{StaticResource GlyphIcon}" FontSize="14" />

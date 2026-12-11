@@ -2,11 +2,16 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using UniversalVideoDownloader.Core.Interfaces;
 using UniversalVideoDownloader.Core.Models;
+using UniversalVideoDownloader.Core.Services;
 
 namespace UniversalVideoDownloader.Infrastructure.Storage;
 
 public sealed class SettingsService : ISettingsService
 {
+    private const long MaxImportFileBytes = 256 * 1024;
+    public const int MaxRecentDirectories = 5;
+    public const int MaxFavoriteDirectories = 10;
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,
@@ -96,6 +101,112 @@ public sealed class SettingsService : ISettingsService
         return defaults;
     }
 
+    public async Task ExportToFileAsync(string destinationPath, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(destinationPath))
+            throw new ArgumentException("Destination path is required.", nameof(destinationPath));
+
+        var fullDest = Path.GetFullPath(destinationPath);
+        Directory.CreateDirectory(Path.GetDirectoryName(fullDest)!);
+
+        AppSettings snapshot;
+        await _ioLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            snapshot = Current;
+        }
+        finally
+        {
+            _ioLock.Release();
+        }
+
+        var json = JsonSerializer.Serialize(snapshot, JsonOptions);
+        var tempPath = fullDest + ".tmp";
+        await File.WriteAllTextAsync(tempPath, json, cancellationToken).ConfigureAwait(false);
+        File.Move(tempPath, fullDest, overwrite: true);
+    }
+
+    public async Task<AppSettings> ImportFromFileAsync(string sourcePath, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(sourcePath) || !File.Exists(sourcePath))
+            throw new FileNotFoundException("Settings file was not found.", sourcePath);
+
+        var fileInfo = new FileInfo(sourcePath);
+        if (fileInfo.Length <= 0 || fileInfo.Length > MaxImportFileBytes)
+            throw new InvalidDataException("Settings JSON file is empty or exceeds the maximum allowed size (256 KB).");
+
+        var json = await File.ReadAllTextAsync(sourcePath, cancellationToken).ConfigureAwait(false);
+        using (var doc = JsonDocument.Parse(json))
+        {
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+                throw new InvalidDataException("Settings JSON root must be an object.");
+        }
+
+        var imported = JsonSerializer.Deserialize<AppSettings>(json, JsonOptions)
+                       ?? throw new InvalidDataException("Settings JSON could not be deserialized.");
+
+        Normalize(imported);
+        await SaveAsync(imported, cancellationToken).ConfigureAwait(false);
+        return imported;
+    }
+
+    public static void RecordRecentOutputDirectory(AppSettings settings, string? directoryPath)
+    {
+        if (settings is null || string.IsNullOrWhiteSpace(directoryPath))
+            return;
+
+        string normalized;
+        try
+        {
+            normalized = Path.GetFullPath(directoryPath.Trim()).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        }
+        catch
+        {
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(normalized))
+            return;
+
+        settings.RecentOutputDirectories ??= [];
+        settings.RecentOutputDirectories.RemoveAll(d => string.Equals(d, normalized, StringComparison.OrdinalIgnoreCase));
+        settings.RecentOutputDirectories.Insert(0, normalized);
+        if (settings.RecentOutputDirectories.Count > MaxRecentDirectories)
+            settings.RecentOutputDirectories.RemoveRange(MaxRecentDirectories, settings.RecentOutputDirectories.Count - MaxRecentDirectories);
+    }
+
+    public static bool ToggleFavoriteOutputDirectory(AppSettings settings, string? directoryPath)
+    {
+        if (settings is null || string.IsNullOrWhiteSpace(directoryPath))
+            return false;
+
+        string normalized;
+        try
+        {
+            normalized = Path.GetFullPath(directoryPath.Trim()).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        }
+        catch
+        {
+            return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(normalized))
+            return false;
+
+        settings.FavoriteOutputDirectories ??= [];
+        var existingIdx = settings.FavoriteOutputDirectories.FindIndex(d => string.Equals(d, normalized, StringComparison.OrdinalIgnoreCase));
+        if (existingIdx >= 0)
+        {
+            settings.FavoriteOutputDirectories.RemoveAt(existingIdx);
+            return false;
+        }
+
+        settings.FavoriteOutputDirectories.Insert(0, normalized);
+        if (settings.FavoriteOutputDirectories.Count > MaxFavoriteDirectories)
+            settings.FavoriteOutputDirectories.RemoveRange(MaxFavoriteDirectories, settings.FavoriteOutputDirectories.Count - MaxFavoriteDirectories);
+        return true;
+    }
+
     private async Task SaveInternalAsync(AppSettings settings, CancellationToken cancellationToken)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(_paths.SettingsFilePath)!);
@@ -113,8 +224,14 @@ public sealed class SettingsService : ISettingsService
             s.Language = "pt-BR";
         }
 
-        if (string.IsNullOrWhiteSpace(s.OutputDirectory))
+        if (string.IsNullOrWhiteSpace(s.OutputDirectory) || !IsValidDirectorySyntax(s.OutputDirectory))
             s.OutputDirectory = AppSettings.GetDefaultDownloadsFolder();
+
+        s.RecentOutputDirectories = NormalizeDirectoryList(s.RecentOutputDirectories, MaxRecentDirectories);
+        s.FavoriteOutputDirectories = NormalizeDirectoryList(s.FavoriteOutputDirectories, MaxFavoriteDirectories);
+
+        var safeLangPref = FormatSelectionEngine.SanitizeLanguageCode(s.PreferredAudioLanguage);
+        s.PreferredAudioLanguage = string.IsNullOrEmpty(safeLangPref) ? "original" : safeLangPref.ToLowerInvariant();
 
         s.MaxConcurrentDownloads = Math.Clamp(s.MaxConcurrentDownloads, 1, 10);
         s.SpeedLimitKbps = Math.Max(0, s.SpeedLimitKbps);
@@ -148,5 +265,51 @@ public sealed class SettingsService : ISettingsService
         }
 
         return true;
+    }
+
+    private static bool IsValidDirectorySyntax(string path)
+    {
+        try
+        {
+            var trimmed = path.Trim();
+            if (trimmed.Length == 0 || trimmed.IndexOfAny(Path.GetInvalidPathChars()) >= 0)
+                return false;
+            _ = Path.GetFullPath(trimmed);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static List<string> NormalizeDirectoryList(List<string>? dirs, int maxCount)
+    {
+        var result = new List<string>();
+        if (dirs is null || dirs.Count == 0)
+            return result;
+
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var raw in dirs)
+        {
+            if (string.IsNullOrWhiteSpace(raw) || !IsValidDirectorySyntax(raw))
+                continue;
+            try
+            {
+                var norm = Path.GetFullPath(raw.Trim()).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                if (!string.IsNullOrWhiteSpace(norm) && seen.Add(norm))
+                {
+                    result.Add(norm);
+                    if (result.Count >= maxCount)
+                        break;
+                }
+            }
+            catch
+            {
+                // Ignore malformed paths
+            }
+        }
+
+        return result;
     }
 }

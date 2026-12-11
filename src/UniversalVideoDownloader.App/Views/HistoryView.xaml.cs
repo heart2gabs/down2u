@@ -1,6 +1,8 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using UniversalVideoDownloader.App.Services;
 using UniversalVideoDownloader.App.ViewModels;
 
 namespace UniversalVideoDownloader.App.Views;
@@ -28,5 +30,53 @@ public partial class HistoryView : UserControl
             vm.OpenFileCommand.Execute(item);
             e.Handled = true;
         }
+    }
+
+    private void HistoryListBox_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (DataContext is HistoryViewModel vm)
+        {
+            vm.UpdateSelectedItems(HistoryListBox.SelectedItems.OfType<HistoryItemViewModel>());
+        }
+    }
+
+    private void HistoryListBox_OnPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (Keyboard.FocusedElement is TextBoxBase || DataContext is not HistoryViewModel vm)
+            return;
+
+        if (e.Key == Key.C && (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control && vm.HasSelection)
+        {
+            vm.CopyFileCommand.Execute(null);
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Delete && vm.HasSelection)
+        {
+            vm.DeleteSelectedCommand.Execute(null);
+            e.Handled = true;
+        }
+    }
+
+    private void ExportButton_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button btn || DataContext is not HistoryViewModel vm)
+            return;
+
+        var loc = LocalizationService.Instance;
+        var menu = new ContextMenu
+        {
+            PlacementTarget = btn,
+            Placement = PlacementMode.Bottom
+        };
+
+        var csvItem = new MenuItem { Header = loc["History_ExportCsv"] };
+        csvItem.Click += (_, _) => vm.ExportCsvCommand.Execute(null);
+        menu.Items.Add(csvItem);
+
+        var txtItem = new MenuItem { Header = loc["History_ExportTxt"] };
+        txtItem.Click += (_, _) => vm.ExportUrlsTxtCommand.Execute(null);
+        menu.Items.Add(txtItem);
+
+        menu.IsOpen = true;
     }
 }

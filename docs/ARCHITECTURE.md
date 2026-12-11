@@ -4,7 +4,7 @@
 
 O **down2u** (*From the internet, straight to you.*) é um aplicativo nativo para Windows 10 (2004+) e Windows 11 construído em **C# / .NET 10 LTS** com **WPF** e padrão **MVVM** (`CommunityToolkit.Mvvm`).
 
-Não utiliza Electron, WebView2 ou wrappers HTML. Toda a interface é renderizada nativamente em WPF com efeitos **Mica** (DWM `DWMWA_SYSTEMBACKDROP_TYPE`), controles de janela nativos (`UseAeroCaptionButtons="True"` com suporte a Snap Layouts), tipografia **Geist** embarcada e integração direta com o sistema operacional.
+Não utiliza Electron, WebView2 ou wrappers HTML. Toda a interface é renderizada nativamente em WPF com efeitos **Mica** (DWM `DWMWA_SYSTEMBACKDROP_TYPE`), controles de janela customizados com suporte nativo a **Windows 11 Snap Layouts** (`HTMAXBUTTON`), tipografia **Geist** embarcada e integração direta com o sistema operacional.
 
 ## 2. Estrutura de Projetos
 
@@ -12,28 +12,30 @@ Não utiliza Electron, WebView2 ou wrappers HTML. Toda a interface é renderizad
 UniversalVideoDownloader.slnx
 ├── src/
 │   ├── UniversalVideoDownloader.Core/
-│   │   ├── Enums/             # Qualidades, containers, codecs, status, erros
-│   │   ├── Interfaces/        # Contratos desacoplados (IMediaExtractor, IDownloadManager, etc.)
-│   │   ├── Models/            # Entidades de domínio, AppSettings, MediaAnalysisResult
-│   │   └── Services/          # PlatformRegistry, UrlValidator, FilenameSanitizer, FormatSelectionEngine, ErrorClassifier
+│   │   ├── Enums/             # Qualidades, containers, codecs, presets de conversão, status, erros
+│   │   ├── Interfaces/        # Contratos desacoplados (IMediaExtractor, IDownloadManager, ILocalMediaConverterService, etc.)
+│   │   ├── Models/            # Entidades de domínio, AppSettings, MediaAnalysisResult, LocalConversionRequest
+│   │   └── Services/          # PlatformRegistry, UrlValidator, FilenameSanitizer, FormatSelectionEngine, ErrorClassifier, LaunchArgumentsParser, HistoryExporter, MediaInspectorFormatter
 │   ├── UniversalVideoDownloader.Infrastructure/
-│   │   ├── Dependencies/      # DependencyManager (GitHub releases + validação SHA-256)
-│   │   ├── Downloads/         # DownloadManager + YtDlpArgumentBuilder (remux/recode/HWAccel)
+│   │   ├── Companion/         # CompanionBridgeServer (HTTP local 127.0.0.1 para extensão Chromium/Firefox)
+│   │   ├── Dependencies/      # DependencyManager (GitHub releases + validação SHA-256 em tempo constante)
+│   │   ├── Downloads/         # DownloadManager (prioridade, limite de velocidade ao vivo) + YtDlpArgumentBuilder (idiomas, cover art, remux/recode/HWAccel)
 │   │   ├── Extractors/        # Cadeia modular: ThreadsExtractor, KwaiExtractor, YtDlpExtractor, PublicMediaFallbackExtractor
 │   │   ├── Logging/           # DiagnosticsLogger (rotação 14 dias + sanitização de caminhos/segredos)
-│   │   ├── Media/             # HardwareAccelerationDetector (probe real 50ms), ThumbnailCache
+│   │   ├── Media/             # LocalMediaConverterService (offline FFmpeg/FFprobe), HardwareAccelerationDetector (probe real), ThumbnailCache
 │   │   ├── ProcessManagement/ # ProcessRunner (ArgumentList seguro + PYTHONUNBUFFERED) + WindowsJobObject
-│   │   └── Storage/           # AppPaths (portátil/instalado + migração), SettingsService, SQLite (WAL)
+│   │   ├── Updates/           # AppUpdateService (auto-atualizador GitHub Releases com verificação SHA-256)
+│   │   └── Storage/           # AppPaths (portátil/instalado), SettingsService (export/import JSON + pastas recentes/favoritas), StorageMaintenanceService, SQLite (WAL)
 │   └── UniversalVideoDownloader.App/
 │       ├── Assets/            # app.ico (DIB 16–128px + PNG 256px), logo.png e logo-mark.png transparente
-│       ├── Converters/        # Conversores WPF reutilizáveis
+│       ├── Converters/        # Conversores WPF reutilizáveis (com cache LRU de thumbnails)
 │       ├── Resources/         # Fontes Geist embarcada + Localização dinâmica (pt-BR, en-US, es-ES)
-│       ├── Services/          # ThemeManager + Mica, TrayIcon, NotificationService, ClipboardMonitor, Startup, Shell (SHOpenFolderAndSelectItems)
+│       ├── Services/          # ThemeManager + Mica, TrayIcon, NotificationService, ClipboardMonitor, WindowsStartupService (Run + menu HKCU opt-in), FileDragOutHelper, ShellService (Explorer + FileDrop clipboard)
 │       ├── Themes/            # DarkTheme.xaml, LightTheme.xaml, ControlStyles.xaml
-│       ├── ViewModels/        # Main, Home, Downloads, History, Settings
-│       └── Views/             # MainWindow (shell contínuo sem barra divisória) + 4 views nativas
+│       ├── ViewModels/        # Main, Home, Downloads, History, Converter, Settings
+│       └── Views/             # MainWindow (shell contínuo + modal FFprobe + overlays) + 5 views nativas
 └── tests/
-    └── UniversalVideoDownloader.Tests/ # Testes unitários, integração SQLite, segurança e E2E real com FFprobe
+    └── UniversalVideoDownloader.Tests/ # Testes unitários, integração SQLite, segurança, IPC, conversão FFmpeg local e E2E real com FFprobe
 ```
 
 ## 3. Arquitetura Modular de Extratores
@@ -59,4 +61,10 @@ Para adicionar uma nova plataforma no futuro, basta registrar uma nova classe im
 - **Sem upscaling artificial**: `FormatSelectionEngine.GetAvailableQualityPresets` limita as opções exibidas à resolução real da mídia analisada e informa de forma transparente quando uma combinação exige recodificação via FFmpeg versus remux/cópia direta sem perda.
 - **Aceleração por hardware validada**: `HardwareAccelerationDetector` executa um teste real de 1 frame sintético em `h264_nvenc`, `h264_amf` e `h264_qsv`, ativando apenas encoders realmente funcionais na GPU do usuário, com fallback automático para CPU (`libx264`/`libx265`).
 - **Persistência SQLite WAL**: Histórico (`DownloadHistory`) e fila (`DownloadQueue`) são armazenados localmente em SQLite (`PRAGMA journal_mode=WAL`), recuperando downloads interrompidos em estado `Pausado` ao reiniciar o aplicativo, mantendo arquivos `.part` para retomada via `--continue` / HTTP `Range`.
-- **Integridade das atualizações**: `DependencyManager` baixa binários apenas dos repositórios oficiais (`yt-dlp/yt-dlp` e `yt-dlp/FFmpeg-Builds`) e valida o hash **SHA-256** antes da substituição atômica.
+- **Integridade das atualizações**: `DependencyManager` baixa binários apenas dos repositórios oficiais (`yt-dlp/yt-dlp` e `yt-dlp/FFmpeg-Builds`) e valida o hash **SHA-256** em tempo constante antes da substituição atômica.
+
+## 5. Conversor Local Offline, IPC de Instância Única e Integração Windows
+
+- **Conversor e Inspetor 100% Offline (`LocalMediaConverterService`)**: Todas as invocações locais de `ffmpeg.exe` e `ffprobe.exe` aplicam `-protocol_whitelist file,pipe`, gravação atômica via arquivo temporário isolado e fallback automático de GPU para CPU. Suporta compressão por tamanho-alvo (Discord/WhatsApp/MB customizado), recorte In/Out (Lossless Trim ou combinado com qualquer preset), preparação para editores (`HDR → SDR BT.709 + CFR`), normalização `-14 LUFS` (EBU R128), redimensionamento sem upscaling, concatenação de clipes (demuxer lossless com fallback normalizado) e captura limpa de frame (PNG/JPG).
+- **Instância Única via Named Pipe IPC (`LaunchArgumentsParser` + `App`)**: Um `NamedPipeServerStream` restrito a `PipeOptions.CurrentUserOnly` encaminha argumentos de protocolo (`down2u://?url=...`), URLs diretas e `--convert "<caminho>"` para a janela já aberta sem abrir instâncias duplicadas.
+- **Integração Explorer Opt-In (`WindowsStartupService`)**: O item de menu de contexto *"Converter com down2u"* é opcional (desligado por padrão) e grava apenas chaves per-user em `HKCU\Software\Classes\SystemFileAssociations\<ext>\shell\down2uConvert` (sem privilégios administrativos), com remoção automática ao desativar o toggle ou desinstalar via `down2u.iss`.

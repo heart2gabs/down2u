@@ -97,7 +97,7 @@
     <sys:String x:Key="Preview_Change">Alterar</sys:String>
     <sys:String x:Key="Preview_Subtitles">Baixar legendas</sys:String>
     <sys:String x:Key="Preview_EmbedSubtitles">Incorporar legendas</sys:String>
-    <sys:String x:Key="Preview_Thumbnail">Baixar miniatura</sys:String>
+    <sys:String x:Key="Preview_Thumbnail">Salvar thumbnail separada</sys:String>
     <sys:String x:Key="Preview_Metadata">Preservar metadados</sys:String>
     <sys:String x:Key="Preview_WatermarkFree">Preferir versão pública sem marca-d'água</sys:String>
     <sys:String x:Key="Preview_DownloadNow">Baixar</sys:String>
@@ -262,7 +262,7 @@
     <sys:String x:Key="Settings_OrganizeByPlatform">Organizar por plataforma</sys:String>
     <sys:String x:Key="Settings_OrganizeByPlatformDesc">Cria subpastas automaticamente com o nome da plataforma de origem.</sys:String>
     <sys:String x:Key="Settings_FilenameTemplate">Padrão de nomenclatura</sys:String>
-    <sys:String x:Key="Settings_FilenameTemplateDesc">Variáveis: {title}, {author}, {platform}, {resolution}, {date}, {id}</sys:String>
+    <sys:String x:Key="Settings_FilenameTemplateDesc">Variáveis: {title}, {author}, {platform}, {resolution}, {date}, {id}, {playlist}, {index}</sys:String>
     <sys:String x:Key="Settings_DuplicatePolicy">Arquivos duplicados</sys:String>
     <sys:String x:Key="Settings_DuplicateAutoRename">Renomear automaticamente</sys:String>
     <sys:String x:Key="Settings_DuplicateSkip">Ignorar existente</sys:String>
@@ -349,4 +349,112 @@
     <sys:String x:Key="Settings_CustomBinsUnverified">Atenção: binários nesta pasta sem arquivo .sha256 válido são ignorados por segurança.</sys:String>
     <sys:String x:Key="Deps_DownloadFailedNotice">Não foi possível baixar as dependências automáticas. Verifique sua internet ou atualize em Configurações &gt; Avançado.</sys:String>
     <sys:String x:Key="Notif_ClipboardAutoStarted">Download automático iniciado ({0})</sys:String>
+
+    <!-- v2.0.5 Smart Downloads, Converter Evolution & QoL -->
+    <sys:String x:Key="Preview_AudioTrack">Faixa de áudio</sys:String>
+    <sys:String x:Key="AudioTrack_OriginalTag">Original</sys:String>
+    <sys:String x:Key="Preview_EmbedCoverArt">Embutir capa no áudio</sys:String>
+    <sys:String x:Key="Preview_PlaylistSearchPlaceholder">Filtrar itens da playlist...</sys:String>
+    <sys:String x:Key="Preview_CreatePlaylistSubfolder">Criar subpasta com o nome da playlist</sys:String>
+    <sys:String x:Key="Recovery_UpdateYtDlpAndRetry">Atualizar yt-dlp e tentar novamente</sys:String>
+    <sys:String x:Key="Recovery_UpdatingYtDlp">Atualizando yt-dlp (validado via SHA-256)...</sys:String>
+    <sys:String x:Key="Home_BatchSkipDuplicates">Ignorar links já no histórico</sys:String>
+    <sys:String x:Key="Home_BatchAllDuplicates">Todos os {0} links já constam no histórico e foram ignorados.</sys:String>
+    <sys:String x:Key="Home_BatchSkippedDuplicates">{0} links adicionados ({1} já no histórico ignorados).</sys:String>
+
+    <sys:String x:Key="Action_SendToConverter">Enviar para o Conversor</sys:String>
+    <sys:String x:Key="Action_CopyFile">Copiar arquivo</sys:String>
+    <sys:String x:Key="Action_CopyFiles">Copiar arquivos</sys:String>
+    <sys:String x:Key="Action_MediaDetails">Detalhes da mídia</sys:String>
+    <sys:String x:Key="Action_MoveToTop">Mover para o topo da fila</sys:String>
+    <sys:String x:Key="Notice_FileCopied">Arquivo copiado para a área de transferência.</sys:String>
+    <sys:String x:Key="Notice_FilesCopied">{0} arquivos copiados para a área de transferência.</sys:String>
+
+    <sys:String x:Key="Converter_PresetLosslessTrim">Cortar trecho sem recodificar (Lossless Trim)</sys:String>
+    <sys:String x:Key="Converter_PresetEditorPrep">Preparar para Editores (HDR → SDR BT.709 + CFR)</sys:String>
+    <sys:String x:Key="Converter_PresetNormalizeLufs">Normalizar Áudio (-14 LUFS)</sys:String>
+    <sys:String x:Key="Converter_PresetResize">Redimensionar Resolução (1080p / 720p / 480p)</sys:String>
+    <sys:String x:Key="Converter_PresetConcat">Juntar / Concatenar Clipes</sys:String>
+    <sys:String x:Key="Converter_TargetResolution">Resolução máxima</sys:String>
+    <sys:String x:Key="Converter_TrimPreviewToggle">Preview e Recorte</sys:String>
+    <sys:String x:Key="Converter_TrimPreviewTitle">Preview nativo e recorte In/Out</sys:String>
+    <sys:String x:Key="Converter_PlayPause">Reproduzir / Pausar</sys:String>
+    <sys:String x:Key="Converter_MarkIn">Marcar In</sys:String>
+    <sys:String x:Key="Converter_MarkOut">Marcar Out</sys:String>
+    <sys:String x:Key="Converter_CaptureFrameLabel">Salvar frame atual:</sys:String>
+    <sys:String x:Key="Converter_FrameSaved">Frame salvo: {0}</sys:String>
+    <sys:String x:Key="Converter_ConcatHint">Adicione 2 ou mais arquivos e ordene a sequência abaixo. Usa stream copy sem perda quando compatíveis ou normaliza automaticamente.</sys:String>
+    <sys:String x:Key="Converter_JoinClips">Juntar {0} clipes</sys:String>
+    <sys:String x:Key="Converter_JoiningStatus">Unindo {0} clipes...</sys:String>
+    <sys:String x:Key="Converter_ConcatSuccessTitle">Clipes unidos com sucesso</sys:String>
+    <sys:String x:Key="Converter_MoveUp">Mover para cima</sys:String>
+    <sys:String x:Key="Converter_MoveDown">Mover para baixo</sys:String>
+    <sys:String x:Key="Shell_ConvertWithDown2u">Converter com down2u</sys:String>
+
+    <sys:String x:Key="Downloads_SpeedLimitLabel">Limite:</sys:String>
+    <sys:String x:Key="Downloads_SpeedLimitTooltip">Limite rápido de velocidade sincronizado com Configurações</sys:String>
+    <sys:String x:Key="Downloads_SpeedUnlimited">Ilimitado</sys:String>
+    <sys:String x:Key="Downloads_RetryAllFailed">Tentar falhados</sys:String>
+
+    <sys:String x:Key="History_SummaryFormat">{0} itens · {1} em disco</sys:String>
+    <sys:String x:Key="History_SelectedCount">{0} selecionados</sys:String>
+    <sys:String x:Key="History_MultiDragHint">Arraste qualquer item selecionado para exportar todos juntos.</sys:String>
+    <sys:String x:Key="History_DeleteSelected">Remover selecionados</sys:String>
+    <sys:String x:Key="History_DeleteSelectedConfirm">Remover os {0} itens selecionados do histórico? (Os arquivos em disco não serão apagados.)</sys:String>
+    <sys:String x:Key="History_CleanMissing">Limpar ausentes</sys:String>
+    <sys:String x:Key="History_CleanMissingConfirm">Remover {0} registros do histórico cujos arquivos não existem mais no disco?</sys:String>
+    <sys:String x:Key="History_CleanMissingDone">{0} registros ausentes removidos do histórico.</sys:String>
+    <sys:String x:Key="History_NoMissingFiles">Todos os arquivos do histórico ainda existem no disco.</sys:String>
+    <sys:String x:Key="History_Export">Exportar</sys:String>
+    <sys:String x:Key="History_ExportTooltip">Exportar histórico filtrado para CSV ou lista de URLs (.txt)</sys:String>
+    <sys:String x:Key="History_ExportCsv">Exportar relatório (.csv)</sys:String>
+    <sys:String x:Key="History_ExportTxt">Exportar lista de URLs (.txt)</sys:String>
+    <sys:String x:Key="History_ExportSuccess">Histórico exportado: {0}</sys:String>
+
+    <sys:String x:Key="Inspector_Title">Detalhes técnicos da mídia</sys:String>
+    <sys:String x:Key="Inspector_Resolution">Resolução</sys:String>
+    <sys:String x:Key="Inspector_FrameRate">Taxa de quadros</sys:String>
+    <sys:String x:Key="Inspector_VideoCodec">Codec de vídeo</sys:String>
+    <sys:String x:Key="Inspector_ColorSpace">Espaço de cor</sys:String>
+    <sys:String x:Key="Inspector_Audio">Áudio</sys:String>
+    <sys:String x:Key="Inspector_Bitrate">Bitrate total</sys:String>
+    <sys:String x:Key="Inspector_Duration">Duração</sys:String>
+    <sys:String x:Key="Inspector_FileSize">Tamanho</sys:String>
+    <sys:String x:Key="Inspector_Container">Contêiner</sys:String>
+    <sys:String x:Key="Inspector_CopySummary">Copiar resumo</sys:String>
+    <sys:String x:Key="Inspector_SummaryCopied">Resumo técnico copiado para a área de transferência.</sys:String>
+    <sys:String x:Key="Inspector_ProbeFailed">Não foi possível ler os metadados técnicos deste arquivo via FFprobe.</sys:String>
+
+    <sys:String x:Key="Folder_RecentFavoritesTooltip">Pastas recentes e favoritas</sys:String>
+    <sys:String x:Key="Folder_PinFavorite">★ Fixar pasta atual como favorita</sys:String>
+    <sys:String x:Key="Folder_UnpinFavorite">Remover pasta atual dos favoritos</sys:String>
+    <sys:String x:Key="Folder_FavoritesHeader">Favoritas</sys:String>
+    <sys:String x:Key="Folder_RecentHeader">Recentes</sys:String>
+    <sys:String x:Key="Folder_BrowseOther">Escolher outra pasta...</sys:String>
+    <sys:String x:Key="Storage_FreeSpaceShort">{0} livres ({1})</sys:String>
+
+    <sys:String x:Key="Settings_ExplorerContextMenu">Adicionar 'Converter com down2u' ao menu de contexto do Windows</sys:String>
+    <sys:String x:Key="Settings_ExplorerContextMenuDesc">Registra atalho por usuário (HKCU, sem exigir administrador) no botão direito do Explorer para arquivos de vídeo e áudio.</sys:String>
+    <sys:String x:Key="Settings_PreferredAudioLang">Idioma de áudio preferido</sys:String>
+    <sys:String x:Key="Settings_PreferredAudioLangDesc">Evita faixas auto-dubladas dando preferência ao áudio original ou ao idioma escolhido.</sys:String>
+    <sys:String x:Key="Settings_AudioLangOriginal">Preferir idioma original</sys:String>
+    <sys:String x:Key="Settings_AudioLangAuto">Automático (padrão da plataforma)</sys:String>
+    <sys:String x:Key="Settings_EmbedAudioCoverArt">Embutir capa em downloads de áudio</sys:String>
+    <sys:String x:Key="Settings_EmbedAudioCoverArtDesc">Incorpora a imagem de capa dentro de arquivos MP3, M4A, FLAC e Opus (diferente de salvar thumbnail separada).</sys:String>
+    <sys:String x:Key="Settings_CreatePlaylistSubfolder">Criar subpasta com o nome da playlist</sys:String>
+    <sys:String x:Key="Settings_CreatePlaylistSubfolderDesc">Organiza automaticamente playlists e carrosséis em uma subpasta dedicada.</sys:String>
+    <sys:String x:Key="Settings_CacheTitle">Cache local e temporários</sys:String>
+    <sys:String x:Key="Settings_CacheDesc">Miniaturas em cache, logs antigos rotacionados e arquivos temporários de conversão/atualização.</sys:String>
+    <sys:String x:Key="Settings_CacheUsageFormat">{0} ({1} arquivos)</sys:String>
+    <sys:String x:Key="Settings_ClearCache">Limpar cache</sys:String>
+    <sys:String x:Key="Settings_CacheClearedResult">{0} liberados ({1} arquivos removidos).</sys:String>
+    <sys:String x:Key="Settings_CacheAlreadyClean">O cache local já está limpo.</sys:String>
+    <sys:String x:Key="Settings_BackupTitle">Backup e restauração de configurações</sys:String>
+    <sys:String x:Key="Settings_BackupDesc">Exporte ou importe suas preferências em formato JSON com validação automática.</sys:String>
+    <sys:String x:Key="Settings_ExportJson">Exportar configurações (.json)</sys:String>
+    <sys:String x:Key="Settings_ImportJson">Importar configurações (.json)</sys:String>
+    <sys:String x:Key="Settings_ExportSuccess">Configurações exportadas para {0}.</sys:String>
+    <sys:String x:Key="Settings_ExportFailed">Não foi possível exportar as configurações.</sys:String>
+    <sys:String x:Key="Settings_ImportSuccess">Configurações importadas e aplicadas de {0}.</sys:String>
+    <sys:String x:Key="Settings_ImportInvalid">Arquivo JSON inválido ou incompatível. Nenhuma configuração foi alterada.</sys:String>
 </ResourceDictionary>

@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.IO;
+using System.Text;
 using System.Windows;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -7,10 +8,11 @@ using UniversalVideoDownloader.App.Services;
 using UniversalVideoDownloader.Core.Interfaces;
 using UniversalVideoDownloader.Core.Models;
 using UniversalVideoDownloader.Core.Services;
+using UniversalVideoDownloader.Infrastructure.Media;
 
 namespace UniversalVideoDownloader.App.ViewModels;
 
-public sealed class HistoryItemViewModel
+public sealed class HistoryItemViewModel : IDraggableFileItem
 {
     public HistoryEntry Model { get; }
     public string Id => Model.Id;
@@ -26,6 +28,8 @@ public sealed class HistoryItemViewModel
     public string DateText => Model.DownloadedAtUtc.ToLocalTime().ToString("dd/MM/yyyy HH:mm");
     public bool FileExists { get; }
     public bool CanDragOut => FileExists;
+    public bool CanSendToConverter => FileExists && LocalMediaConverterService.IsSupportedMediaFile(FilePath);
+    public string? DraggableFilePath => FileExists ? FilePath : null;
 
     public HistoryItemViewModel(HistoryEntry model, bool fileExists)
     {
@@ -47,8 +51,12 @@ public sealed partial class HistoryViewModel : ObservableObject
     private string? _lastRedownloadUrl;
     private CancellationTokenSource? _refreshCts;
     private bool _suppressFilterRefresh;
+    private List<HistoryItemViewModel> _selectedItems = [];
 
     public event EventHandler<string>? RedownloadRequested;
+    public event EventHandler<IReadOnlyList<string>>? SendToConverterRequested;
+    public event EventHandler<string>? InspectMediaRequested;
+    public event EventHandler<(string Message, bool IsError)>? TransientNoticeRequested;
 
     public ObservableCollection<HistoryItemViewModel> Entries { get; } = [];
     public ObservableCollection<FilterOption> PlatformOptions { get; } = [];
@@ -60,16 +68,57 @@ public sealed partial class HistoryViewModel : ObservableObject
     [ObservableProperty] private FilterOption? _selectedFormat;
     [ObservableProperty] private FilterOption? _selectedSort;
     [ObservableProperty] private bool _isEmpty = true;
+    [ObservableProperty] private int _selectedCount;
+    [ObservableProperty] private string _summaryText = string.Empty;
+    [ObservableProperty] private string _selectionBadgeText = string.Empty;
+
     public bool HasEntries => !IsEmpty;
+    public bool HasSelection => SelectedCount > 0;
+    public bool HasMultiSelection => SelectedCount > 1;
 
     partial void OnIsEmptyChanged(bool value) => OnPropertyChanged(nameof(HasEntries));
+
+    partial void OnSelectedCountChanged(int value)
+    {
+        OnPropertyChanged(nameof(HasSelection));
+        OnPropertyChanged(nameof(HasMultiSelection));
+        SelectionBadgeText = value > 0
+            ? LocalizationService.Instance.Format("History_SelectedCount", value)
+            : string.Empty;
+    }
 
     public HistoryViewModel(IHistoryRepository historyRepo, ShellService shell)
     {
         _historyRepo = historyRepo;
         _shell = shell;
         BuildFilterOptions();
-        LocalizationService.Instance.LanguageChanged += (_, _) => BuildFilterOptions();
+        LocalizationService.Instance.LanguageChanged += (_, _) =>
+        {
+            BuildFilterOptions();
+            UpdateSummary();
+            OnSelectedCountChanged(SelectedCount);
+        };
+    }
+
+    public void UpdateSelectedItems(IEnumerable<HistoryItemViewModel> selected)
+    {
+        _selectedItems = selected.ToList();
+        SelectedCount = _selectedItems.Count;
+    }
+
+    private void UpdateSummary()
+    {
+        if (Entries.Count == 0)
+        {
+            SummaryText = string.Empty;
+            return;
+        }
+
+        var totalBytes = Entries.Sum(e => Math.Max(0, e.Model.FileSizeBytes));
+        SummaryText = LocalizationService.Instance.Format(
+            "History_SummaryFormat",
+            Entries.Count,
+            ByteFormatter.FormatBytes(totalBytes));
     }
 
     private void BuildFilterOptions()
@@ -179,7 +228,10 @@ public sealed partial class HistoryViewModel : ObservableObject
                 Entries.Clear();
                 foreach (var vm in viewModels)
                     Entries.Add(vm);
+                _selectedItems.Clear();
+                SelectedCount = 0;
                 IsEmpty = Entries.Count == 0;
+                UpdateSummary();
             });
         }
         catch (OperationCanceledException)
@@ -191,6 +243,50 @@ public sealed partial class HistoryViewModel : ObservableObject
     [RelayCommand] private void OpenFile(HistoryItemViewModel? item) => _shell.OpenFile(item?.FilePath);
     [RelayCommand] private void OpenFolder(HistoryItemViewModel? item) => _shell.OpenInExplorer(item?.FilePath);
     [RelayCommand] private void CopyUrl(HistoryItemViewModel? item) => _shell.CopyTextSafely(item?.Url);
+
+    [RelayCommand]
+    private void CopyFile(HistoryItemViewModel? item)
+    {
+        var targets = ResolveTargetItems(item)
+            .Where(i => i.FileExists)
+            .Select(i => i.FilePath)
+            .ToList();
+
+        var copied = _shell.CopyFilesToClipboard(targets);
+        if (copied > 0)
+        {
+            var loc = LocalizationService.Instance;
+            var msg = copied == 1
+                ? loc["Notice_FileCopied"]
+                : loc.Format("Notice_FilesCopied", copied);
+            TransientNoticeRequested?.Invoke(this, (msg, false));
+        }
+    }
+
+    [RelayCommand]
+    private void SendToConverter(HistoryItemViewModel? item)
+    {
+        var paths = ResolveTargetItems(item)
+            .Where(i => i.CanSendToConverter)
+            .Select(i => i.FilePath)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        if (paths.Count > 0)
+        {
+            SendToConverterRequested?.Invoke(this, paths);
+        }
+    }
+
+    [RelayCommand]
+    private void InspectMedia(HistoryItemViewModel? item)
+    {
+        var target = item ?? _selectedItems.FirstOrDefault();
+        if (target?.FileExists == true)
+        {
+            InspectMediaRequested?.Invoke(this, target.FilePath);
+        }
+    }
 
     [RelayCommand]
     private void Redownload(HistoryItemViewModel? item)
@@ -213,7 +309,122 @@ public sealed partial class HistoryViewModel : ObservableObject
         if (item is null) return;
         await _historyRepo.DeleteAsync(item.Id);
         Entries.Remove(item);
+        _selectedItems.Remove(item);
+        SelectedCount = _selectedItems.Count;
         IsEmpty = Entries.Count == 0;
+        UpdateSummary();
+    }
+
+    [RelayCommand]
+    private async Task DeleteSelectedAsync()
+    {
+        if (_selectedItems.Count == 0)
+            return;
+
+        var toDelete = _selectedItems.ToList();
+        var loc = LocalizationService.Instance;
+        if (toDelete.Count > 1)
+        {
+            var confirm = MessageBox.Show(
+                loc.Format("History_DeleteSelectedConfirm", toDelete.Count),
+                loc["History_DeleteSelected"],
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning);
+            if (confirm != MessageBoxResult.Yes)
+                return;
+        }
+
+        await _historyRepo.DeleteBatchAsync(toDelete.Select(i => i.Id));
+        foreach (var item in toDelete)
+            Entries.Remove(item);
+
+        _selectedItems.Clear();
+        SelectedCount = 0;
+        IsEmpty = Entries.Count == 0;
+        UpdateSummary();
+    }
+
+    [RelayCommand]
+    private async Task CleanMissingFilesAsync()
+    {
+        var loc = LocalizationService.Instance;
+        var allRows = await _historyRepo.QueryAsync(limit: 2000);
+        var missingIds = await Task.Run(() =>
+            allRows
+                .Where(r => string.IsNullOrWhiteSpace(r.FilePath) || !File.Exists(r.FilePath))
+                .Select(r => r.Id)
+                .ToList());
+
+        if (missingIds.Count == 0)
+        {
+            TransientNoticeRequested?.Invoke(this, (loc["History_NoMissingFiles"], false));
+            return;
+        }
+
+        var confirm = MessageBox.Show(
+            loc.Format("History_CleanMissingConfirm", missingIds.Count),
+            loc["History_CleanMissing"],
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question);
+
+        if (confirm != MessageBoxResult.Yes)
+            return;
+
+        await _historyRepo.DeleteBatchAsync(missingIds);
+        await RefreshAsync();
+        TransientNoticeRequested?.Invoke(this, (loc.Format("History_CleanMissingDone", missingIds.Count), false));
+    }
+
+    [RelayCommand]
+    private async Task ExportCsvAsync()
+    {
+        if (Entries.Count == 0)
+            return;
+
+        var loc = LocalizationService.Instance;
+        var dest = _shell.PickSaveFile(
+            loc["History_ExportCsv"],
+            $"down2u-history-{DateTime.Now:yyyy-MM-dd}.csv",
+            "CSV (*.csv)|*.csv");
+        if (string.IsNullOrWhiteSpace(dest))
+            return;
+
+        try
+        {
+            var csv = HistoryExporter.ExportToCsv(Entries.Select(e => e.Model));
+            await File.WriteAllTextAsync(dest, csv, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+            TransientNoticeRequested?.Invoke(this, (loc.Format("History_ExportSuccess", Path.GetFileName(dest)), false));
+        }
+        catch
+        {
+            TransientNoticeRequested?.Invoke(this, (loc["Error_PermissionDenied"], true));
+        }
+    }
+
+    [RelayCommand]
+    private async Task ExportUrlsTxtAsync()
+    {
+        if (Entries.Count == 0)
+            return;
+
+        var loc = LocalizationService.Instance;
+        var dest = _shell.PickSaveFile(
+            loc["History_ExportTxt"],
+            $"down2u-urls-{DateTime.Now:yyyy-MM-dd}.txt",
+            "Text file (*.txt)|*.txt");
+        if (string.IsNullOrWhiteSpace(dest))
+            return;
+
+        try
+        {
+            var txt = HistoryExporter.ExportToUrlList(Entries.Select(e => e.Model));
+            await File.WriteAllTextAsync(dest, txt, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            TransientNoticeRequested?.Invoke(this, (loc.Format("History_ExportSuccess", Path.GetFileName(dest)), false));
+        }
+        catch
+        {
+            TransientNoticeRequested?.Invoke(this, (loc["Error_PermissionDenied"], true));
+        }
     }
 
     [RelayCommand]
@@ -232,6 +443,20 @@ public sealed partial class HistoryViewModel : ObservableObject
 
         await _historyRepo.ClearAsync();
         Entries.Clear();
+        _selectedItems.Clear();
+        SelectedCount = 0;
         IsEmpty = true;
+        UpdateSummary();
+    }
+
+    private List<HistoryItemViewModel> ResolveTargetItems(HistoryItemViewModel? item)
+    {
+        if (item is null)
+            return _selectedItems.ToList();
+
+        if (_selectedItems.Count > 1 && _selectedItems.Contains(item))
+            return _selectedItems.ToList();
+
+        return [item];
     }
 }

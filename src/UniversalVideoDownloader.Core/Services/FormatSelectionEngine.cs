@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text;
 using UniversalVideoDownloader.Core.Enums;
 using UniversalVideoDownloader.Core.Models;
 
@@ -14,7 +16,8 @@ public static class FormatSelectionEngine
         VideoCodecPreference codecPreference,
         bool preferWatermarkFree,
         bool preferRemuxOverRecode,
-        IReadOnlyList<MediaFormatOption>? availableFormats)
+        IReadOnlyList<MediaFormatOption>? availableFormats,
+        string? preferredAudioLanguage = null)
     {
         var formats = availableFormats ?? [];
 
@@ -59,29 +62,195 @@ public static class FormatSelectionEngine
 
         if (mode == DownloadMode.AudioOnly)
         {
-            return EvaluateAudio(audioFormat, audioBitrate, formats);
+            return EvaluateAudio(audioFormat, audioBitrate, formats, preferredAudioLanguage);
         }
 
         if (mode == DownloadMode.QuickMp4)
         {
-            return EvaluateQuickMp4(quality, preferWatermarkFree, formats);
+            return EvaluateQuickMp4(quality, preferWatermarkFree, formats, preferredAudioLanguage);
         }
 
-        return EvaluateCustomVideo(quality, videoContainer, codecPreference, preferWatermarkFree, preferRemuxOverRecode, formats);
+        return EvaluateCustomVideo(quality, videoContainer, codecPreference, preferWatermarkFree, preferRemuxOverRecode, formats, preferredAudioLanguage);
+    }
+
+    public static List<AudioTrackOption> ExtractAudioTracks(IReadOnlyList<MediaFormatOption> formats)
+    {
+        if (formats is null || formats.Count == 0)
+            return [];
+
+        var byCode = new Dictionary<string, (string Code, bool IsOriginal, string? FormatNote)>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var fmt in formats)
+        {
+            if (!fmt.HasAudio)
+                continue;
+
+            var code = SanitizeLanguageCode(fmt.AudioLanguage);
+            if (string.IsNullOrEmpty(code) ||
+                code.Equals("none", StringComparison.OrdinalIgnoreCase) ||
+                code.Equals("und", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (byCode.TryGetValue(code, out var existing))
+            {
+                if (fmt.IsOriginalAudio && !existing.IsOriginal)
+                {
+                    byCode[code] = (code, true, fmt.FormatNote);
+                }
+            }
+            else
+            {
+                byCode[code] = (code, fmt.IsOriginalAudio, fmt.FormatNote);
+            }
+        }
+
+        if (byCode.Count == 0)
+            return [];
+
+        return byCode.Values
+            .OrderByDescending(v => v.IsOriginal)
+            .ThenBy(v => GetLanguageDisplayName(v.Code), StringComparer.OrdinalIgnoreCase)
+            .Select(v => new AudioTrackOption(
+                v.Code,
+                GetLanguageDisplayName(v.Code),
+                v.IsOriginal))
+            .ToList();
+    }
+
+    public static string SanitizeLanguageCode(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+            return string.Empty;
+
+        var trimmed = raw.Trim();
+        var sb = new StringBuilder(Math.Min(trimmed.Length, 16));
+        foreach (var ch in trimmed)
+        {
+            if (char.IsAsciiLetterOrDigit(ch) || ch is '-' or '_')
+            {
+                sb.Append(ch);
+                if (sb.Length == 16)
+                    break;
+            }
+            else
+            {
+                break;
+            }
+        }
+
+        return sb.ToString().TrimEnd('-', '_');
+    }
+
+    public static string GetLanguageDisplayName(string code)
+    {
+        if (string.IsNullOrWhiteSpace(code))
+            return "Auto";
+
+        var normalized = code.Replace('_', '-').Trim();
+        try
+        {
+            var culture = CultureInfo.GetCultureInfo(normalized);
+            if (!string.IsNullOrWhiteSpace(culture.NativeName) &&
+                !culture.NativeName.StartsWith("Unknown", StringComparison.OrdinalIgnoreCase))
+            {
+                var native = culture.NativeName;
+                return char.ToUpper(native[0], culture) + native[1..];
+            }
+        }
+        catch
+        {
+            // Fallback to primary subtag or code
+        }
+
+        var dashIdx = normalized.IndexOf('-');
+        if (dashIdx > 0)
+        {
+            try
+            {
+                var baseCulture = CultureInfo.GetCultureInfo(normalized[..dashIdx]);
+                if (!string.IsNullOrWhiteSpace(baseCulture.NativeName) &&
+                    !baseCulture.NativeName.StartsWith("Unknown", StringComparison.OrdinalIgnoreCase))
+                {
+                    var native = baseCulture.NativeName;
+                    return $"{char.ToUpper(native[0], baseCulture) + native[1..]} ({normalized})";
+                }
+            }
+            catch
+            {
+                // Ignore
+            }
+        }
+
+        return normalized.ToUpperInvariant();
+    }
+
+    private static string ResolveAudioLanguageFilter(string? preferredAudioLanguage, IReadOnlyList<MediaFormatOption> formats)
+    {
+        var pref = SanitizeLanguageCode(preferredAudioLanguage);
+        if (string.IsNullOrEmpty(pref) || pref.Equals("auto", StringComparison.OrdinalIgnoreCase))
+            return string.Empty;
+
+        if (pref.Equals("original", StringComparison.OrdinalIgnoreCase))
+        {
+            // Only apply language/original filter when formats actually have multiple languages or when formats weren't pre-analyzed
+            var tracks = ExtractAudioTracks(formats);
+            if (formats.Count > 0)
+            {
+                if (tracks.Count <= 1)
+                    return string.Empty;
+
+                var originalTrack = tracks.FirstOrDefault(t => t.IsOriginal);
+                if (originalTrack is not null)
+                    return $"[language^={originalTrack.LanguageCode}]";
+
+                if (formats.Any(f => f.HasAudio && f.IsOriginalAudio))
+                    return "[format_note*=original]";
+
+                return string.Empty;
+            }
+
+            return "[format_note*=original]";
+        }
+
+        if (formats.Count > 0)
+        {
+            var tracks = ExtractAudioTracks(formats);
+            if (tracks.Count > 0)
+            {
+                var exact = tracks.FirstOrDefault(t => t.LanguageCode.Equals(pref, StringComparison.OrdinalIgnoreCase));
+                if (exact is not null)
+                    return $"[language^={exact.LanguageCode}]";
+
+                var basePref = pref.Split(['-', '_'])[0];
+                var byPrefix = tracks.FirstOrDefault(t =>
+                    t.LanguageCode.StartsWith(basePref, StringComparison.OrdinalIgnoreCase));
+                if (byPrefix is not null)
+                    return $"[language^={byPrefix.LanguageCode}]";
+
+                // Requested language not present in analyzed tracks -> safe fallback with no broken filter
+                return string.Empty;
+            }
+        }
+
+        return $"[language^={pref}]";
     }
 
     private static ConversionAssessment EvaluateAudio(
         AudioFormat targetFormat,
         AudioBitrate bitrate,
-        IReadOnlyList<MediaFormatOption> formats)
+        IReadOnlyList<MediaFormatOption> formats,
+        string? preferredAudioLanguage = null)
     {
         // yt-dlp --audio-format aac writes an .m4a container (P2-07)
         var ext = targetFormat == AudioFormat.Aac ? "m4a" : targetFormat.ToString().ToLowerInvariant();
-        var bestAudio = formats
-            .Where(f => f.HasAudio)
-            .OrderByDescending(f => f.IsAudioOnly)
-            .ThenByDescending(f => f.AudioBitrateKbps ?? 0)
-            .FirstOrDefault();
+        var langFilter = ResolveAudioLanguageFilter(preferredAudioLanguage, formats);
+        var bestAudio = FindBestAudioFormat(formats, preferAac: false, preferredAudioLanguage: preferredAudioLanguage)
+                        ?? formats.Where(f => f.HasAudio)
+                            .OrderByDescending(f => f.IsAudioOnly)
+                            .ThenByDescending(f => f.AudioBitrateKbps ?? 0)
+                            .FirstOrDefault();
 
         var sourceExt = bestAudio?.Extension?.ToLowerInvariant() ?? string.Empty;
         var sourceCodec = bestAudio?.AudioCodec?.ToLowerInvariant() ?? string.Empty;
@@ -99,12 +268,16 @@ public static class FormatSelectionEngine
             ? (bestAudio?.AudioBitrateKbps > 0 ? $"Original (~{(int)Math.Round(bestAudio.AudioBitrateKbps.Value)} kbps)" : "Original")
             : $"{(int)bitrate} kbps";
 
+        var selector = string.IsNullOrEmpty(langFilter)
+            ? "bestaudio/best"
+            : $"bestaudio{langFilter}/bestaudio/best";
+
         return new ConversionAssessment(
             RequiresReencode: !nativeMatch,
             RequiresRemux: false,
             ReasonCode: nativeMatch ? "AudioStreamCopy" : "AudioTranscodeRequired",
             OutputExtension: ext,
-            FormatSelector: "bestaudio/best",
+            FormatSelector: selector,
             EffectiveQualityLabel: bitrateLabel,
             EffectiveCodecLabel: targetFormat.ToString().ToUpperInvariant(),
             EstimatedBytes: bestAudio?.FileSizeBytes);
@@ -113,11 +286,13 @@ public static class FormatSelectionEngine
     private static ConversionAssessment EvaluateQuickMp4(
         VideoQualityPreset quality,
         bool preferWatermarkFree,
-        IReadOnlyList<MediaFormatOption> formats)
+        IReadOnlyList<MediaFormatOption> formats,
+        string? preferredAudioLanguage = null)
     {
         var maxHeight = ResolveEffectiveMaxHeight(quality, formats);
         var heightFilter = maxHeight.HasValue ? $"[height<={maxHeight.Value}]" : string.Empty;
         var wmFilter = preferWatermarkFree && formats.Any(f => f.IsWatermarkFree) ? "[format_note!*=watermark]" : string.Empty;
+        var langFilter = ResolveAudioLanguageFilter(preferredAudioLanguage, formats);
 
         var bestAtTarget = FindBestVideoFormat(formats, maxHeight, VideoCodecPreference.Auto, preferWatermarkFree);
         var bestH264 = FindBestVideoFormat(formats, maxHeight, VideoCodecPreference.H264, preferWatermarkFree);
@@ -134,7 +309,13 @@ public static class FormatSelectionEngine
         MediaFormatOption? matchedVideo;
         if (explicitHighResNeedsTranscode)
         {
+            var langPrefix = string.IsNullOrEmpty(langFilter)
+                ? string.Empty
+                : $"bestvideo{heightFilter}{wmFilter}+bestaudio{langFilter}[acodec^=mp4a]/" +
+                  $"bestvideo{heightFilter}{wmFilter}+bestaudio{langFilter}/";
+
             selector =
+                $"{langPrefix}" +
                 $"bestvideo{heightFilter}{wmFilter}+bestaudio[acodec^=mp4a]/" +
                 $"bestvideo{heightFilter}{wmFilter}+bestaudio/" +
                 $"best{heightFilter}{wmFilter}/best";
@@ -142,8 +323,16 @@ public static class FormatSelectionEngine
         }
         else
         {
+            var langPrefix = string.IsNullOrEmpty(langFilter)
+                ? string.Empty
+                : $"bestvideo{heightFilter}{wmFilter}[vcodec^=avc1]+bestaudio{langFilter}[acodec^=mp4a]/" +
+                  $"bestvideo{heightFilter}{wmFilter}[vcodec^=avc1]+bestaudio{langFilter}/" +
+                  $"bestvideo{heightFilter}{wmFilter}+bestaudio{langFilter}[acodec^=mp4a]/" +
+                  $"bestvideo{heightFilter}{wmFilter}+bestaudio{langFilter}/";
+
             // Prioritize H.264 (avc1) + AAC (mp4a) in MP4 for universal editor & social compatibility without re-encoding
             selector =
+                $"{langPrefix}" +
                 $"bestvideo{heightFilter}{wmFilter}[vcodec^=avc1]+bestaudio[acodec^=mp4a]/" +
                 $"bestvideo{heightFilter}{wmFilter}[ext=mp4]+bestaudio[ext=m4a]/" +
                 $"best{heightFilter}{wmFilter}[ext=mp4]/" +
@@ -152,7 +341,7 @@ public static class FormatSelectionEngine
             matchedVideo = bestH264;
         }
 
-        var matchedAudio = FindBestAudioFormat(formats, preferAac: true);
+        var matchedAudio = FindBestAudioFormat(formats, preferAac: true, preferredAudioLanguage: preferredAudioLanguage);
 
         var hasNativeH264 = matchedVideo is not null && MatchesCodec(matchedVideo.VideoCodec, VideoCodecPreference.H264);
         var hasNativeAac = matchedAudio is not null && IsAacCodec(matchedAudio.AudioCodec);
@@ -180,50 +369,78 @@ public static class FormatSelectionEngine
         VideoCodecPreference codecPref,
         bool preferWatermarkFree,
         bool preferRemuxOverRecode,
-        IReadOnlyList<MediaFormatOption> formats)
+        IReadOnlyList<MediaFormatOption> formats,
+        string? preferredAudioLanguage = null)
     {
         var ext = container.ToString().ToLowerInvariant();
         var maxHeight = ResolveEffectiveMaxHeight(quality, formats);
         var heightFilter = maxHeight.HasValue ? $"[height<={maxHeight.Value}]" : string.Empty;
         var codecFilter = BuildCodecFilter(codecPref);
         var wmFilter = preferWatermarkFree && formats.Any(f => f.IsWatermarkFree) ? "[format_note!*=watermark]" : string.Empty;
+        var langFilter = ResolveAudioLanguageFilter(preferredAudioLanguage, formats);
 
         var preferAacAudio = container is VideoContainer.Mp4 or VideoContainer.Mov;
         string selector;
         if (!string.IsNullOrEmpty(codecFilter))
         {
+            var langPrefix = string.IsNullOrEmpty(langFilter)
+                ? string.Empty
+                : preferAacAudio
+                    ? $"bestvideo{heightFilter}{wmFilter}{codecFilter}+bestaudio{langFilter}[acodec^=mp4a]/" +
+                      $"bestvideo{heightFilter}{wmFilter}{codecFilter}+bestaudio{langFilter}/" +
+                      $"bestvideo{heightFilter}{wmFilter}+bestaudio{langFilter}[acodec^=mp4a]/" +
+                      $"bestvideo{heightFilter}{wmFilter}+bestaudio{langFilter}/"
+                    : $"bestvideo{heightFilter}{wmFilter}{codecFilter}+bestaudio{langFilter}/" +
+                      $"bestvideo{heightFilter}{wmFilter}+bestaudio{langFilter}/";
+
             selector = preferAacAudio
-                ? $"bestvideo{heightFilter}{wmFilter}{codecFilter}+bestaudio[acodec^=mp4a]/" +
+                ? $"{langPrefix}" +
+                  $"bestvideo{heightFilter}{wmFilter}{codecFilter}+bestaudio[acodec^=mp4a]/" +
                   $"bestvideo{heightFilter}{wmFilter}{codecFilter}+bestaudio/" +
                   $"bestvideo{heightFilter}{wmFilter}+bestaudio[acodec^=mp4a]/" +
                   $"bestvideo{heightFilter}{wmFilter}+bestaudio/" +
                   $"best{heightFilter}{wmFilter}/best"
-                : $"bestvideo{heightFilter}{wmFilter}{codecFilter}+bestaudio/" +
+                : $"{langPrefix}" +
+                  $"bestvideo{heightFilter}{wmFilter}{codecFilter}+bestaudio/" +
                   $"bestvideo{heightFilter}{wmFilter}+bestaudio/" +
                   $"best{heightFilter}{wmFilter}/best";
         }
         else if (container == VideoContainer.WebM)
         {
+            var langPrefix = string.IsNullOrEmpty(langFilter)
+                ? string.Empty
+                : $"bestvideo{heightFilter}{wmFilter}[ext=webm]+bestaudio{langFilter}[ext=webm]/" +
+                  $"bestvideo{heightFilter}{wmFilter}+bestaudio{langFilter}/";
             selector =
+                $"{langPrefix}" +
                 $"bestvideo{heightFilter}{wmFilter}[ext=webm]+bestaudio[ext=webm]/" +
                 $"bestvideo{heightFilter}{wmFilter}+bestaudio/best{heightFilter}/best";
         }
         else if (preferAacAudio)
         {
+            var langPrefix = string.IsNullOrEmpty(langFilter)
+                ? string.Empty
+                : $"bestvideo{heightFilter}{wmFilter}+bestaudio{langFilter}[acodec^=mp4a]/" +
+                  $"bestvideo{heightFilter}{wmFilter}+bestaudio{langFilter}/";
             selector =
+                $"{langPrefix}" +
                 $"bestvideo{heightFilter}{wmFilter}+bestaudio[acodec^=mp4a]/" +
                 $"bestvideo{heightFilter}{wmFilter}+bestaudio/" +
                 $"best{heightFilter}{wmFilter}/best";
         }
         else
         {
+            var langPrefix = string.IsNullOrEmpty(langFilter)
+                ? string.Empty
+                : $"bestvideo{heightFilter}{wmFilter}+bestaudio{langFilter}/";
             selector =
+                $"{langPrefix}" +
                 $"bestvideo{heightFilter}{wmFilter}+bestaudio/" +
                 $"best{heightFilter}{wmFilter}/best";
         }
 
         var matchedVideo = FindBestVideoFormat(formats, maxHeight, codecPref, preferWatermarkFree);
-        var matchedAudio = FindBestAudioFormat(formats, preferAac: container is VideoContainer.Mp4 or VideoContainer.Mov);
+        var matchedAudio = FindBestAudioFormat(formats, preferAac: container is VideoContainer.Mp4 or VideoContainer.Mov, preferredAudioLanguage: preferredAudioLanguage);
 
         // Determine honestly whether FFmpeg re-encoding is needed vs container remux (no quality loss)
         var requiresReencode = false;
@@ -377,22 +594,47 @@ public static class FormatSelectionEngine
             .FirstOrDefault();
     }
 
-    private static MediaFormatOption? FindBestAudioFormat(IReadOnlyList<MediaFormatOption> formats, bool preferAac)
+    private static MediaFormatOption? FindBestAudioFormat(
+        IReadOnlyList<MediaFormatOption> formats,
+        bool preferAac,
+        string? preferredAudioLanguage = null)
     {
         var audioOnly = formats.Where(f => f.IsAudioOnly).ToList();
         if (audioOnly.Count == 0)
             return null;
 
+        IEnumerable<MediaFormatOption> pool = audioOnly;
+        var pref = SanitizeLanguageCode(preferredAudioLanguage);
+        if (!string.IsNullOrEmpty(pref) && !pref.Equals("auto", StringComparison.OrdinalIgnoreCase))
+        {
+            List<MediaFormatOption> langMatches;
+            if (pref.Equals("original", StringComparison.OrdinalIgnoreCase))
+            {
+                langMatches = audioOnly.Where(f => f.IsOriginalAudio).ToList();
+            }
+            else
+            {
+                langMatches = audioOnly
+                    .Where(f => !string.IsNullOrWhiteSpace(f.AudioLanguage) &&
+                                (f.AudioLanguage.Equals(pref, StringComparison.OrdinalIgnoreCase) ||
+                                 f.AudioLanguage.StartsWith(pref.Split(['-', '_'])[0], StringComparison.OrdinalIgnoreCase)))
+                    .ToList();
+            }
+
+            if (langMatches.Count > 0)
+                pool = langMatches;
+        }
+
         if (preferAac)
         {
-            var aac = audioOnly.Where(f => IsAacCodec(f.AudioCodec))
+            var aac = pool.Where(f => IsAacCodec(f.AudioCodec))
                 .OrderByDescending(f => f.AudioBitrateKbps ?? 0)
                 .FirstOrDefault();
             if (aac is not null)
                 return aac;
         }
 
-        return audioOnly.OrderByDescending(f => f.AudioBitrateKbps ?? 0).FirstOrDefault();
+        return pool.OrderByDescending(f => f.AudioBitrateKbps ?? 0).FirstOrDefault();
     }
 
     private static long? EstimateCombinedBytes(MediaFormatOption? video, MediaFormatOption? audio)

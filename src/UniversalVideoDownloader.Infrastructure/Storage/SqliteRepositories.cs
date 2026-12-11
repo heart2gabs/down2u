@@ -364,6 +364,38 @@ public sealed class SqliteHistoryRepository : IHistoryRepository
         await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
+    public async Task DeleteBatchAsync(IEnumerable<string> ids, CancellationToken cancellationToken = default)
+    {
+        var list = ids
+            .Where(id => !string.IsNullOrWhiteSpace(id))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        if (list.Count == 0)
+            return;
+
+        await using var conn = await _factory.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await using var cmd = conn.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = "DELETE FROM DownloadHistory WHERE Id = $id;";
+            var param = cmd.Parameters.Add("$id", SqliteType.Text);
+            foreach (var id in list)
+            {
+                param.Value = id;
+                await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            await tx.RollbackAsync(cancellationToken).ConfigureAwait(false);
+            throw;
+        }
+    }
+
     public async Task ClearAsync(CancellationToken cancellationToken = default)
     {
         await using var conn = await _factory.OpenAsync(cancellationToken).ConfigureAwait(false);
@@ -410,6 +442,7 @@ public sealed class SqliteDownloadQueueRepository : IDownloadQueueRepository
                 ErrorMessage TEXT,
                 ErrorTechnicalDetails TEXT,
                 RetryCount INTEGER NOT NULL DEFAULT 0,
+                Priority INTEGER NOT NULL DEFAULT 0,
                 CreatedAtUtc TEXT NOT NULL,
                 UpdatedAtUtc TEXT NOT NULL,
                 CompletedAtUtc TEXT,
@@ -417,6 +450,23 @@ public sealed class SqliteDownloadQueueRepository : IDownloadQueueRepository
             );
             """;
         await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+
+        // Safe idempotent migration for pre-v2.0.5 databases missing Priority column
+        var columns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        await using (var infoCmd = conn.CreateCommand())
+        {
+            infoCmd.CommandText = "PRAGMA table_info(DownloadQueue);";
+            await using var reader = await infoCmd.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                columns.Add(reader.GetString(1));
+        }
+
+        if (!columns.Contains("Priority"))
+        {
+            await using var alter = conn.CreateCommand();
+            alter.CommandText = "ALTER TABLE DownloadQueue ADD COLUMN Priority INTEGER NOT NULL DEFAULT 0;";
+            await alter.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
     }
 
     public async Task UpsertAsync(DownloadJob job, CancellationToken cancellationToken = default)
@@ -427,11 +477,11 @@ public sealed class SqliteDownloadQueueRepository : IDownloadQueueRepository
             INSERT INTO DownloadQueue
             (Id, Url, Title, Author, PlatformId, PlatformName, ThumbnailUrl, LocalThumbnailPath, FileName, OutputFilePath,
              QualityLabel, FormatLabel, CodecLabel, Status, ProgressPercent, DownloadedBytes, TotalBytes, RequiresConversion,
-             ErrorKind, ErrorMessage, ErrorTechnicalDetails, RetryCount, CreatedAtUtc, UpdatedAtUtc, CompletedAtUtc, RequestJson)
+             ErrorKind, ErrorMessage, ErrorTechnicalDetails, RetryCount, Priority, CreatedAtUtc, UpdatedAtUtc, CompletedAtUtc, RequestJson)
             VALUES
             ($id, $url, $title, $author, $pid, $pname, $turl, $tlocal, $fname, $opath,
              $qlabel, $flabel, $clabel, $status, $prog, $dlbytes, $totbytes, $reqconv,
-             $ekind, $emsg, $etech, $retries, $created, $updated, $completed, $reqjson)
+             $ekind, $emsg, $etech, $retries, $priority, $created, $updated, $completed, $reqjson)
             ON CONFLICT(Id) DO UPDATE SET
                 Url = excluded.Url,
                 Title = excluded.Title,
@@ -454,6 +504,7 @@ public sealed class SqliteDownloadQueueRepository : IDownloadQueueRepository
                 ErrorMessage = excluded.ErrorMessage,
                 ErrorTechnicalDetails = excluded.ErrorTechnicalDetails,
                 RetryCount = excluded.RetryCount,
+                Priority = excluded.Priority,
                 UpdatedAtUtc = excluded.UpdatedAtUtc,
                 CompletedAtUtc = excluded.CompletedAtUtc,
                 RequestJson = excluded.RequestJson;
@@ -481,6 +532,7 @@ public sealed class SqliteDownloadQueueRepository : IDownloadQueueRepository
         cmd.Parameters.AddWithValue("$emsg", (object?)job.ErrorMessage ?? DBNull.Value);
         cmd.Parameters.AddWithValue("$etech", (object?)job.ErrorTechnicalDetails ?? DBNull.Value);
         cmd.Parameters.AddWithValue("$retries", job.RetryCount);
+        cmd.Parameters.AddWithValue("$priority", job.Priority);
         cmd.Parameters.AddWithValue("$created", job.CreatedAtUtc.ToString("O", CultureInfo.InvariantCulture));
         cmd.Parameters.AddWithValue("$updated", job.UpdatedAtUtc.ToString("O", CultureInfo.InvariantCulture));
         cmd.Parameters.AddWithValue("$completed", job.CompletedAtUtc.HasValue ? job.CompletedAtUtc.Value.ToString("O", CultureInfo.InvariantCulture) : DBNull.Value);
@@ -496,9 +548,9 @@ public sealed class SqliteDownloadQueueRepository : IDownloadQueueRepository
         cmd.CommandText = """
             SELECT Id, Url, Title, Author, PlatformId, PlatformName, ThumbnailUrl, LocalThumbnailPath, FileName, OutputFilePath,
                    QualityLabel, FormatLabel, CodecLabel, Status, ProgressPercent, DownloadedBytes, TotalBytes, RequiresConversion,
-                   ErrorKind, ErrorMessage, ErrorTechnicalDetails, RetryCount, CreatedAtUtc, UpdatedAtUtc, CompletedAtUtc, RequestJson
+                   ErrorKind, ErrorMessage, ErrorTechnicalDetails, RetryCount, Priority, CreatedAtUtc, UpdatedAtUtc, CompletedAtUtc, RequestJson
             FROM DownloadQueue
-            ORDER BY CreatedAtUtc DESC;
+            ORDER BY Priority DESC, CreatedAtUtc DESC;
             """;
 
         var list = new List<DownloadJob>();
@@ -532,10 +584,11 @@ public sealed class SqliteDownloadQueueRepository : IDownloadQueueRepository
                 ErrorMessage = reader.IsDBNull(19) ? null : reader.GetString(19),
                 ErrorTechnicalDetails = reader.IsDBNull(20) ? null : reader.GetString(20),
                 RetryCount = reader.GetInt32(21),
-                CreatedAtUtc = ParseDate(reader.GetString(22)),
-                UpdatedAtUtc = ParseDate(reader.GetString(23)),
-                CompletedAtUtc = reader.IsDBNull(24) ? null : ParseDate(reader.GetString(24)),
-                RequestJson = reader.GetString(25)
+                Priority = reader.GetInt32(22),
+                CreatedAtUtc = ParseDate(reader.GetString(23)),
+                UpdatedAtUtc = ParseDate(reader.GetString(24)),
+                CompletedAtUtc = reader.IsDBNull(25) ? null : ParseDate(reader.GetString(25)),
+                RequestJson = reader.GetString(26)
             });
         }
 

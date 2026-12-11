@@ -7,6 +7,7 @@ using UniversalVideoDownloader.App.Services;
 using UniversalVideoDownloader.Core.Enums;
 using UniversalVideoDownloader.Core.Interfaces;
 using UniversalVideoDownloader.Core.Models;
+using UniversalVideoDownloader.Core.Services;
 using UniversalVideoDownloader.Infrastructure.Companion;
 
 namespace UniversalVideoDownloader.App.ViewModels;
@@ -17,12 +18,14 @@ public sealed partial class MainViewModel : ObservableObject
     private readonly IDownloadManager _downloadManager;
     private readonly IDependencyManager _dependencyManager;
     private readonly IAppUpdateService _appUpdateService;
+    private readonly ILocalMediaConverterService _converterService;
     private readonly CompanionBridgeServer _companionBridge;
     private readonly NotificationService _notifications;
     private readonly ShellService _shell;
     private DispatcherTimer? _powerTimer;
     private DispatcherTimer? _noticeTimer;
     private PostQueueAction _pendingPowerAction = PostQueueAction.None;
+    private LocalMediaProbeResult? _lastInspectedProbe;
 
     public HomeViewModel Home { get; }
     public DownloadsViewModel Downloads { get; }
@@ -60,6 +63,23 @@ public sealed partial class MainViewModel : ObservableObject
     [ObservableProperty] private int _powerCountdownSeconds = 30;
     [ObservableProperty] private double _powerCountdownProgress = 100;
 
+    // v2.0.5 Quick FFprobe Media Details Card Modal
+    [ObservableProperty] private bool _isMediaInspectorVisible;
+    [ObservableProperty] private bool _isMediaInspectorLoading;
+    [ObservableProperty] private string _mediaInspectorTitle = string.Empty;
+    [ObservableProperty] private string _mediaInspectorPath = string.Empty;
+    [ObservableProperty] private string _mediaInspectorContainer = "—";
+    [ObservableProperty] private string _mediaInspectorSize = "—";
+    [ObservableProperty] private string _mediaInspectorDuration = "—";
+    [ObservableProperty] private string _mediaInspectorResolution = "—";
+    [ObservableProperty] private string _mediaInspectorFps = "—";
+    [ObservableProperty] private string _mediaInspectorVideoCodec = "—";
+    [ObservableProperty] private string _mediaInspectorColorSpace = "—";
+    [ObservableProperty] private string _mediaInspectorAudio = "—";
+    [ObservableProperty] private string _mediaInspectorBitrate = "—";
+    [ObservableProperty] private bool _mediaInspectorIsHdr;
+    [ObservableProperty] private string _mediaInspectorError = string.Empty;
+
     public event EventHandler? RequestAppExitForUpdate;
     public event EventHandler? BringToForegroundRequested;
 
@@ -68,7 +88,7 @@ public sealed partial class MainViewModel : ObservableObject
     public bool IsHistorySelected => SelectedTabIndex == 2;
     public bool IsConverterSelected => SelectedTabIndex == 3;
     public bool IsSettingsSelected => SelectedTabIndex == 4;
-    public bool HasAnyModalOpen => IsAppUpdatePromptVisible || IsPowerCountdownVisible || Home.IsPlatformsDialogOpen;
+    public bool HasAnyModalOpen => IsAppUpdatePromptVisible || IsPowerCountdownVisible || IsMediaInspectorVisible || Home.IsPlatformsDialogOpen;
     public bool IsBackgroundInteractionEnabled => !HasAnyModalOpen;
     public int ActiveOperationsCount => Downloads.ActiveCount + (Converter.IsConverting ? Math.Max(1, Converter.ActiveProcessingCount) : 0);
     public bool HasActiveOperations => ActiveOperationsCount > 0;
@@ -83,6 +103,7 @@ public sealed partial class MainViewModel : ObservableObject
         IDownloadManager downloadManager,
         IDependencyManager dependencyManager,
         IAppUpdateService appUpdateService,
+        ILocalMediaConverterService converterService,
         CompanionBridgeServer companionBridge,
         NotificationService notifications,
         ShellService shell)
@@ -96,16 +117,33 @@ public sealed partial class MainViewModel : ObservableObject
         _downloadManager = downloadManager;
         _dependencyManager = dependencyManager;
         _appUpdateService = appUpdateService;
+        _converterService = converterService;
         _companionBridge = companionBridge;
         _notifications = notifications;
         _shell = shell;
 
         Home.NavigateToDownloadsRequested += (_, _) => SelectedTabIndex = 1;
+        Home.SendToConverterRequested += async (_, path) => await SendFilesToConverterAsync([path]);
+        Home.InspectMediaRequested += async (_, path) => await OpenMediaInspectorAsync(path);
+        Home.TransientNoticeRequested += (_, n) => ShowTransientNotice(n.Message, n.IsError);
+
+        Downloads.SendToConverterRequested += async (_, path) => await SendFilesToConverterAsync([path]);
+        Downloads.InspectMediaRequested += async (_, path) => await OpenMediaInspectorAsync(path);
+        Downloads.TransientNoticeRequested += (_, n) => ShowTransientNotice(n.Message, n.IsError);
+
         History.RedownloadRequested += async (_, url) =>
         {
             SelectedTabIndex = 0;
             await Home.AnalyzeUrlExternalAsync(url);
         };
+        History.SendToConverterRequested += async (_, paths) => await SendFilesToConverterAsync(paths);
+        History.InspectMediaRequested += async (_, path) => await OpenMediaInspectorAsync(path);
+        History.TransientNoticeRequested += (_, n) => ShowTransientNotice(n.Message, n.IsError);
+
+        Converter.InspectMediaRequested += async (_, path) => await OpenMediaInspectorAsync(path);
+        Converter.TransientNoticeRequested += (_, n) => ShowTransientNotice(n.Message, n.IsError);
+
+        Settings.TransientNoticeRequested += (_, n) => ShowTransientNotice(n.Message, n.IsError);
 
         Downloads.PostQueueActionTriggered += (_, eArgs) => HandlePostQueueAction(eArgs.Action, eArgs.LastOutputPath);
         Downloads.PropertyChanged += (_, e) =>
@@ -461,6 +499,105 @@ public sealed partial class MainViewModel : ObservableObject
     {
         OnPropertyChanged(nameof(HasAnyModalOpen));
         OnPropertyChanged(nameof(IsBackgroundInteractionEnabled));
+    }
+
+    partial void OnIsMediaInspectorVisibleChanged(bool value)
+    {
+        OnPropertyChanged(nameof(HasAnyModalOpen));
+        OnPropertyChanged(nameof(IsBackgroundInteractionEnabled));
+    }
+
+    public async Task SendFilesToConverterAsync(IEnumerable<string> paths)
+    {
+        var list = paths.Where(p => !string.IsNullOrWhiteSpace(p)).ToList();
+        if (list.Count == 0)
+            return;
+
+        SelectedTabIndex = 3;
+        await Converter.AddFilesAsync(list);
+    }
+
+    public async Task OpenMediaInspectorAsync(string filePath)
+    {
+        if (string.IsNullOrWhiteSpace(filePath))
+            return;
+
+        _lastInspectedProbe = null;
+        MediaInspectorTitle = System.IO.Path.GetFileName(filePath);
+        MediaInspectorPath = filePath;
+        MediaInspectorContainer = "—";
+        MediaInspectorSize = "—";
+        MediaInspectorDuration = "—";
+        MediaInspectorResolution = "—";
+        MediaInspectorFps = "—";
+        MediaInspectorVideoCodec = "—";
+        MediaInspectorColorSpace = "—";
+        MediaInspectorAudio = "—";
+        MediaInspectorBitrate = "—";
+        MediaInspectorIsHdr = false;
+        MediaInspectorError = string.Empty;
+        IsMediaInspectorLoading = true;
+        IsMediaInspectorVisible = true;
+
+        try
+        {
+            var probe = await _converterService.ProbeAsync(filePath);
+            if (!IsMediaInspectorVisible)
+                return;
+
+            if (probe is null || !probe.IsValid)
+            {
+                MediaInspectorError = LocalizationService.Instance["Inspector_ProbeFailed"];
+                return;
+            }
+
+            _lastInspectedProbe = probe;
+            MediaInspectorTitle = probe.FileName;
+            MediaInspectorPath = probe.FilePath;
+            MediaInspectorContainer = string.IsNullOrWhiteSpace(probe.ContainerFormat)
+                ? System.IO.Path.GetExtension(probe.FilePath).TrimStart('.').ToUpperInvariant()
+                : probe.ContainerFormat;
+            MediaInspectorSize = ByteFormatter.FormatBytes(probe.FileSizeBytes);
+            MediaInspectorDuration = probe.DurationSeconds > 0
+                ? ByteFormatter.FormatDuration(TimeSpan.FromSeconds(probe.DurationSeconds))
+                : "—";
+            MediaInspectorResolution = probe.HasVideo && probe.Width is > 0 && probe.Height is > 0
+                ? $"{probe.Width} × {probe.Height}"
+                : "—";
+            MediaInspectorFps = MediaInspectorFormatter.FormatFpsSummary(probe);
+            MediaInspectorVideoCodec = probe.HasVideo
+                ? FormatSelectionEngine.NormalizeCodecDisplay(probe.VideoCodec) +
+                  (string.IsNullOrWhiteSpace(probe.PixelFormat) ? string.Empty : $" · {probe.PixelFormat}")
+                : "—";
+            MediaInspectorColorSpace = MediaInspectorFormatter.FormatColorSummary(probe);
+            MediaInspectorIsHdr = probe.IsHdr;
+            MediaInspectorAudio = MediaInspectorFormatter.FormatAudioSummary(probe);
+            MediaInspectorBitrate = MediaInspectorFormatter.FormatBitrateSummary(probe);
+        }
+        catch
+        {
+            MediaInspectorError = LocalizationService.Instance["Inspector_ProbeFailed"];
+        }
+        finally
+        {
+            IsMediaInspectorLoading = false;
+        }
+    }
+
+    [RelayCommand]
+    private void CloseMediaInspector()
+    {
+        IsMediaInspectorVisible = false;
+    }
+
+    [RelayCommand]
+    private void CopyMediaInspectorSummary()
+    {
+        if (_lastInspectedProbe is null)
+            return;
+
+        _shell.CopyTextSafely(MediaInspectorFormatter.FormatSummary(_lastInspectedProbe));
+        ShowTransientNotice(LocalizationService.Instance["Inspector_SummaryCopied"]);
     }
 
     public void ShowTransientNotice(string message, bool isError = false)

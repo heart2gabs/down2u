@@ -94,7 +94,7 @@
     <sys:String x:Key="Preview_Change">Change</sys:String>
     <sys:String x:Key="Preview_Subtitles">Download subtitles</sys:String>
     <sys:String x:Key="Preview_EmbedSubtitles">Embed subtitles</sys:String>
-    <sys:String x:Key="Preview_Thumbnail">Download thumbnail</sys:String>
+    <sys:String x:Key="Preview_Thumbnail">Save separate thumbnail</sys:String>
     <sys:String x:Key="Preview_Metadata">Preserve metadata</sys:String>
     <sys:String x:Key="Preview_WatermarkFree">Prefer public watermark-free stream</sys:String>
     <sys:String x:Key="Preview_DownloadNow">Download</sys:String>
@@ -252,7 +252,7 @@
     <sys:String x:Key="Settings_OrganizeByPlatform">Organize by platform</sys:String>
     <sys:String x:Key="Settings_OrganizeByPlatformDesc">Automatically creates subfolders per source platform.</sys:String>
     <sys:String x:Key="Settings_FilenameTemplate">Filename pattern</sys:String>
-    <sys:String x:Key="Settings_FilenameTemplateDesc">Tokens: {title}, {author}, {platform}, {resolution}, {date}, {id}</sys:String>
+    <sys:String x:Key="Settings_FilenameTemplateDesc">Tokens: {title}, {author}, {platform}, {resolution}, {date}, {id}, {playlist}, {index}</sys:String>
     <sys:String x:Key="Settings_DuplicatePolicy">Duplicate files</sys:String>
     <sys:String x:Key="Settings_DuplicateAutoRename">Auto-rename</sys:String>
     <sys:String x:Key="Settings_DuplicateSkip">Skip existing</sys:String>
@@ -336,4 +336,112 @@
     <sys:String x:Key="Settings_CustomBinsUnverified">Note: binaries in this folder without a valid .sha256 sidecar are ignored for security.</sys:String>
     <sys:String x:Key="Deps_DownloadFailedNotice">Could not download required tools automatically. Check your network or install them in Settings &gt; Advanced.</sys:String>
     <sys:String x:Key="Notif_ClipboardAutoStarted">Automatic download started ({0})</sys:String>
+
+    <!-- v2.0.5 Smart Downloads, Converter Evolution & QoL -->
+    <sys:String x:Key="Preview_AudioTrack">Audio track</sys:String>
+    <sys:String x:Key="AudioTrack_OriginalTag">Original</sys:String>
+    <sys:String x:Key="Preview_EmbedCoverArt">Embed cover art in audio</sys:String>
+    <sys:String x:Key="Preview_PlaylistSearchPlaceholder">Filter playlist items...</sys:String>
+    <sys:String x:Key="Preview_CreatePlaylistSubfolder">Create subfolder with playlist name</sys:String>
+    <sys:String x:Key="Recovery_UpdateYtDlpAndRetry">Update yt-dlp and retry</sys:String>
+    <sys:String x:Key="Recovery_UpdatingYtDlp">Updating yt-dlp (SHA-256 verified)...</sys:String>
+    <sys:String x:Key="Home_BatchSkipDuplicates">Skip links already in history</sys:String>
+    <sys:String x:Key="Home_BatchAllDuplicates">All {0} links are already in history and were skipped.</sys:String>
+    <sys:String x:Key="Home_BatchSkippedDuplicates">{0} links queued ({1} duplicates skipped).</sys:String>
+
+    <sys:String x:Key="Action_SendToConverter">Send to Converter</sys:String>
+    <sys:String x:Key="Action_CopyFile">Copy file</sys:String>
+    <sys:String x:Key="Action_CopyFiles">Copy files</sys:String>
+    <sys:String x:Key="Action_MediaDetails">Media details</sys:String>
+    <sys:String x:Key="Action_MoveToTop">Move to top of queue</sys:String>
+    <sys:String x:Key="Notice_FileCopied">File copied to clipboard.</sys:String>
+    <sys:String x:Key="Notice_FilesCopied">{0} files copied to clipboard.</sys:String>
+
+    <sys:String x:Key="Converter_PresetLosslessTrim">Lossless Trim (no re-encode)</sys:String>
+    <sys:String x:Key="Converter_PresetEditorPrep">Prepare for Editors (HDR → SDR BT.709 + CFR)</sys:String>
+    <sys:String x:Key="Converter_PresetNormalizeLufs">Normalize Audio (-14 LUFS)</sys:String>
+    <sys:String x:Key="Converter_PresetResize">Resize Resolution (1080p / 720p / 480p)</sys:String>
+    <sys:String x:Key="Converter_PresetConcat">Join / Concatenate Clips</sys:String>
+    <sys:String x:Key="Converter_TargetResolution">Max resolution</sys:String>
+    <sys:String x:Key="Converter_TrimPreviewToggle">Preview &amp; Trim</sys:String>
+    <sys:String x:Key="Converter_TrimPreviewTitle">Native preview &amp; In/Out trim</sys:String>
+    <sys:String x:Key="Converter_PlayPause">Play / Pause</sys:String>
+    <sys:String x:Key="Converter_MarkIn">Mark In</sys:String>
+    <sys:String x:Key="Converter_MarkOut">Mark Out</sys:String>
+    <sys:String x:Key="Converter_CaptureFrameLabel">Save current frame:</sys:String>
+    <sys:String x:Key="Converter_FrameSaved">Frame saved: {0}</sys:String>
+    <sys:String x:Key="Converter_ConcatHint">Add 2 or more files and order the sequence below. Uses lossless stream copy when compatible or normalizes automatically.</sys:String>
+    <sys:String x:Key="Converter_JoinClips">Join {0} clips</sys:String>
+    <sys:String x:Key="Converter_JoiningStatus">Joining {0} clips...</sys:String>
+    <sys:String x:Key="Converter_ConcatSuccessTitle">Clips joined successfully</sys:String>
+    <sys:String x:Key="Converter_MoveUp">Move up</sys:String>
+    <sys:String x:Key="Converter_MoveDown">Move down</sys:String>
+    <sys:String x:Key="Shell_ConvertWithDown2u">Convert with down2u</sys:String>
+
+    <sys:String x:Key="Downloads_SpeedLimitLabel">Limit:</sys:String>
+    <sys:String x:Key="Downloads_SpeedLimitTooltip">Quick speed limit synced with Settings</sys:String>
+    <sys:String x:Key="Downloads_SpeedUnlimited">Unlimited</sys:String>
+    <sys:String x:Key="Downloads_RetryAllFailed">Retry failed</sys:String>
+
+    <sys:String x:Key="History_SummaryFormat">{0} items · {1} on disk</sys:String>
+    <sys:String x:Key="History_SelectedCount">{0} selected</sys:String>
+    <sys:String x:Key="History_MultiDragHint">Drag any selected item to export all at once.</sys:String>
+    <sys:String x:Key="History_DeleteSelected">Remove selected</sys:String>
+    <sys:String x:Key="History_DeleteSelectedConfirm">Remove {0} selected entries from history? (Files on disk will not be deleted.)</sys:String>
+    <sys:String x:Key="History_CleanMissing">Clean missing</sys:String>
+    <sys:String x:Key="History_CleanMissingConfirm">Remove {0} history entries whose files no longer exist on disk?</sys:String>
+    <sys:String x:Key="History_CleanMissingDone">Removed {0} missing entries from history.</sys:String>
+    <sys:String x:Key="History_NoMissingFiles">All history files still exist on disk.</sys:String>
+    <sys:String x:Key="History_Export">Export</sys:String>
+    <sys:String x:Key="History_ExportTooltip">Export filtered history to CSV or URL list (.txt)</sys:String>
+    <sys:String x:Key="History_ExportCsv">Export report (.csv)</sys:String>
+    <sys:String x:Key="History_ExportTxt">Export URL list (.txt)</sys:String>
+    <sys:String x:Key="History_ExportSuccess">History exported: {0}</sys:String>
+
+    <sys:String x:Key="Inspector_Title">Technical media details</sys:String>
+    <sys:String x:Key="Inspector_Resolution">Resolution</sys:String>
+    <sys:String x:Key="Inspector_FrameRate">Frame rate</sys:String>
+    <sys:String x:Key="Inspector_VideoCodec">Video codec</sys:String>
+    <sys:String x:Key="Inspector_ColorSpace">Color space</sys:String>
+    <sys:String x:Key="Inspector_Audio">Audio</sys:String>
+    <sys:String x:Key="Inspector_Bitrate">Total bitrate</sys:String>
+    <sys:String x:Key="Inspector_Duration">Duration</sys:String>
+    <sys:String x:Key="Inspector_FileSize">File size</sys:String>
+    <sys:String x:Key="Inspector_Container">Container</sys:String>
+    <sys:String x:Key="Inspector_CopySummary">Copy summary</sys:String>
+    <sys:String x:Key="Inspector_SummaryCopied">Technical summary copied to clipboard.</sys:String>
+    <sys:String x:Key="Inspector_ProbeFailed">Could not inspect this file's technical metadata with FFprobe.</sys:String>
+
+    <sys:String x:Key="Folder_RecentFavoritesTooltip">Recent &amp; favorite folders</sys:String>
+    <sys:String x:Key="Folder_PinFavorite">★ Pin current folder as favorite</sys:String>
+    <sys:String x:Key="Folder_UnpinFavorite">Remove current folder from favorites</sys:String>
+    <sys:String x:Key="Folder_FavoritesHeader">Favorites</sys:String>
+    <sys:String x:Key="Folder_RecentHeader">Recent</sys:String>
+    <sys:String x:Key="Folder_BrowseOther">Choose another folder...</sys:String>
+    <sys:String x:Key="Storage_FreeSpaceShort">{0} free ({1})</sys:String>
+
+    <sys:String x:Key="Settings_ExplorerContextMenu">Add 'Convert with down2u' to Windows context menu</sys:String>
+    <sys:String x:Key="Settings_ExplorerContextMenuDesc">Registers a per-user (HKCU, no admin required) File Explorer right-click shortcut for video and audio files.</sys:String>
+    <sys:String x:Key="Settings_PreferredAudioLang">Preferred audio language</sys:String>
+    <sys:String x:Key="Settings_PreferredAudioLangDesc">Prevents auto-dubbed tracks by preferring the original audio or your chosen language.</sys:String>
+    <sys:String x:Key="Settings_AudioLangOriginal">Prefer original language</sys:String>
+    <sys:String x:Key="Settings_AudioLangAuto">Automatic (platform default)</sys:String>
+    <sys:String x:Key="Settings_EmbedAudioCoverArt">Embed cover art in audio downloads</sys:String>
+    <sys:String x:Key="Settings_EmbedAudioCoverArtDesc">Embeds album cover art inside MP3, M4A, FLAC, and Opus files (distinct from saving a separate thumbnail).</sys:String>
+    <sys:String x:Key="Settings_CreatePlaylistSubfolder">Create subfolder with playlist name</sys:String>
+    <sys:String x:Key="Settings_CreatePlaylistSubfolderDesc">Automatically saves playlist and carousel items inside a dedicated subfolder.</sys:String>
+    <sys:String x:Key="Settings_CacheTitle">Local cache &amp; temporary files</sys:String>
+    <sys:String x:Key="Settings_CacheDesc">Cached thumbnails, old rotated logs, and temporary converter/update files.</sys:String>
+    <sys:String x:Key="Settings_CacheUsageFormat">{0} ({1} files)</sys:String>
+    <sys:String x:Key="Settings_ClearCache">Clear cache</sys:String>
+    <sys:String x:Key="Settings_CacheClearedResult">Freed {0} ({1} files removed).</sys:String>
+    <sys:String x:Key="Settings_CacheAlreadyClean">Local cache is already clean.</sys:String>
+    <sys:String x:Key="Settings_BackupTitle">Settings backup &amp; restore</sys:String>
+    <sys:String x:Key="Settings_BackupDesc">Export or import your preferences as validated JSON.</sys:String>
+    <sys:String x:Key="Settings_ExportJson">Export settings (.json)</sys:String>
+    <sys:String x:Key="Settings_ImportJson">Import settings (.json)</sys:String>
+    <sys:String x:Key="Settings_ExportSuccess">Settings exported to {0}.</sys:String>
+    <sys:String x:Key="Settings_ExportFailed">Could not export settings.</sys:String>
+    <sys:String x:Key="Settings_ImportSuccess">Settings imported and applied from {0}.</sys:String>
+    <sys:String x:Key="Settings_ImportInvalid">Invalid or incompatible JSON file. No settings were changed.</sys:String>
 </ResourceDictionary>

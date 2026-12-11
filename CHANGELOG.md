@@ -4,6 +4,38 @@ All notable changes to **down2u** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.5] - 2026-12-11
+
+### Added — Smart Downloads (Core)
+- **Audio Track / Language Selector (Anti Auto-Dubbing) (`YtDlpExtractor`, `FormatSelectionEngine`, `HomeView`, `SettingsView`)**: Extracts available audio languages/tracks from `yt-dlp` formats (`language`, `audio_ext`, `language_preference`, original track detection) and displays a discreet **Audio track** selector on the Home analysis card whenever a video exposes multiple languages, plus a default preference in **Settings → Downloads** (*Prefer original audio* or a preferred language) with safe fallback in `FormatSelectionEngine` and `YtDlpArgumentBuilder`.
+- **Embedded Audio Cover Art (`YtDlpArgumentBuilder`, `HomeView`, `SettingsView`)**: Added opt-in `--embed-thumbnail --convert-thumbnails jpg` support in `AudioOnly` mode for compatible formats (`MP3`, `M4A`, `AAC`, `FLAC`, `Opus`; safely skipped for `WAV`), configurable as a default in **Settings → Downloads** and toggleable directly on the Home card separately from saving a standalone thumbnail file.
+- **Smarter Playlists & Collections (`HomeView`, `FilenameSanitizer`, `DownloadManager`, `SettingsView`)**: Added instant in-list search/filtering for playlists and carousels, a **"Create playlist subfolder"** toggle (with traversal-safe folder creation), and new `{playlist}` and auto-padded `{index}` filename tokens in `FilenameSanitizer`.
+- **`yt-dlp` Outdated Auto-Recovery (`HomeView`, `DownloadsView`, `DependencyManager`)**: Added a one-click **"Update yt-dlp & retry"** action directly on `OutdatedDependencies` error banners in both **Home** and **Downloads**, updating `yt-dlp` via SHA-256 verified `EnsureYtDlpAsync(forceUpdate: true)` and automatically re-analyzing or retrying the failed job.
+- **Expanded Batch Panel (`HomeView`)**: Added quality / audio format selection, optional batch-specific output folder, and **"Skip links already in history"** deduplication powered by `SqliteHistoryRepository.FindDuplicatesBatchAsync`.
+
+### Added — Offline Local Converter & Cross-Tab Bridge
+- **One-Click "Send to Converter" Bridge (`HomeView`, `DownloadsView`, `HistoryView`, `MainViewModel`)**: Added **"Send to Converter"** quick actions and context menu items on completed files existing on disk across **Downloads**, **Recent downloads**, and **History**, queuing the files without duplicates and switching straight to the **Converter** tab.
+- **Trim In/Out, Native Offline Preview & Clean Frame Capture (`LocalMediaConverterService`, `ConverterView`)**: Added `TrimStartSeconds` / `TrimEndSeconds` support across all conversion presets plus a new **Lossless Trim** (`-c copy`) preset, paired with a collapsible 100% native offline WPF `MediaElement` mini-preview with scrub slider, **Mark In / Mark Out** buttons, and **"Save current frame (PNG/JPG)"** clean native-resolution FFmpeg frame capture.
+- **High-Value Offline Presets (`LocalMediaConverterService`, `ConverterView`)**:
+  - **Prepare for Editors (`HDR → SDR BT.709 + CFR`)**: Converts iPhone/HDR/HLG/Dolby Vision and VFR footage to constant-framerate `H.264 yuv420p BT.709` ready for Premiere Pro, DaVinci Resolve, and CapCut.
+  - **Normalize Audio (`-14 LUFS`)**: Applies EBU R128 `loudnorm=I=-14:TP=-1.5:LRA=11` loudness normalization to video or audio files.
+  - **Resize Resolution (`1080p` / `720p` / `480p`)**: Fast downscale with zero artificial upscaling and GPU-with-CPU-fallback encoding.
+  - **Join / Concatenate Clips**: Combines 2+ queued clips in order (with Up/Down clip reordering), attempting lossless concat demuxer first and falling back automatically to normalized `filter_complex` concatenation when codecs/resolutions differ.
+- **Opt-In Windows Explorer Context Menu & `--convert` IPC (`WindowsStartupService`, `LaunchArgumentsParser`, `App`, `down2u.iss`)**: Added an opt-in per-user (`HKCU\Software\Classes\SystemFileAssociations`, zero admin rights required) **"Add 'Convert with down2u' to Windows context menu"** setting in **Settings → General**, plus `down2u.exe --convert "<path>"` CLI & single-instance Named Pipe IPC forwarding straight into the **Converter** tab (with clean uninstaller registry cleanup in `down2u.iss`).
+
+### Added — Queue, History & Quality of Life (QoL)
+- **Downloads Quick Controls (`DownloadsView`, `DownloadManager`, `SqliteDownloadQueueRepository`)**: Added a quick speed-limit selector (`Unlimited`, `1`, `2`, `5`, `10 MB/s`) synced live with `AppSettings.SpeedLimitKbps`, a **"Retry all failed"** button when `FailedCount > 0`, and **"Move to top of queue"** priority ordering (persisted via idempotent SQLite `Priority` column migration).
+- **Power-User History (`HistoryView`, `HistoryViewModel`, `SqliteHistoryRepository`, `HistoryExporter`, `FileDragOutHelper`)**: Added multi-selection with contextual batch bar (**Copy files**, **Send to Converter**, **Remove selected**), **multi-file Drag-Out** (`DataFormats.FileDrop`), **"Clean missing files"** with confirmation, a live summary bar (item count + on-disk size), and **History Export** to RFC 4180 `.csv` (with spreadsheet formula sanitization) or deduplicated `.txt` URL lists ready for Batch re-import.
+- **Copy Physical File to Clipboard (`Ctrl+C`) (`ShellService`)**: Added `Ctrl+C` and **"Copy file"** (`Clipboard.SetFileDropList`) on completed items in **Home Recents**, **Downloads**, **History**, and **Converter** for instant `Ctrl+V` pasting into Discord, WhatsApp, Slack, File Explorer, or video editors.
+- **Quick FFprobe Technical Media Inspector (`MainWindow`, `LocalMediaConverterService`, `MediaInspectorFormatter`)**: Added **"Media details"** context menu actions opening a clean modal card with resolution, FPS, CFR/VFR, bitrate, video/audio codecs, sample rate/channels, SDR/HDR color space, size, and duration via `FFprobe` (`-protocol_whitelist file,pipe`), with one-click summary copy.
+- **Recent & Favorite Output Folders (`SettingsService`, `HomeView`, `ConverterView`)**: Added a quick folder dropdown beside *Change* showing up to 5 recent folders and pinnable favorite folders.
+- **Drive Free-Space Indicator, Cache Cleanup & Settings Backup (`StorageMaintenanceService`, `SettingsService`, `SettingsView`, `HomeView`)**: Added subtle destination drive free-space indicators in **Home** and **Settings**, local cache size measurement (`ThumbnailCache`, old logs, temp files) with 1-click **Clear cache** (preserving the active log file), and validated **Export / Import `.json` Settings** in **Settings → Advanced**.
+
+### Localization, Tests & Packaging
+- **Complete 3-Language Localization**: Translated 100% of new v2.0.5 strings across `Strings.pt-BR.xaml`, `Strings.en-US.xaml`, and `Strings.es-ES.xaml` (exact parity across all 418 keys).
+- **Expanded Automated Test Suite (`V205FeatureTests`, 134 tests passing)**: Added comprehensive unit, SQLite, security, CLI/IPC, settings backup, `CompanionBridgeServer` v2.0.x non-regression, and real local FFmpeg/FFprobe E2E tests (Trim, Resize, Loudnorm, Concat, Frame Capture, and HDR/VFR probe parsing).
+- **Desktop-Only Compatibility**: Zero changes to the Chromium/Firefox browser companion extensions (`extension/`); 100% backward compatible with `CompanionBridgeServer` `v2.0.x`.
+
 ## [2.0.4] - 2026-12-09
 
 ### Fixed — Downloads, Conversion & Extractors

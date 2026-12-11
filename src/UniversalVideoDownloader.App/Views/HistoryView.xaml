@@ -9,39 +9,87 @@
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <!-- Header -->
-        <Grid Grid.Row="0" Margin="0,0,0,18">
-            <TextBlock Text="{DynamicResource History_Title}" Style="{StaticResource PageTitleText}" VerticalAlignment="Center" />
-            <Button Style="{StaticResource GhostButton}" HorizontalAlignment="Right" Padding="12,7"
-                    IsEnabled="{Binding HasEntries}"
-                    Command="{Binding ClearHistoryCommand}" Content="{DynamicResource History_ClearAll}" />
-        </Grid>
+        <!-- Header & Global Actions -->
+        <DockPanel Grid.Row="0" Margin="0,0,0,16" LastChildFill="False">
+            <StackPanel DockPanel.Dock="Left" VerticalAlignment="Center" Margin="0,0,16,6">
+                <TextBlock Text="{DynamicResource History_Title}" Style="{StaticResource PageTitleText}" />
+                <TextBlock Text="{Binding SummaryText}" Style="{StaticResource CaptionText}" Margin="0,3,0,0"
+                           Visibility="{Binding SummaryText, Converter={StaticResource StringToVis}}" />
+            </StackPanel>
 
-        <!-- Search + Filters + Sort (responsive wrap keeps Search usable at all widths) -->
-        <WrapPanel Grid.Row="1" Margin="0,0,0,12" VerticalAlignment="Center">
-            <TextBox x:Name="SearchBox" Width="240" MinHeight="34" Margin="0,0,10,8"
+            <WrapPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button Style="{StaticResource SecondaryButton}" Padding="11,6" MinHeight="32" Margin="0,0,8,6"
+                        IsEnabled="{Binding HasEntries}"
+                        Click="ExportButton_OnClick"
+                        ToolTip="{DynamicResource History_ExportTooltip}">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="&#xEDE1;" Style="{StaticResource GlyphIcon}" FontSize="12" Margin="0,0,6,0" />
+                        <TextBlock Text="{DynamicResource History_Export}" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+                <Button Style="{StaticResource SecondaryButton}" Padding="11,6" MinHeight="32" Margin="0,0,8,6"
+                        IsEnabled="{Binding HasEntries}"
+                        Command="{Binding CleanMissingFilesCommand}"
+                        Content="{DynamicResource History_CleanMissing}" />
+                <Button Style="{StaticResource GhostButton}" Padding="11,6" MinHeight="32" Margin="0,0,0,6"
+                        IsEnabled="{Binding HasEntries}"
+                        Command="{Binding ClearHistoryCommand}" Content="{DynamicResource History_ClearAll}" />
+            </WrapPanel>
+        </DockPanel>
+
+        <!-- Search + Filters + Sort -->
+        <WrapPanel Grid.Row="1" Margin="0,0,0,10" VerticalAlignment="Center">
+            <TextBox x:Name="SearchBox" Width="220" MinHeight="34" Margin="0,0,8,8"
                      Text="{Binding SearchQuery, UpdateSourceTrigger=PropertyChanged}"
                      Tag="{DynamicResource History_SearchPlaceholder}"
                      AutomationProperties.Name="{DynamicResource History_SearchPlaceholder}" />
 
-            <ComboBox Width="178" Margin="0,0,10,8"
+            <ComboBox Width="162" Margin="0,0,8,8"
                       ItemsSource="{Binding PlatformOptions}" SelectedItem="{Binding SelectedPlatform}"
                       DisplayMemberPath="Label" />
 
-            <ComboBox Width="154" Margin="0,0,10,8"
+            <ComboBox Width="136" Margin="0,0,8,8"
                       ItemsSource="{Binding FormatOptions}" SelectedItem="{Binding SelectedFormat}"
                       DisplayMemberPath="Label" />
 
-            <ComboBox Width="152" Margin="0,0,0,8"
+            <ComboBox Width="146" Margin="0,0,0,8"
                       ItemsSource="{Binding SortOptions}" SelectedItem="{Binding SelectedSort}"
                       DisplayMemberPath="Label" />
         </WrapPanel>
 
+        <!-- Contextual Multi-Selection Action Bar -->
+        <Border Grid.Row="2" Margin="0,0,0,12" Padding="12,8" CornerRadius="8"
+                Background="{DynamicResource AccentSubtleBrush}"
+                BorderBrush="{DynamicResource AccentSubtleBorderBrush}" BorderThickness="1"
+                Visibility="{Binding HasMultiSelection, Converter={StaticResource BoolToVis}}">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding SelectionBadgeText}" FontSize="12.5" FontWeight="SemiBold"
+                               Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center" />
+                    <TextBlock Text="{DynamicResource History_MultiDragHint}" Style="{StaticResource CaptionText}"
+                               Margin="10,0,0,0" VerticalAlignment="Center" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Style="{StaticResource GhostButton}" Padding="9,4" MinHeight="28" Margin="0,0,4,0"
+                            Command="{Binding CopyFileCommand}" Content="{DynamicResource Action_CopyFiles}" />
+                    <Button Style="{StaticResource GhostButton}" Padding="9,4" MinHeight="28" Margin="0,0,4,0"
+                            Command="{Binding SendToConverterCommand}" Content="{DynamicResource Action_SendToConverter}" />
+                    <Button Style="{StaticResource DangerGhostButton}" Padding="9,4" MinHeight="28"
+                            Command="{Binding DeleteSelectedCommand}" Content="{DynamicResource History_DeleteSelected}" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
         <!-- Empty State -->
-        <StackPanel Grid.Row="2" VerticalAlignment="Center" HorizontalAlignment="Center"
+        <StackPanel Grid.Row="3" VerticalAlignment="Center" HorizontalAlignment="Center"
                     Visibility="{Binding IsEmpty, Converter={StaticResource BoolToVis}}">
             <Image Source="pack://application:,,,/Assets/logo-mark.png" Width="48" Height="48"
                    RenderOptions.BitmapScalingMode="HighQuality" Opacity="0.92" Margin="0,0,0,12" />
@@ -50,8 +98,11 @@
             <TextBlock Text="{DynamicResource History_EmptySubtitle}" Style="{StaticResource SecondaryText}" HorizontalAlignment="Center" Margin="0,4,0,0" />
         </StackPanel>
 
-        <!-- History List -->
-        <ListBox Grid.Row="2" ItemsSource="{Binding Entries}"
+        <!-- Multi-Select Virtualized History List -->
+        <ListBox x:Name="HistoryListBox" Grid.Row="3" ItemsSource="{Binding Entries}"
+                 SelectionMode="Extended"
+                 SelectionChanged="HistoryListBox_OnSelectionChanged"
+                 PreviewKeyDown="HistoryListBox_OnPreviewKeyDown"
                  Background="Transparent" BorderThickness="0"
                  Foreground="{DynamicResource TextPrimaryBrush}"
                  ScrollViewer.HorizontalScrollBarVisibility="Disabled"
@@ -87,6 +138,10 @@
                                     <DataTrigger Binding="{Binding CanDragOut}" Value="True">
                                         <Setter Property="ToolTip" Value="{DynamicResource DragOut_Tooltip}" />
                                     </DataTrigger>
+                                    <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
+                                        <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+                                        <Setter Property="Background" Value="{DynamicResource AccentSubtleBrush}" />
+                                    </DataTrigger>
                                 </Style.Triggers>
                             </Style>
                         </Border.Style>
@@ -98,6 +153,16 @@
                                 <MenuItem Header="{DynamicResource Action_OpenFolder}"
                                           Command="{Binding PlacementTarget.Tag.OpenFolderCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
                                           CommandParameter="{Binding}" />
+                                <MenuItem Header="{DynamicResource Action_CopyFile}" InputGestureText="Ctrl+C"
+                                          Command="{Binding PlacementTarget.Tag.CopyFileCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                          CommandParameter="{Binding}" IsEnabled="{Binding FileExists}" />
+                                <MenuItem Header="{DynamicResource Action_SendToConverter}"
+                                          Command="{Binding PlacementTarget.Tag.SendToConverterCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                          CommandParameter="{Binding}" IsEnabled="{Binding CanSendToConverter}" />
+                                <MenuItem Header="{DynamicResource Action_MediaDetails}"
+                                          Command="{Binding PlacementTarget.Tag.InspectMediaCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                          CommandParameter="{Binding}" IsEnabled="{Binding FileExists}" />
+                                <Separator />
                                 <MenuItem Header="{DynamicResource Action_DownloadAgain}"
                                           Command="{Binding PlacementTarget.Tag.RedownloadCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
                                           CommandParameter="{Binding}" />
@@ -157,6 +222,13 @@
 
                             <!-- Actions -->
                             <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Button Style="{StaticResource GhostButton}"
+                                        Command="{Binding DataContext.SendToConverterCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                        CommandParameter="{Binding}"
+                                        Visibility="{Binding CanSendToConverter, Converter={StaticResource BoolToVis}}"
+                                        ToolTip="{DynamicResource Action_SendToConverter}">
+                                    <TextBlock Text="&#xE8AB;" Style="{StaticResource GlyphIcon}" FontSize="13" />
+                                </Button>
                                 <Button Style="{StaticResource GhostButton}"
                                         Command="{Binding DataContext.OpenFileCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                         CommandParameter="{Binding}"

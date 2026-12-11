@@ -93,7 +93,8 @@ public sealed class DownloadManager : IDownloadManager
         lock (_jobStateLock)
         {
             return _jobs.Values
-                .OrderByDescending(j => j.CreatedAtUtc)
+                .OrderByDescending(j => j.Status == DownloadStatus.Queued ? j.Priority : 0)
+                .ThenByDescending(j => j.CreatedAtUtc)
                 .Select(j => j.CloneSnapshot())
                 .ToList();
         }
@@ -134,7 +135,10 @@ public sealed class DownloadManager : IDownloadManager
             request.PlatformName,
             request.QualityLabel,
             request.MediaId,
-            request.UploadDate);
+            request.UploadDate,
+            request.PlaylistTitle,
+            request.PlaylistIndex,
+            request.PlaylistCount);
 
         if (request.HasClipRange && request.Mode is DownloadMode.QuickMp4 or DownloadMode.Video or DownloadMode.AudioOnly)
         {
@@ -145,7 +149,8 @@ public sealed class DownloadManager : IDownloadManager
         var targetDir = FilenameSanitizer.ResolveTargetDirectory(
             request.OutputDirectory,
             request.OrganizeByPlatform,
-            request.PlatformName);
+            request.PlatformName,
+            request.CreatePlaylistSubfolder ? request.PlaylistTitle : null);
 
         var thumbTask = _thumbnailCache.GetOrDownloadAsync(request.ThumbnailUrl, cancellationToken);
         var localThumb = thumbTask.IsCompletedSuccessfully ? thumbTask.Result : null;
@@ -361,6 +366,59 @@ public sealed class DownloadManager : IDownloadManager
         }
     }
 
+    public async Task RetryAllFailedAsync()
+    {
+        List<string> failedIds;
+        lock (_jobStateLock)
+        {
+            failedIds = _jobs.Values
+                .Where(j => j.Status == DownloadStatus.Failed)
+                .OrderBy(j => j.CreatedAtUtc)
+                .Select(j => j.Id)
+                .ToList();
+        }
+
+        foreach (var id in failedIds)
+            await RetryAsync(id).ConfigureAwait(false);
+    }
+
+    public async Task MoveToTopAsync(string jobId)
+    {
+        DownloadJob? jobToPersist = null;
+        lock (_schedulerLock)
+        {
+            if (!_jobs.TryGetValue(jobId, out var job))
+                return;
+
+            if (_activeControls.ContainsKey(jobId))
+                return;
+
+            lock (_jobStateLock)
+            {
+                if (job.Status != DownloadStatus.Queued)
+                    return;
+
+                var maxPriority = _jobs.Values
+                    .Where(j => j.Status == DownloadStatus.Queued)
+                    .Select(j => j.Priority)
+                    .DefaultIfEmpty(0)
+                    .Max();
+
+                if (job.Priority <= maxPriority)
+                {
+                    job.Priority = maxPriority + 1;
+                    job.UpdatedAtUtc = DateTime.UtcNow;
+                    jobToPersist = job;
+                }
+            }
+        }
+
+        if (jobToPersist is not null)
+        {
+            await PersistAndNotifyAsync(jobToPersist).ConfigureAwait(false);
+        }
+    }
+
     public async Task PauseAllAsync()
     {
         List<string> targets;
@@ -469,7 +527,8 @@ public sealed class DownloadManager : IDownloadManager
                 {
                     next = _jobs.Values
                         .Where(j => j.Status == DownloadStatus.Queued && !_activeControls.ContainsKey(j.Id))
-                        .OrderBy(j => j.CreatedAtUtc)
+                        .OrderByDescending(j => j.Priority)
+                        .ThenBy(j => j.CreatedAtUtc)
                         .FirstOrDefault();
                 }
 
@@ -512,7 +571,8 @@ public sealed class DownloadManager : IDownloadManager
             var targetDir = FilenameSanitizer.ResolveTargetDirectory(
                 request.OutputDirectory,
                 request.OrganizeByPlatform,
-                request.PlatformName);
+                request.PlatformName,
+                request.CreatePlaylistSubfolder ? request.PlaylistTitle : null);
             Directory.CreateDirectory(targetDir);
 
             // Pre-flight disk space check (accounting for merge/conversion 2x factor + concurrent active jobs)
@@ -529,7 +589,10 @@ public sealed class DownloadManager : IDownloadManager
                     request.PlatformName,
                     request.QualityLabel,
                     request.MediaId,
-                    request.UploadDate);
+                    request.UploadDate,
+                    request.PlaylistTitle,
+                    request.PlaylistIndex,
+                    request.PlaylistCount);
                 if (request.HasClipRange && request.Mode is DownloadMode.QuickMp4 or DownloadMode.Video or DownloadMode.AudioOnly)
                 {
                     var clipTag = ByteFormatter.FormatClipFilenameTag(request.ClipStartSeconds, request.ClipEndSeconds);
@@ -799,7 +862,8 @@ public sealed class DownloadManager : IDownloadManager
             request.CodecPreference,
             request.PreferWatermarkFree,
             _settingsService.Current.PreferRemuxOverRecode,
-            item.Formats);
+            item.Formats,
+            request.AudioLanguage ?? _settingsService.Current.PreferredAudioLanguage);
 
         var useDirect = request.Mode is not (DownloadMode.ThumbnailOnly or DownloadMode.SubtitlesOnly) &&
                         !string.IsNullOrWhiteSpace(item.DirectMediaUrl);
@@ -824,6 +888,8 @@ public sealed class DownloadManager : IDownloadManager
             AudioFormat = request.AudioFormat,
             AudioBitrate = request.AudioBitrate,
             CodecPreference = request.CodecPreference,
+            AudioLanguage = request.AudioLanguage ?? _settingsService.Current.PreferredAudioLanguage,
+            EmbedAudioCoverArt = request.EmbedAudioCoverArt,
             PreferWatermarkFree = request.PreferWatermarkFree,
             DownloadSubtitles = request.DownloadSubtitles,
             SubtitleLanguages = request.SubtitleLanguages,
@@ -836,9 +902,13 @@ public sealed class DownloadManager : IDownloadManager
             ClipEndSeconds = request.ClipEndSeconds,
             OutputDirectory = request.OutputDirectory,
             OrganizeByPlatform = request.OrganizeByPlatform,
+            CreatePlaylistSubfolder = request.CreatePlaylistSubfolder,
+            PlaylistTitle = request.PlaylistTitle,
+            PlaylistIndex = request.PlaylistIndex,
+            PlaylistCount = request.PlaylistCount,
             FilenameTemplate = request.FilenameTemplate,
             DuplicatePolicy = request.DuplicatePolicy,
-            SpeedLimitKbps = request.SpeedLimitKbps,
+            SpeedLimitKbps = _settingsService.Current.SpeedLimitKbps,
             HardwareAcceleration = request.HardwareAcceleration,
             FormatSelectorOverride = eval.FormatSelector,
             RequiresConversion = eval.RequiresReencode,
@@ -858,7 +928,10 @@ public sealed class DownloadManager : IDownloadManager
             enriched.PlatformName,
             enriched.QualityLabel,
             enriched.MediaId,
-            enriched.UploadDate);
+            enriched.UploadDate,
+            enriched.PlaylistTitle,
+            enriched.PlaylistIndex,
+            enriched.PlaylistCount);
         if (enriched.HasClipRange && enriched.Mode is DownloadMode.QuickMp4 or DownloadMode.Video or DownloadMode.AudioOnly)
         {
             var clipTag = ByteFormatter.FormatClipFilenameTag(enriched.ClipStartSeconds, enriched.ClipEndSeconds);
@@ -954,8 +1027,62 @@ public sealed class DownloadManager : IDownloadManager
             Path.GetFileNameWithoutExtension(plannedOutputPath));
 
         var settings = _settingsService.Current;
+        var effectiveRequest = settings.SpeedLimitKbps != request.SpeedLimitKbps
+            ? new DownloadRequest
+            {
+                Url = request.Url,
+                Title = request.Title,
+                Author = request.Author,
+                PlatformId = request.PlatformId,
+                PlatformName = request.PlatformName,
+                ThumbnailUrl = request.ThumbnailUrl,
+                MediaId = request.MediaId,
+                UploadDate = request.UploadDate,
+                Duration = request.Duration,
+                MediaKind = request.MediaKind,
+                DirectMediaUrl = request.DirectMediaUrl,
+                DirectMediaExtension = request.DirectMediaExtension,
+                Mode = request.Mode,
+                VideoQuality = request.VideoQuality,
+                VideoContainer = request.VideoContainer,
+                AudioFormat = request.AudioFormat,
+                AudioBitrate = request.AudioBitrate,
+                CodecPreference = request.CodecPreference,
+                AudioLanguage = request.AudioLanguage,
+                EmbedAudioCoverArt = request.EmbedAudioCoverArt,
+                PreferWatermarkFree = request.PreferWatermarkFree,
+                DownloadSubtitles = request.DownloadSubtitles,
+                SubtitleLanguages = request.SubtitleLanguages,
+                EmbedSubtitles = request.EmbedSubtitles,
+                SubtitleFormat = request.SubtitleFormat,
+                DownloadThumbnail = request.DownloadThumbnail,
+                ThumbnailFormat = request.ThumbnailFormat,
+                PreserveMetadata = request.PreserveMetadata,
+                ClipStartSeconds = request.ClipStartSeconds,
+                ClipEndSeconds = request.ClipEndSeconds,
+                OutputDirectory = request.OutputDirectory,
+                OrganizeByPlatform = request.OrganizeByPlatform,
+                CreatePlaylistSubfolder = request.CreatePlaylistSubfolder,
+                PlaylistTitle = request.PlaylistTitle,
+                PlaylistIndex = request.PlaylistIndex,
+                PlaylistCount = request.PlaylistCount,
+                FilenameTemplate = request.FilenameTemplate,
+                DuplicatePolicy = request.DuplicatePolicy,
+                SpeedLimitKbps = settings.SpeedLimitKbps,
+                HardwareAcceleration = request.HardwareAcceleration,
+                FormatSelectorOverride = request.FormatSelectorOverride,
+                RequiresConversion = request.RequiresConversion,
+                QualityLabel = request.QualityLabel,
+                FormatLabel = request.FormatLabel,
+                CodecLabel = request.CodecLabel,
+                EstimatedBytes = request.EstimatedBytes,
+                ExtractorHint = request.ExtractorHint,
+                NeedsPreAnalysis = request.NeedsPreAnalysis
+            }
+            : request;
+
         var args = YtDlpArgumentBuilder.BuildArguments(
-            request,
+            effectiveRequest,
             outputBase,
             ffmpegDir,
             hwCaps,
@@ -1012,7 +1139,7 @@ public sealed class DownloadManager : IDownloadManager
             {
                 _logger.Warn("DownloadManager", "Hardware encoder failed; retrying with CPU software encoder.");
                 var cpuArgs = YtDlpArgumentBuilder.BuildArguments(
-                    request,
+                    effectiveRequest,
                     outputBase,
                     ffmpegDir,
                     hwCaps: null,

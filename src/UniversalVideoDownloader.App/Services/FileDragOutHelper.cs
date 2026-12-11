@@ -8,9 +8,15 @@ using System.Windows.Media.Media3D;
 
 namespace UniversalVideoDownloader.App.Services;
 
+public interface IDraggableFileItem
+{
+    string? DraggableFilePath { get; }
+}
+
 /// <summary>
 /// Attached behavior enabling native Windows Explorer / NLE drag-out (Premiere Pro, DaVinci Resolve,
 /// After Effects, CapCut, WhatsApp, File Explorer) via DragDrop.DoDragDrop with DataFormats.FileDrop.
+/// Supports both single-item and multi-selected ListBox drag-out.
 /// </summary>
 public static class FileDragOutHelper
 {
@@ -92,11 +98,11 @@ public static class FileDragOutHelper
         _dragStartPoint = null;
         _dragSource = null;
 
-        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+        var filePaths = ResolveDraggedFilePaths(element, path);
+        if (filePaths.Length == 0)
             return;
 
-        var fullPath = Path.GetFullPath(path);
-        var data = new DataObject(DataFormats.FileDrop, new[] { fullPath });
+        var data = new DataObject(DataFormats.FileDrop, filePaths);
 
         try
         {
@@ -111,6 +117,54 @@ public static class FileDragOutHelper
         {
             IsInternalDragActive = false;
         }
+    }
+
+    private static string[] ResolveDraggedFilePaths(FrameworkElement element, string? primaryPath)
+    {
+        // If dragging an item inside a multi-select ListBox and that item is selected among >= 2 items,
+        // drag all existing selected files at once (e.g. History multi-selection to Premiere/Resolve/Explorer).
+        var listBox = FindAncestor<ListBox>(element);
+        if (listBox is not null &&
+            listBox.SelectionMode != SelectionMode.Single &&
+            listBox.SelectedItems.Count > 1 &&
+            element.DataContext is not null &&
+            listBox.SelectedItems.Contains(element.DataContext))
+        {
+            var multi = new List<string>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var selected in listBox.SelectedItems)
+            {
+                if (selected is IDraggableFileItem draggable &&
+                    !string.IsNullOrWhiteSpace(draggable.DraggableFilePath) &&
+                    File.Exists(draggable.DraggableFilePath))
+                {
+                    var full = Path.GetFullPath(draggable.DraggableFilePath);
+                    if (seen.Add(full))
+                        multi.Add(full);
+                }
+            }
+
+            if (multi.Count > 0)
+                return [.. multi];
+        }
+
+        if (string.IsNullOrWhiteSpace(primaryPath) || !File.Exists(primaryPath))
+            return [];
+
+        return [Path.GetFullPath(primaryPath)];
+    }
+
+    private static T? FindAncestor<T>(DependencyObject? current) where T : DependencyObject
+    {
+        while (current is not null)
+        {
+            if (current is T match)
+                return match;
+            current = current is Visual or Visual3D
+                ? VisualTreeHelper.GetParent(current)
+                : LogicalTreeHelper.GetParent(current);
+        }
+        return null;
     }
 
     private static bool IsInteractiveDescendant(DependencyObject? origin, DependencyObject boundary)

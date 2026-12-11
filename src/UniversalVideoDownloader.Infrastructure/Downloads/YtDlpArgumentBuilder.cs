@@ -99,7 +99,8 @@ public static class YtDlpArgumentBuilder
                 request.CodecPreference,
                 request.PreferWatermarkFree,
                 preferRemuxOverRecode,
-                availableFormats: null).FormatSelector;
+                availableFormats: null,
+                preferredAudioLanguage: request.AudioLanguage).FormatSelector;
 
         args.Add("-f");
         args.Add(selector);
@@ -117,6 +118,13 @@ public static class YtDlpArgumentBuilder
             args.Add(audioExt);
             args.Add("--audio-quality");
             args.Add(request.AudioBitrate == AudioBitrate.Original ? "0" : $"{(int)request.AudioBitrate}K");
+
+            if (request.EmbedAudioCoverArt && SupportsEmbeddedCoverArt(request.AudioFormat))
+            {
+                args.Add("--embed-thumbnail");
+                args.Add("--convert-thumbnails");
+                args.Add("jpg");
+            }
         }
         else if (request.Mode == DownloadMode.QuickMp4)
         {
@@ -239,6 +247,9 @@ public static class YtDlpArgumentBuilder
 
         return args;
     }
+
+    public static bool SupportsEmbeddedCoverArt(AudioFormat format) =>
+        format is AudioFormat.Mp3 or AudioFormat.M4a or AudioFormat.Aac or AudioFormat.Flac or AudioFormat.Opus;
 
     public static string BuildFfmpegVideoEncoderArgs(
         VideoCodecPreference codec,

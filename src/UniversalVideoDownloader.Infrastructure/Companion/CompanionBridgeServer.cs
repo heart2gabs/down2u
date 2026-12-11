@@ -677,7 +677,8 @@ public sealed class CompanionBridgeServer : IDisposable
             VideoCodecPreference.Auto,
             preferWatermarkFree: false,
             preferRemuxOverRecode: settings.PreferRemuxOverRecode,
-            item.Formats);
+            item.Formats,
+            settings.PreferredAudioLanguage);
 
         var useDirect = mode is not (DownloadMode.ThumbnailOnly or DownloadMode.SubtitlesOnly) &&
                         !string.IsNullOrWhiteSpace(item.DirectMediaUrl);
@@ -710,6 +711,8 @@ public sealed class CompanionBridgeServer : IDisposable
             AudioFormat = audioFmt,
             AudioBitrate = audioBitrate,
             CodecPreference = VideoCodecPreference.Auto,
+            AudioLanguage = settings.PreferredAudioLanguage,
+            EmbedAudioCoverArt = settings.EmbedAudioCoverArt,
             DownloadSubtitles = settings.AutoDownloadSubtitles,
             SubtitleLanguages = string.IsNullOrWhiteSpace(body.SubtitleLanguages) ? settings.SubtitleLanguages : body.SubtitleLanguages.Trim(),
             EmbedSubtitles = settings.EmbedSubtitles,

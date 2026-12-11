@@ -73,6 +73,15 @@ public sealed class FilePathToImageConverter : IValueConverter
     private static readonly Dictionary<string, (long LastWriteTicks, BitmapImage Image, LinkedListNode<string> Node)> Cache = new(StringComparer.OrdinalIgnoreCase);
     private static readonly LinkedList<string> LruOrder = new();
 
+    public static void ClearCache()
+    {
+        lock (CacheLock)
+        {
+            Cache.Clear();
+            LruOrder.Clear();
+        }
+    }
+
     public object? Convert(object value, Type targetType, object parameter, CultureInfo culture)
     {
         if (value is not string path || string.IsNullOrWhiteSpace(path))
@@ -248,6 +257,11 @@ public sealed class EnumFriendlyNameConverter : IValueConverter
                 LocalConversionPreset.CompressDiscord10Mb => loc["Converter_PresetDiscord"],
                 LocalConversionPreset.CompressWhatsApp25Mb => loc["Converter_PresetWhatsApp"],
                 LocalConversionPreset.CompressCustomTargetMb => loc["Converter_PresetCustom"],
+                LocalConversionPreset.LosslessTrim => loc["Converter_PresetLosslessTrim"],
+                LocalConversionPreset.PrepareForEditorsHdrToSdrCfr => loc["Converter_PresetEditorPrep"],
+                LocalConversionPreset.NormalizeAudioLufs => loc["Converter_PresetNormalizeLufs"],
+                LocalConversionPreset.ResizeResolution => loc["Converter_PresetResize"],
+                LocalConversionPreset.ConcatenateClips => loc["Converter_PresetConcat"],
                 LocalConversionPreset.RemuxToMp4 => loc["Converter_PresetRemux"],
                 LocalConversionPreset.ExtractAudio => loc["Converter_PresetExtractAudio"],
                 LocalConversionPreset.RemoveAudioMute => loc["Converter_PresetMute"],

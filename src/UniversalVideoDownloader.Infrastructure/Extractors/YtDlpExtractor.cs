@@ -249,6 +249,7 @@ public sealed class YtDlpExtractor : IMediaExtractor
         var thumb = PickThumbnail(el);
 
         var formats = ParseFormats(el, platform.Id);
+        var audioTracks = FormatSelectionEngine.ExtractAudioTracks(formats);
         var subtitles = ParseSubtitles(el);
         var chapters = ParseChapters(el);
 
@@ -283,6 +284,7 @@ public sealed class YtDlpExtractor : IMediaExtractor
             ThumbnailUrl = thumb,
             MediaKind = mediaKind,
             Formats = formats,
+            AudioTracks = audioTracks,
             Subtitles = subtitles,
             Chapters = chapters,
             EstimatedSizeBytes = estSize,
@@ -309,13 +311,23 @@ public sealed class YtDlpExtractor : IMediaExtractor
             var ext = GetString(f, "ext") ?? string.Empty;
             var vcodec = GetString(f, "vcodec") ?? string.Empty;
             var acodec = GetString(f, "acodec") ?? string.Empty;
+            var audioExt = GetString(f, "audio_ext") ?? string.Empty;
             var note = GetString(f, "format_note") ?? string.Empty;
+            var audioLang = FormatSelectionEngine.SanitizeLanguageCode(GetString(f, "language"));
+            var langPref = GetInt(f, "language_preference");
 
             // Skip storyboard/mhtml preview sheets
             if (ext.Equals("mhtml", StringComparison.OrdinalIgnoreCase) ||
                 note.Contains("storyboard", StringComparison.OrdinalIgnoreCase))
             {
                 continue;
+            }
+
+            if (string.IsNullOrWhiteSpace(acodec) &&
+                !string.IsNullOrWhiteSpace(audioExt) &&
+                !audioExt.Equals("none", StringComparison.OrdinalIgnoreCase))
+            {
+                acodec = audioExt;
             }
 
             if (string.IsNullOrWhiteSpace(vcodec) && string.IsNullOrWhiteSpace(acodec))
@@ -327,6 +339,11 @@ public sealed class YtDlpExtractor : IMediaExtractor
                     acodec = "unknown";
                 }
             }
+
+            var isDubbed = note.Contains("dub", StringComparison.OrdinalIgnoreCase);
+            var isOriginalAudio = !isDubbed && (
+                note.Contains("original", StringComparison.OrdinalIgnoreCase) ||
+                langPref is > 0);
 
             var filesize = GetLong(f, "filesize") ?? GetLong(f, "filesize_approx");
             var tbr = GetDouble(f, "tbr");
@@ -364,6 +381,8 @@ public sealed class YtDlpExtractor : IMediaExtractor
                 VideoBitrateKbps = vbr,
                 AudioBitrateKbps = abr,
                 FormatNote = note,
+                AudioLanguage = string.IsNullOrEmpty(audioLang) ? null : audioLang,
+                IsOriginalAudio = isOriginalAudio,
                 IsWatermarkFree = explicitNoWm
             });
         }

@@ -462,6 +462,7 @@ public partial class MainWindow : Window
 
         if (_viewModel.IsAppUpdatePromptVisible ||
             _viewModel.IsPowerCountdownVisible ||
+            _viewModel.IsMediaInspectorVisible ||
             _viewModel.Home.IsPlatformsDialogOpen)
         {
             return false;
@@ -559,6 +560,14 @@ public partial class MainWindow : Window
         }
     }
 
+    private void MediaInspectorBackdrop_OnMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (ReferenceEquals(e.OriginalSource, sender))
+        {
+            _viewModel.CloseMediaInspectorCommand.Execute(null);
+        }
+    }
+
     private void OnClosed(object? sender, EventArgs e)
     {
         _hwndSource?.RemoveHook(WndProc);
@@ -630,6 +639,13 @@ public partial class MainWindow : Window
             if (_viewModel.IsPowerCountdownVisible)
             {
                 _viewModel.CancelPowerCountdownIfActive();
+                e.Handled = true;
+                return;
+            }
+
+            if (_viewModel.IsMediaInspectorVisible)
+            {
+                _viewModel.CloseMediaInspectorCommand.Execute(null);
                 e.Handled = true;
                 return;
             }

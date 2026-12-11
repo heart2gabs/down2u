@@ -1,16 +1,34 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using UniversalVideoDownloader.App.Services;
 using UniversalVideoDownloader.App.ViewModels;
 
 namespace UniversalVideoDownloader.App.Views;
 
 public partial class HomeView : UserControl
 {
+    private RecentDownloadItemViewModel? _selectedRecentItem;
+
     public HomeView()
     {
         InitializeComponent();
+        PreviewKeyDown += HomeView_OnPreviewKeyDown;
+    }
+
+    private void HomeView_OnPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.C &&
+            (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control &&
+            Keyboard.FocusedElement is not System.Windows.Controls.Primitives.TextBoxBase &&
+            _selectedRecentItem is { CanOpenFile: true } item &&
+            DataContext is HomeViewModel vm)
+        {
+            vm.CopyRecentFileCommand.Execute(item);
+            e.Handled = true;
+        }
     }
 
     public void FocusUrlInput()
@@ -70,13 +88,14 @@ public partial class HomeView : UserControl
 
     private void RecentItem_OnMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
-        if (e.ClickCount == 2 &&
-            sender is FrameworkElement { DataContext: RecentDownloadItemViewModel item } &&
-            item.CanOpenFile &&
-            DataContext is HomeViewModel vm)
+        if (sender is FrameworkElement { DataContext: RecentDownloadItemViewModel item })
         {
-            vm.OpenRecentFileCommand.Execute(item);
-            e.Handled = true;
+            _selectedRecentItem = item;
+            if (e.ClickCount == 2 && item.CanOpenFile && DataContext is HomeViewModel vm)
+            {
+                vm.OpenRecentFileCommand.Execute(item);
+                e.Handled = true;
+            }
         }
     }
 
@@ -91,12 +110,76 @@ public partial class HomeView : UserControl
             if (current is Border b && b.ContextMenu is not null)
             {
                 b.ContextMenu.PlacementTarget = b;
-                b.ContextMenu.Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint;
+                b.ContextMenu.Placement = PlacementMode.MousePoint;
                 b.ContextMenu.DataContext = b.DataContext;
                 b.ContextMenu.IsOpen = true;
                 return;
             }
             current = VisualTreeHelper.GetParent(current);
         }
+    }
+
+    private void FolderShortcutsButton_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button btn || DataContext is not HomeViewModel vm)
+            return;
+
+        var loc = LocalizationService.Instance;
+        var menu = new ContextMenu
+        {
+            PlacementTarget = btn,
+            Placement = PlacementMode.Bottom
+        };
+
+        var pinItem = new MenuItem
+        {
+            Header = vm.IsCurrentFolderFavorite
+                ? loc["Folder_UnpinFavorite"]
+                : loc["Folder_PinFavorite"]
+        };
+        pinItem.Click += (_, _) => vm.ToggleCurrentFolderFavoriteCommand.Execute(null);
+        menu.Items.Add(pinItem);
+
+        if (vm.FavoriteOutputDirectories.Count > 0)
+        {
+            menu.Items.Add(new Separator());
+            var favHeader = new MenuItem { Header = loc["Folder_FavoritesHeader"], IsEnabled = false };
+            menu.Items.Add(favHeader);
+            foreach (var dir in vm.FavoriteOutputDirectories)
+            {
+                var path = dir;
+                var item = new MenuItem { Header = $"★  {ShortenFolderLabel(path)}", ToolTip = path };
+                item.Click += (_, _) => vm.SelectOutputDirectoryCommand.Execute(path);
+                menu.Items.Add(item);
+            }
+        }
+
+        if (vm.RecentOutputDirectories.Count > 0)
+        {
+            menu.Items.Add(new Separator());
+            var recHeader = new MenuItem { Header = loc["Folder_RecentHeader"], IsEnabled = false };
+            menu.Items.Add(recHeader);
+            foreach (var dir in vm.RecentOutputDirectories)
+            {
+                var path = dir;
+                var item = new MenuItem { Header = ShortenFolderLabel(path), ToolTip = path };
+                item.Click += (_, _) => vm.SelectOutputDirectoryCommand.Execute(path);
+                menu.Items.Add(item);
+            }
+        }
+
+        menu.Items.Add(new Separator());
+        var browseItem = new MenuItem { Header = loc["Folder_BrowseOther"] };
+        browseItem.Click += (_, _) => vm.BrowseOutputDirectoryCommand.Execute(null);
+        menu.Items.Add(browseItem);
+
+        menu.IsOpen = true;
+    }
+
+    private static string ShortenFolderLabel(string path)
+    {
+        if (path.Length <= 46)
+            return path;
+        return "..." + path[^43..];
     }
 }

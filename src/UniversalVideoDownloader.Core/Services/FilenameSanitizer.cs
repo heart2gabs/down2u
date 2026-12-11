@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 using UniversalVideoDownloader.Core.Enums;
@@ -71,7 +72,10 @@ public static partial class FilenameSanitizer
         string? platform,
         string? resolution,
         string? id,
-        string? uploadDate)
+        string? uploadDate,
+        string? playlistName = null,
+        int? playlistIndex = null,
+        int? playlistCount = null)
     {
         var effectiveTemplate = string.IsNullOrWhiteSpace(template) ? "{title}" : template.Trim();
 
@@ -81,6 +85,21 @@ public static partial class FilenameSanitizer
         var safeRes = SanitizeSegment(resolution, "best", 20);
         var safeId = SanitizeSegment(id, DateTime.Now.ToString("yyyyMMddHHmmss"), 32);
         var safeDate = SanitizeSegment(uploadDate, DateTime.Now.ToString("yyyy-MM-dd"), 16);
+        var safePlaylist = string.IsNullOrWhiteSpace(playlistName)
+            ? string.Empty
+            : SanitizeSegment(playlistName, string.Empty, 80);
+
+        var safeIndex = string.Empty;
+        if (playlistIndex is > 0)
+        {
+            var totalRef = Math.Max(playlistIndex.Value, playlistCount ?? 0);
+            var padWidth = Math.Max(2, totalRef.ToString(CultureInfo.InvariantCulture).Length);
+            safeIndex = playlistIndex.Value.ToString($"D{padWidth}", CultureInfo.InvariantCulture);
+        }
+
+        var hadEmptyPlaylistToken =
+            (effectiveTemplate.Contains("{playlist}", StringComparison.OrdinalIgnoreCase) && string.IsNullOrEmpty(safePlaylist)) ||
+            (effectiveTemplate.Contains("{index}", StringComparison.OrdinalIgnoreCase) && string.IsNullOrEmpty(safeIndex));
 
         var result = effectiveTemplate
             .Replace("{title}", safeTitle, StringComparison.OrdinalIgnoreCase)
@@ -88,29 +107,55 @@ public static partial class FilenameSanitizer
             .Replace("{platform}", safePlatform, StringComparison.OrdinalIgnoreCase)
             .Replace("{resolution}", safeRes, StringComparison.OrdinalIgnoreCase)
             .Replace("{id}", safeId, StringComparison.OrdinalIgnoreCase)
-            .Replace("{date}", safeDate, StringComparison.OrdinalIgnoreCase);
+            .Replace("{date}", safeDate, StringComparison.OrdinalIgnoreCase)
+            .Replace("{playlist}", safePlaylist, StringComparison.OrdinalIgnoreCase)
+            .Replace("{index}", safeIndex, StringComparison.OrdinalIgnoreCase);
+
+        if (hadEmptyPlaylistToken)
+        {
+            result = result.Trim(' ', '-', '_', '.');
+        }
 
         return SanitizeSegment(result, safeTitle, 150);
     }
 
-    public static string ResolveTargetDirectory(string baseOutputDirectory, bool organizeByPlatform, string platformName)
+    public static string ResolveTargetDirectory(
+        string baseOutputDirectory,
+        bool organizeByPlatform,
+        string platformName,
+        string? playlistSubfolder = null)
     {
         var root = string.IsNullOrWhiteSpace(baseOutputDirectory)
             ? Models.AppSettings.GetDefaultDownloadsFolder()
             : baseOutputDirectory.Trim();
 
         var fullRoot = Path.GetFullPath(root);
-        if (!organizeByPlatform)
-            return fullRoot;
+        var current = fullRoot;
 
-        var safePlatformFolder = SanitizeSegment(platformName, "Other", 40);
-        var combined = Path.GetFullPath(Path.Combine(fullRoot, safePlatformFolder));
+        if (organizeByPlatform)
+        {
+            var safePlatformFolder = SanitizeSegment(platformName, "Other", 40);
+            var withPlatform = Path.GetFullPath(Path.Combine(current, safePlatformFolder));
+            if (IsSubPathOf(withPlatform, fullRoot))
+                current = withPlatform;
+        }
 
-        // Guard against directory traversal escaping root
-        if (!combined.StartsWith(fullRoot, StringComparison.OrdinalIgnoreCase))
-            return fullRoot;
+        if (!string.IsNullOrWhiteSpace(playlistSubfolder))
+        {
+            var safePlaylistFolder = SanitizeSegment(playlistSubfolder, "Playlist", 80);
+            var withPlaylist = Path.GetFullPath(Path.Combine(current, safePlaylistFolder));
+            if (IsSubPathOf(withPlaylist, fullRoot))
+                current = withPlaylist;
+        }
 
-        return combined;
+        return current;
+    }
+
+    private static bool IsSubPathOf(string candidate, string root)
+    {
+        var normalizedRoot = root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        return candidate.Equals(root, StringComparison.OrdinalIgnoreCase) ||
+               candidate.StartsWith(normalizedRoot, StringComparison.OrdinalIgnoreCase);
     }
 
     public static (string FinalPath, bool SkippedDueToDuplicate) ResolveUniqueFilePath(

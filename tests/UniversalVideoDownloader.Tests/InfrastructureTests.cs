@@ -1279,6 +1279,8 @@ public sealed class InfrastructureTests : IDisposable
         public Task ResumeAsync(string jobId) => Task.CompletedTask;
         public Task CancelAsync(string jobId) => Task.CompletedTask;
         public Task RetryAsync(string jobId) => Task.CompletedTask;
+        public Task RetryAllFailedAsync() => Task.CompletedTask;
+        public Task MoveToTopAsync(string jobId) => Task.CompletedTask;
         public Task PauseAllAsync() => Task.CompletedTask;
         public Task ResumeAllAsync() => Task.CompletedTask;
         public Task RemoveAsync(string jobId) => Task.CompletedTask;
