@@ -100,30 +100,92 @@ public static class YtDlpArgumentBuilder
                 request.PreferWatermarkFree,
                 preferRemuxOverRecode,
                 availableFormats: null,
-                preferredAudioLanguage: request.AudioLanguage).FormatSelector;
+                preferredAudioLanguage: request.AudioLanguage,
+                preserveOriginalAudioQuality: request.PreserveOriginalAudioQuality,
+                audioSampleRate: request.AudioSampleRate,
+                audioChannels: request.AudioChannels,
+                audioVbrQuality: request.AudioVbrQuality).FormatSelector;
 
         args.Add("-f");
         args.Add(selector);
 
         if (request.Mode == DownloadMode.AudioOnly)
         {
-            var audioExt = request.AudioFormat switch
-            {
-                AudioFormat.Ogg => "vorbis",
-                _ => request.AudioFormat.ToString().ToLowerInvariant()
-            };
+            var hasCustomAudioParams = request.AudioSampleRate is 44100 or 48000 ||
+                                       request.AudioChannels is 1 or 2 ||
+                                       request.AudioVbrQuality.HasValue;
 
-            args.Add("--extract-audio");
-            args.Add("--audio-format");
-            args.Add(audioExt);
-            args.Add("--audio-quality");
-            args.Add(request.AudioBitrate == AudioBitrate.Original ? "0" : $"{(int)request.AudioBitrate}K");
-
-            if (request.EmbedAudioCoverArt && SupportsEmbeddedCoverArt(request.AudioFormat))
+            if (request.PreserveOriginalAudioQuality && !hasCustomAudioParams)
             {
-                args.Add("--embed-thumbnail");
-                args.Add("--convert-thumbnails");
-                args.Add("jpg");
+                // Preserve original audio stream without re-encoding (stream copy / remux only if needed)
+                args.Add("--extract-audio");
+                args.Add("--audio-format");
+                args.Add("best");
+            }
+            else if (request.AudioFormat is AudioFormat.Aiff or AudioFormat.Wma)
+            {
+                // yt-dlp does not support aiff/wma directly in --audio-format; extract best audio losslessly
+                // and let DownloadManager transcode via FFmpeg with exact sample rate/channels/bitrate/tags.
+                args.Add("--extract-audio");
+                args.Add("--audio-format");
+                args.Add("best");
+            }
+            else
+            {
+                var audioExt = request.AudioFormat switch
+                {
+                    AudioFormat.Ogg => "vorbis",
+                    _ => request.AudioFormat.ToString().ToLowerInvariant()
+                };
+
+                args.Add("--extract-audio");
+                args.Add("--audio-format");
+                args.Add(audioExt);
+                args.Add("--audio-quality");
+                if (request.AudioVbrQuality.HasValue && FormatSelectionEngine.SupportsAudioVbr(request.AudioFormat))
+                {
+                    args.Add(Math.Clamp(request.AudioVbrQuality.Value, 0, 9).ToString());
+                }
+                else
+                {
+                    args.Add(request.AudioBitrate == AudioBitrate.Original ? "0" : $"{(int)request.AudioBitrate}K");
+                }
+
+                var ppAudioTokens = new List<string>();
+                if (request.AudioSampleRate is 44100 or 48000)
+                {
+                    ppAudioTokens.Add("-ar");
+                    ppAudioTokens.Add(request.AudioSampleRate.ToString());
+                }
+                if (request.AudioChannels is 1 or 2)
+                {
+                    ppAudioTokens.Add("-ac");
+                    ppAudioTokens.Add(request.AudioChannels.ToString());
+                }
+                if (request.AudioVbrQuality.HasValue && request.AudioFormat == AudioFormat.Mp3)
+                {
+                    ppAudioTokens.Add("-q:a");
+                    ppAudioTokens.Add(Math.Clamp(request.AudioVbrQuality.Value, 0, 9).ToString());
+                }
+                else if (request.AudioVbrQuality.HasValue && request.AudioFormat == AudioFormat.Ogg)
+                {
+                    var vorbisQ = Math.Clamp(10 - request.AudioVbrQuality.Value, 1, 10);
+                    ppAudioTokens.Add("-q:a");
+                    ppAudioTokens.Add(vorbisQ.ToString());
+                }
+
+                if (ppAudioTokens.Count > 0)
+                {
+                    args.Add("--postprocessor-args");
+                    args.Add($"ExtractAudio:{string.Join(' ', ppAudioTokens)}");
+                }
+
+                if (request.EmbedAudioCoverArt && SupportsEmbeddedCoverArt(request.AudioFormat))
+                {
+                    args.Add("--embed-thumbnail");
+                    args.Add("--convert-thumbnails");
+                    args.Add("jpg");
+                }
             }
         }
         else if (request.Mode == DownloadMode.QuickMp4)
@@ -215,6 +277,15 @@ public static class YtDlpArgumentBuilder
                 args.Add("--embed-subs");
             }
         }
+        else if (request.Mode == DownloadMode.AudioOnly &&
+                 request.SaveLyrics &&
+                 string.IsNullOrWhiteSpace(request.LyricsText))
+        {
+            // Request only author-provided public lyrics/subtitles (never scraping third-party sites)
+            args.Add("--write-subs");
+            args.Add("--sub-langs");
+            args.Add(string.IsNullOrWhiteSpace(request.SubtitleLanguages) ? "all" : request.SubtitleLanguages.Trim());
+        }
 
         if (request.DownloadThumbnail)
         {
@@ -249,7 +320,7 @@ public static class YtDlpArgumentBuilder
     }
 
     public static bool SupportsEmbeddedCoverArt(AudioFormat format) =>
-        format is AudioFormat.Mp3 or AudioFormat.M4a or AudioFormat.Aac or AudioFormat.Flac or AudioFormat.Opus;
+        format is AudioFormat.Mp3 or AudioFormat.M4a or AudioFormat.Aac or AudioFormat.Flac or AudioFormat.Opus or AudioFormat.Alac;
 
     public static string BuildFfmpegVideoEncoderArgs(
         VideoCodecPreference codec,

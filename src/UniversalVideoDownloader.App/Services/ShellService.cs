@@ -277,9 +277,9 @@ public sealed class ShellService
 
     public string[] PickMediaFiles(string title, Core.Enums.MediaCategory preferredCategory = Core.Enums.MediaCategory.Auto)
     {
-        const string allMedia = "*.mp4;*.mkv;*.mov;*.webm;*.avi;*.flv;*.wmv;*.m4v;*.ts;*.mts;*.3gp;*.ogv;*.mp3;*.wav;*.flac;*.m4a;*.ogg;*.opus;*.aac;*.wma;*.jpg;*.jpeg;*.png;*.webp;*.avif;*.heic;*.heif;*.bmp;*.tiff;*.tif;*.ico;*.gif";
+        const string allMedia = "*.mp4;*.mkv;*.mov;*.webm;*.avi;*.flv;*.wmv;*.m4v;*.ts;*.mts;*.3gp;*.ogv;*.mp3;*.wav;*.flac;*.m4a;*.ogg;*.opus;*.aac;*.wma;*.aiff;*.aif;*.alac;*.jpg;*.jpeg;*.png;*.webp;*.avif;*.heic;*.heif;*.bmp;*.tiff;*.tif;*.ico;*.gif";
         const string imageOnly = "*.jpg;*.jpeg;*.png;*.webp;*.avif;*.heic;*.heif;*.bmp;*.tiff;*.tif;*.ico;*.gif";
-        const string audioOnly = "*.mp3;*.wav;*.flac;*.m4a;*.ogg;*.opus;*.aac;*.wma;*.mp4;*.mkv;*.mov;*.webm";
+        const string audioOnly = "*.mp3;*.wav;*.flac;*.m4a;*.ogg;*.opus;*.aac;*.wma;*.aiff;*.aif;*.alac;*.mp4;*.mkv;*.mov;*.webm";
         const string videoOnly = "*.mp4;*.mkv;*.mov;*.webm;*.avi;*.flv;*.wmv;*.m4v;*.ts;*.mts;*.3gp;*.ogv";
 
         var filter = preferredCategory switch

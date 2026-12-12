@@ -32,6 +32,7 @@ O **down2u** é distribuído sob a licença **MIT** (`LICENSE`) e utiliza ou int
 | `Microsoft.Extensions.DependencyInjection` | 10.0.0 | MIT | Injeção de dependências modular |
 | `Microsoft.Toolkit.Uwp.Notifications` | 7.1.3 | MIT | Notificações nativas interativas (Toast) do Windows 10/11 |
 | `Magick.NET-Q8-x64` / `Magick.NET-Q8-arm64` (`dlemstra/Magick.NET`) | 15.1.2 | Apache-2.0 + ImageMagick License | Processamento e inspeção 100% offline de imagens locais (conversão, compressão, redimensionamento e remoção de EXIF), empacotado por arquitetura alvo (`win-x64` / `win-arm64`) |
+| `TagLibSharp` (`mono/taglib-sharp`) | 2.3.0 | **LGPL-2.1-only** | Leitura e gravação 100% offline de tags de áudio (ID3v2, Vorbis, FLAC, MP4/ALAC, WAV, AIFF, WMA) e arte de capa. Distribuído como assembly `.NET` vinculado dinamicamente (`TagLibSharp.dll` com `PublishSingleFile=false`), permitindo substituição livre pelo usuário conforme a LGPL-2.1; código-fonte oficial em https://github.com/mono/taglib-sharp |
 | `Geist Font (Vercel)` | 1.9.2 | SIL Open Font License 1.1 (OFL-1.1) | Tipografia nativa embarcada (`Geist` Regular/Medium/SemiBold/Bold) |
 
 ## 3. Ferramenta de Empacotamento

@@ -548,6 +548,77 @@
                             </WrapPanel>
                         </StackPanel>
                     </Border>
+
+                    <!-- Audio, Music & Podcasts Defaults (v2.2) -->
+                    <Border Style="{StaticResource SurfacePanel}" Padding="20,16" Margin="0,0,0,16">
+                        <StackPanel>
+                            <TextBlock Text="{DynamicResource Settings_AudioSection}" Style="{StaticResource SectionHeadingText}" />
+                            <TextBlock Text="{DynamicResource Settings_AudioSectionDesc}" Style="{StaticResource SecondaryText}" Margin="0,2,0,12" TextWrapping="Wrap" />
+
+                            <Grid Margin="0,0,0,12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                                    <TextBlock Text="{DynamicResource Audio_PreserveOriginal}" FontSize="13" FontWeight="SemiBold" />
+                                    <TextBlock Text="{DynamicResource Audio_PreserveOriginalDesc}" Style="{StaticResource CaptionText}" Margin="0,2,0,0" TextWrapping="Wrap" />
+                                </StackPanel>
+                                <CheckBox Grid.Column="1" Style="{StaticResource ToggleSwitchStyle}" IsChecked="{Binding AudioPreserveOriginalQuality}" />
+                            </Grid>
+
+                            <Grid Margin="0,0,0,12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Margin="0,0,10,0">
+                                    <TextBlock Text="{DynamicResource Settings_DefaultAudioFormat}" Style="{StaticResource CaptionText}" Margin="0,0,0,5" />
+                                    <ComboBox ItemsSource="{Binding AudioFormats}" SelectedItem="{Binding DefaultAudioFormat}">
+                                        <ComboBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding Converter={StaticResource EnumLabel}}" />
+                                            </DataTemplate>
+                                        </ComboBox.ItemTemplate>
+                                    </ComboBox>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Margin="0,0,10,0">
+                                    <TextBlock Text="{DynamicResource Audio_SampleRate}" Style="{StaticResource CaptionText}" Margin="0,0,0,5" />
+                                    <ComboBox ItemsSource="{Binding AudioSampleRateOptions}" SelectedValue="{Binding DefaultAudioSampleRateKey}"
+                                              SelectedValuePath="Value" DisplayMemberPath="Label" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="2">
+                                    <TextBlock Text="{DynamicResource Audio_Channels}" Style="{StaticResource CaptionText}" Margin="0,0,0,5" />
+                                    <ComboBox ItemsSource="{Binding AudioChannelOptions}" SelectedValue="{Binding DefaultAudioChannelsKey}"
+                                              SelectedValuePath="Value" DisplayMemberPath="Label" />
+                                </StackPanel>
+                            </Grid>
+
+                            <Grid Margin="0,0,0,12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Margin="0,0,10,0">
+                                    <TextBlock Text="{DynamicResource Audio_LoudnessTarget}" Style="{StaticResource CaptionText}" Margin="0,0,0,5" />
+                                    <ComboBox ItemsSource="{Binding LoudnessTargetOptions}" SelectedValue="{Binding DefaultLoudnessTargetKey}"
+                                              SelectedValuePath="Value" DisplayMemberPath="Label" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="1">
+                                    <TextBlock Text="{DynamicResource Settings_RssAutoCheckInterval}" Style="{StaticResource CaptionText}" Margin="0,0,0,5" />
+                                    <ComboBox ItemsSource="{Binding RssAutoCheckIntervalOptions}" SelectedValue="{Binding RssAutoCheckIntervalKey}"
+                                              SelectedValuePath="Value" DisplayMemberPath="Label"
+                                              ToolTip="{DynamicResource Settings_RssAutoCheckIntervalDesc}" />
+                                </StackPanel>
+                            </Grid>
+
+                            <WrapPanel>
+                                <CheckBox IsChecked="{Binding NormalizeDownloadedAudio}" Margin="0,0,16,6" Content="{DynamicResource Audio_NormalizeAfterDownload}" />
+                                <CheckBox IsChecked="{Binding SaveLyricsWhenAvailable}" Margin="0,0,0,6" Content="{DynamicResource Audio_SaveLyrics}" />
+                            </WrapPanel>
+                        </StackPanel>
+                    </Border>
                 </StackPanel>
 
                 <!-- ==================== ADVANCED TAB ==================== -->

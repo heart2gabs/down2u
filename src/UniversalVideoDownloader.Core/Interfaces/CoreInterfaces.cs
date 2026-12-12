@@ -182,3 +182,49 @@ public interface ILocalImageProcessingService
         IProgress<(double Percent, string Status)>? progress = null,
         CancellationToken cancellationToken = default);
 }
+
+public interface IRssSubscriptionRepository
+{
+    Task InitializeAsync(CancellationToken cancellationToken = default);
+    Task UpsertFeedAsync(RssFeedSubscription feed, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<RssFeedSubscription>> GetAllFeedsAsync(CancellationToken cancellationToken = default);
+    Task<RssFeedSubscription?> GetFeedByUrlAsync(string feedUrl, CancellationToken cancellationToken = default);
+    Task<RssFeedSubscription?> GetFeedByIdAsync(string feedId, CancellationToken cancellationToken = default);
+    Task DeleteFeedAsync(string feedId, CancellationToken cancellationToken = default);
+    Task<int> UpsertEpisodesAsync(string feedId, IEnumerable<RssEpisodeRecord> episodes, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<RssEpisodeRecord>> GetEpisodesByFeedAsync(string feedId, CancellationToken cancellationToken = default);
+    Task MarkEpisodeDownloadedAsync(string feedId, string episodeGuid, string? historyEntryId, CancellationToken cancellationToken = default);
+}
+
+public interface IRssSubscriptionService
+{
+    Task InitializeAsync(CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<RssFeedSubscription>> GetSubscriptionsAsync(CancellationToken cancellationToken = default);
+    Task<RssFeedSubscription?> GetByUrlAsync(string feedUrl, CancellationToken cancellationToken = default);
+    Task<RssFeedCheckResult> SubscribeAsync(string feedUrl, string? outputDirectory = null, bool autoCheckEnabled = false, CancellationToken cancellationToken = default);
+    Task<RssFeedCheckResult> SubscribeFromAnalysisAsync(MediaAnalysisResult analysis, string? outputDirectory = null, bool autoCheckEnabled = false, CancellationToken cancellationToken = default);
+    Task UnsubscribeAsync(string feedId, CancellationToken cancellationToken = default);
+    Task SetAutoCheckAsync(string feedId, bool enabled, CancellationToken cancellationToken = default);
+    Task<RssFeedCheckResult?> CheckFeedAsync(string feedId, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<RssFeedCheckResult>> CheckAllAutoFeedsAsync(CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<RssEpisodeRecord>> GetEpisodesAsync(string feedId, CancellationToken cancellationToken = default);
+    Task MarkEpisodeDownloadedAsync(string feedId, string episodeGuid, string? historyEntryId, CancellationToken cancellationToken = default);
+}
+
+public interface IAudioMetadataService
+{
+    bool SupportsTagging(string filePath);
+    bool SupportsCoverArt(string filePath);
+    AudioTagMetadata? ReadTags(string filePath);
+    bool WriteTags(string filePath, AudioTagMetadata metadata, bool preserveExisting = true);
+}
+
+public interface IAudioWaveformService
+{
+    Task<AudioWaveformData?> GenerateWaveformAsync(
+        string filePath,
+        int targetPeaks = 240,
+        double? knownDurationSeconds = null,
+        CancellationToken cancellationToken = default);
+    void ClearCache();
+}

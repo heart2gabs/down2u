@@ -123,7 +123,19 @@ public static class PlatformRegistry
         new("deviantart", "DeviantArt", ["deviantart.com", "fav.me", "sta.sh"],
             PlatformSupportLevel.VerifiedWithLimits, "gallery-dl", SupportsCarousels: true,
             CompatibilityNote: "Public deviations and galleries via optional gallery-dl component; mature or subscriber-only content respects platform limits.",
-            SupportsImageGalleries: true)
+            SupportsImageGalleries: true),
+
+        new("soundcloud", "SoundCloud", ["soundcloud.com", "m.soundcloud.com", "on.soundcloud.com"],
+            PlatformSupportLevel.VerifiedWithLimits, "yt-dlp", SupportsPlaylists: true,
+            CompatibilityNote: "Public tracks, sets and albums with cover art & metadata; SoundCloud Go+ / preview-only or private tracks respect platform DRM and access rules."),
+
+        new("bandcamp", "Bandcamp", ["bandcamp.com"],
+            PlatformSupportLevel.Verified, "yt-dlp", SupportsPlaylists: true,
+            CompatibilityNote: "Public tracks and full albums (*.bandcamp.com) with structured album/track metadata, cover art and public lyrics when provided by the artist."),
+
+        new("mixcloud", "Mixcloud", ["mixcloud.com", "m.mixcloud.com"],
+            PlatformSupportLevel.VerifiedWithLimits, "yt-dlp", SupportsPlaylists: true,
+            CompatibilityNote: "Public mixes and radio shows supported; Select subscriber-only or region-restricted streams respect platform restrictions.")
     ];
 
     public static readonly PlatformDescriptor GenericYtDlpPlatform = new(

@@ -119,6 +119,105 @@ public static partial class SubtitleCleaner
         return sb.ToString().Trim();
     }
 
+    /// <summary>
+    /// Converts public timed .srt or .vtt captions/lyrics into standard synchronized .lrc format ([mm:ss.xx] line).
+    /// </summary>
+    public static string ConvertToLrc(
+        string? rawSubtitle,
+        string? title = null,
+        string? artist = null,
+        string? album = null)
+    {
+        if (string.IsNullOrWhiteSpace(rawSubtitle))
+            return string.Empty;
+
+        var lines = rawSubtitle
+            .Replace("\r\n", "\n", StringComparison.Ordinal)
+            .Replace('\r', '\n')
+            .Split('\n');
+
+        var sb = new StringBuilder();
+        if (!string.IsNullOrWhiteSpace(title))
+            sb.AppendLine($"[ti:{title.Trim()}]");
+        if (!string.IsNullOrWhiteSpace(artist))
+            sb.AppendLine($"[ar:{artist.Trim()}]");
+        if (!string.IsNullOrWhiteSpace(album))
+            sb.AppendLine($"[al:{album.Trim()}]");
+
+        string? currentTag = null;
+        string? lastText = null;
+        var cueCount = 0;
+
+        for (var i = 0; i < lines.Length; i++)
+        {
+            var trimmed = lines[i].Trim();
+            if (string.IsNullOrEmpty(trimmed))
+            {
+                currentTag = null;
+                continue;
+            }
+
+            if (TimestampLineRegex().IsMatch(trimmed))
+            {
+                var arrow = trimmed.IndexOf("-->", StringComparison.Ordinal);
+                var startRaw = arrow > 0 ? trimmed[..arrow].Trim() : trimmed;
+                currentTag = FormatLrcTimestamp(startRaw);
+                continue;
+            }
+
+            if (currentTag is null)
+                continue;
+
+            if (CueIndexRegex().IsMatch(trimmed) && IsFollowedByTimestamp(lines, i))
+                continue;
+
+            var text = HtmlAndVttTagRegex().Replace(trimmed, string.Empty);
+            text = AssStyleTagRegex().Replace(text, string.Empty);
+            text = WebUtility.HtmlDecode(text);
+            text = MultiSpaceRegex().Replace(text, " ").Trim();
+
+            if (string.IsNullOrEmpty(text) || string.Equals(text, lastText, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            sb.Append(currentTag).Append(' ').AppendLine(text);
+            lastText = text;
+            cueCount++;
+        }
+
+        return cueCount > 0 ? sb.ToString().Trim() : string.Empty;
+    }
+
+    private static string? FormatLrcTimestamp(string raw)
+    {
+        var normalized = raw.Replace(',', '.').Trim();
+        var parts = normalized.Split(':');
+        double totalSeconds;
+        if (parts.Length == 3 &&
+            int.TryParse(parts[0], out var h) &&
+            int.TryParse(parts[1], out var m) &&
+            double.TryParse(parts[2], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var s))
+        {
+            totalSeconds = h * 3600 + m * 60 + s;
+        }
+        else if (parts.Length == 2 &&
+                 int.TryParse(parts[0], out var mm) &&
+                 double.TryParse(parts[1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var ss))
+        {
+            totalSeconds = mm * 60 + ss;
+        }
+        else
+        {
+            return null;
+        }
+
+        if (totalSeconds < 0)
+            totalSeconds = 0;
+
+        var mins = (int)(totalSeconds / 60);
+        var secs = totalSeconds - mins * 60;
+        return string.Create(System.Globalization.CultureInfo.InvariantCulture, $"[{mins:D2}:{secs:00.00}]");
+    }
+
     private static bool IsFollowedByTimestamp(string[] lines, int currentIndex)
     {
         for (var j = currentIndex + 1; j < lines.Length; j++)

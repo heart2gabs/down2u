@@ -138,36 +138,47 @@ public sealed class YtDlpExtractor : IMediaExtractor
             root.TryGetProperty("entries", out var entriesEl) &&
             entriesEl.ValueKind == JsonValueKind.Array)
         {
-            var items = new List<MediaItemInfo>();
+            var colTitle = GetString(root, "title") ?? GetString(root, "album");
+            var colAuthor = GetString(root, "uploader") ?? GetString(root, "channel") ?? GetString(root, "artist");
+            var colAlbum = GetString(root, "album") ?? colTitle;
+            var colThumb = PickThumbnail(root);
+            var isAudioHost = IsAudioPlatformOrMusicHost(originalUri, platform);
+
+            var rawItems = new List<MediaItemInfo>();
             var index = 1;
             foreach (var entry in entriesEl.EnumerateArray())
             {
                 if (entry.ValueKind != JsonValueKind.Object) continue;
-                var item = ParseSingleItem(entry, originalUri, platform, index++);
+                var item = ParseSingleItem(entry, originalUri, platform, index++, isAudioHost, colAlbum, colAuthor, colThumb);
                 if (item is not null)
-                    items.Add(item);
+                    rawItems.Add(item);
             }
 
-            if (items.Count == 1 && items[0].Formats.Count > 0)
+            if (rawItems.Count == 1 && rawItems[0].Formats.Count > 0)
             {
-                var single = items[0];
-                return BuildResult(originalUri, platform, extractorName, false, single.MediaKind, single.Title, single.Author, single.ThumbnailUrl, items);
+                var single = rawItems[0];
+                return BuildResult(originalUri, platform, extractorName, false, single.MediaKind, single.Title, single.Author, single.ThumbnailUrl, rawItems, isAlbum: false);
             }
 
-            if (items.Count > 0)
+            if (rawItems.Count > 0)
             {
-                var colTitle = GetString(root, "title") ?? items[0].Title;
-                var colAuthor = GetString(root, "uploader") ?? GetString(root, "channel") ?? items[0].Author;
-                var colThumb = PickThumbnail(root) ?? items[0].ThumbnailUrl;
+                var finalColTitle = colTitle ?? rawItems[0].Title;
+                var finalColAuthor = colAuthor ?? rawItems[0].Author;
+                var finalColThumb = colThumb ?? rawItems[0].ThumbnailUrl;
+                var isAlbum = DetectAlbumCollection(originalUri, platform, root, rawItems);
+                var items = isAlbum
+                    ? rawItems.Select((item, idx) => ApplyAlbumTrackMetadata(item, finalColTitle, idx + 1, rawItems.Count)).ToList()
+                    : rawItems;
+
                 var colKind = type.Equals("multi_video", StringComparison.OrdinalIgnoreCase)
                     ? MediaKind.Carousel
                     : MediaKind.Playlist;
 
-                return BuildResult(originalUri, platform, extractorName, true, colKind, colTitle, colAuthor, colThumb, items);
+                return BuildResult(originalUri, platform, extractorName, true, colKind, finalColTitle, finalColAuthor, finalColThumb, items, isAlbum: isAlbum);
             }
         }
 
-        var singleItem = ParseSingleItem(root, originalUri, platform, 1);
+        var singleItem = ParseSingleItem(root, originalUri, platform, 1, IsAudioPlatformOrMusicHost(originalUri, platform));
         if (singleItem is null)
         {
             throw new MediaExtractionException(DownloadErrorKind.MediaUnavailable, "Error_MediaUnavailable", "No playable items returned by extractor.");
@@ -182,8 +193,73 @@ public sealed class YtDlpExtractor : IMediaExtractor
             singleItem.Title,
             singleItem.Author,
             singleItem.ThumbnailUrl,
-            [singleItem]);
+            [singleItem],
+            isAlbum: false);
     }
+
+    private static bool IsAudioPlatformOrMusicHost(Uri uri, PlatformDescriptor platform) =>
+        platform.Id is "soundcloud" or "bandcamp" or "mixcloud" ||
+        uri.Host.Equals("music.youtube.com", StringComparison.OrdinalIgnoreCase);
+
+    private static bool DetectAlbumCollection(Uri uri, PlatformDescriptor platform, JsonElement root, List<MediaItemInfo> items)
+    {
+        if (items.Count < 2)
+            return false;
+
+        var path = uri.AbsolutePath.ToLowerInvariant();
+        if (platform.Id == "bandcamp" && (path.Contains("/album/", StringComparison.Ordinal) || items.All(i => i.MediaKind == MediaKind.Audio)))
+            return true;
+
+        if (platform.Id == "soundcloud" && path.Contains("/sets/", StringComparison.Ordinal))
+            return true;
+
+        if (uri.Host.Equals("music.youtube.com", StringComparison.OrdinalIgnoreCase) &&
+            (path.Contains("/browse/", StringComparison.Ordinal) || items.All(i => i.MediaKind == MediaKind.Audio)))
+            return true;
+
+        if (!string.IsNullOrWhiteSpace(GetString(root, "album")))
+            return true;
+
+        return items.All(i => i.MediaKind == MediaKind.Audio) &&
+               items.Any(i => !string.IsNullOrWhiteSpace(i.Album));
+    }
+
+    private static MediaItemInfo ApplyAlbumTrackMetadata(MediaItemInfo item, string albumTitle, int trackNum, int trackCount) => new()
+    {
+        Id = item.Id,
+        SourceUrl = item.SourceUrl,
+        Title = item.Title,
+        Author = item.Author,
+        PlatformId = item.PlatformId,
+        PlatformName = item.PlatformName,
+        Duration = item.Duration,
+        ThumbnailUrl = item.ThumbnailUrl,
+        MediaKind = MediaKind.Audio,
+        Formats = item.Formats,
+        AudioTracks = item.AudioTracks,
+        Subtitles = item.Subtitles,
+        Chapters = item.Chapters,
+        DirectMediaUrl = item.DirectMediaUrl,
+        DirectMediaExtension = item.DirectMediaExtension,
+        EstimatedSizeBytes = item.EstimatedSizeBytes,
+        FileSizeBytes = item.FileSizeBytes,
+        Width = item.Width,
+        Height = item.Height,
+        Album = string.IsNullOrWhiteSpace(item.Album) ? albumTitle : item.Album,
+        TrackNumber = item.TrackNumber ?? trackNum,
+        TrackCount = item.TrackCount ?? trackCount,
+        ReleaseYear = item.ReleaseYear,
+        Genre = item.Genre,
+        Description = item.Description,
+        PreviewAudioUrl = item.PreviewAudioUrl,
+        LyricsText = item.LyricsText,
+        LyricsExtension = item.LyricsExtension,
+        MimeType = item.MimeType,
+        OriginalExtension = item.OriginalExtension,
+        IsWatermarkFreeAvailable = item.IsWatermarkFreeAvailable,
+        UploadDate = item.UploadDate,
+        IsSelected = item.IsSelected
+    };
 
     private static MediaAnalysisResult BuildResult(
         Uri sourceUrl,
@@ -194,7 +270,8 @@ public sealed class YtDlpExtractor : IMediaExtractor
         string title,
         string author,
         string? thumbnail,
-        List<MediaItemInfo> items)
+        List<MediaItemInfo> items,
+        bool isAlbum = false)
     {
         var allFormats = items.SelectMany(i => i.Formats).ToList();
         var resolutions = allFormats
@@ -217,11 +294,20 @@ public sealed class YtDlpExtractor : IMediaExtractor
             Items = items,
             ExtractorUsed = $"yt-dlp ({extractorName})",
             SupportsWatermarkFreeStream = items.Any(i => i.IsWatermarkFreeAvailable),
-            AvailableResolutions = resolutions
+            AvailableResolutions = resolutions,
+            IsAlbum = isAlbum
         };
     }
 
-    private static MediaItemInfo? ParseSingleItem(JsonElement el, Uri fallbackUri, PlatformDescriptor platform, int fallbackIndex)
+    private static MediaItemInfo? ParseSingleItem(
+        JsonElement el,
+        Uri fallbackUri,
+        PlatformDescriptor platform,
+        int fallbackIndex,
+        bool preferAudioKind = false,
+        string? fallbackAlbum = null,
+        string? fallbackAuthor = null,
+        string? fallbackThumb = null)
     {
         var itemUrl = GetString(el, "webpage_url") ?? GetString(el, "url") ?? fallbackUri.AbsoluteUri;
         // Flat playlist entries on YouTube sometimes return bare video IDs as url
@@ -234,19 +320,27 @@ public sealed class YtDlpExtractor : IMediaExtractor
                 itemUrl = fallbackUri.AbsoluteUri;
         }
 
-        var title = GetString(el, "title") ?? GetString(el, "fulltitle") ?? $"Media #{fallbackIndex}";
-        var author = GetString(el, "uploader")
+        var title = GetString(el, "track") ?? GetString(el, "title") ?? GetString(el, "fulltitle") ?? $"Media #{fallbackIndex}";
+        var author = GetString(el, "artist")
+                     ?? GetString(el, "album_artist")
+                     ?? GetString(el, "uploader")
                      ?? GetString(el, "channel")
                      ?? GetString(el, "creator")
-                     ?? GetString(el, "artist")
                      ?? GetString(el, "uploader_id")
+                     ?? fallbackAuthor
                      ?? string.Empty;
 
         var id = GetString(el, "id") ?? fallbackIndex.ToString(CultureInfo.InvariantCulture);
         var durationSec = GetDouble(el, "duration");
         TimeSpan? duration = durationSec is > 0 ? TimeSpan.FromSeconds(durationSec.Value) : null;
-        var uploadDate = FormatUploadDate(GetString(el, "upload_date"));
-        var thumb = PickThumbnail(el);
+        var uploadDate = FormatUploadDate(GetString(el, "release_date") ?? GetString(el, "upload_date"));
+        var releaseYear = GetInt(el, "release_year") ?? ParseYearFromDate(uploadDate);
+        var album = GetString(el, "album") ?? fallbackAlbum;
+        var trackNumber = GetInt(el, "track_number") ?? GetInt(el, "playlist_index");
+        var genre = GetString(el, "genre") ?? GetFirstArrayString(el, "categories");
+        var description = GetString(el, "description");
+        var lyrics = GetString(el, "lyrics");
+        var thumb = PickThumbnail(el) ?? fallbackThumb;
 
         var formats = ParseFormats(el, platform.Id);
         var audioTracks = FormatSelectionEngine.ExtractAudioTracks(formats);
@@ -258,8 +352,10 @@ public sealed class YtDlpExtractor : IMediaExtractor
         var ext = GetString(el, "ext")?.ToLowerInvariant();
         var mediaKind = ext is "jpg" or "jpeg" or "png" or "webp" ? MediaKind.Image
             : ext == "gif" ? MediaKind.Gif
-            : !hasVideo && hasAudio ? MediaKind.Audio
+            : (!hasVideo && hasAudio) || (!hasVideo && preferAudioKind) ? MediaKind.Audio
             : MediaKind.Video;
+
+        var previewAudioUrl = PickPlayablePreviewAudioUrl(formats, el);
 
         var estSize = GetLong(el, "filesize") ?? GetLong(el, "filesize_approx");
         if (!estSize.HasValue && formats.Count > 0)
@@ -268,6 +364,8 @@ public sealed class YtDlpExtractor : IMediaExtractor
             var topAudio = formats.Where(f => f.IsAudioOnly).OrderByDescending(f => f.AudioBitrateKbps ?? 0).FirstOrDefault();
             if (topVideo?.FileSizeBytes.HasValue == true)
                 estSize = topVideo.FileSizeBytes.Value + (topVideo.HasAudio ? 0 : topAudio?.FileSizeBytes ?? 0);
+            else if (topAudio?.FileSizeBytes.HasValue == true)
+                estSize = topAudio.FileSizeBytes.Value;
         }
 
         var hasWatermarkFree = formats.Any(f => f.IsWatermarkFree);
@@ -288,10 +386,76 @@ public sealed class YtDlpExtractor : IMediaExtractor
             Subtitles = subtitles,
             Chapters = chapters,
             EstimatedSizeBytes = estSize,
+            Album = album,
+            TrackNumber = trackNumber,
+            ReleaseYear = releaseYear,
+            Genre = genre,
+            Description = description,
+            PreviewAudioUrl = previewAudioUrl,
+            LyricsText = string.IsNullOrWhiteSpace(lyrics) ? null : lyrics.Trim(),
+            LyricsExtension = !string.IsNullOrWhiteSpace(lyrics)
+                ? (lyrics.Contains("[00:", StringComparison.Ordinal) ? "lrc" : "txt")
+                : null,
             IsWatermarkFreeAvailable = hasWatermarkFree,
             UploadDate = uploadDate,
             IsSelected = true
         };
+    }
+
+    private static string? PickPlayablePreviewAudioUrl(List<MediaFormatOption> formats, JsonElement root)
+    {
+        // Prefer direct progressive HTTP(S) MP3 / M4A / AAC / WAV audio formats playable natively by WPF MediaPlayer
+        var directAudio = formats
+            .Where(f => f.IsAudioOnly &&
+                        !string.IsNullOrWhiteSpace(f.DirectUrl) &&
+                        IsDirectProgressiveAudioUrl(f.DirectUrl!, f.Extension))
+            .OrderByDescending(f => f.Extension is "mp3" or "m4a" or "aac" or "wav")
+            .ThenByDescending(f => f.AudioBitrateKbps ?? 0)
+            .FirstOrDefault();
+
+        if (directAudio?.DirectUrl is not null)
+            return directAudio.DirectUrl;
+
+        var rootUrl = GetString(root, "url");
+        var rootExt = GetString(root, "ext");
+        if (!string.IsNullOrWhiteSpace(rootUrl) && IsDirectProgressiveAudioUrl(rootUrl, rootExt))
+            return rootUrl;
+
+        return null;
+    }
+
+    private static bool IsDirectProgressiveAudioUrl(string url, string? ext)
+    {
+        var validation = UrlValidator.Validate(url);
+        if (!validation.IsValid || validation.NormalizedUri is null)
+            return false;
+
+        var lower = url.ToLowerInvariant();
+        if (lower.Contains(".m3u8", StringComparison.Ordinal) ||
+            lower.Contains(".mpd", StringComparison.Ordinal) ||
+            lower.Contains("/manifest", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var normalizedExt = ext?.Trim().TrimStart('.').ToLowerInvariant() ?? string.Empty;
+        return normalizedExt is "mp3" or "m4a" or "aac" or "wav" or "wma" or "mp4";
+    }
+
+    private static int? ParseYearFromDate(string? formattedDate) =>
+        formattedDate is { Length: >= 4 } && int.TryParse(formattedDate[..4], out var y) && y is >= 1900 and <= 2199
+            ? y
+            : null;
+
+    private static string? GetFirstArrayString(JsonElement el, string prop)
+    {
+        if (el.TryGetProperty(prop, out var arr) && arr.ValueKind == JsonValueKind.Array && arr.GetArrayLength() > 0)
+        {
+            var first = arr[0];
+            if (first.ValueKind == JsonValueKind.String)
+                return first.GetString();
+        }
+        return null;
     }
 
     private static List<MediaFormatOption> ParseFormats(JsonElement el, string platformId)
@@ -368,6 +532,15 @@ public sealed class YtDlpExtractor : IMediaExtractor
                                note.Contains("without watermark", StringComparison.OrdinalIgnoreCase) ||
                                (platformId == "tiktok" && !isWatermarked && formatId.Contains("play", StringComparison.OrdinalIgnoreCase));
 
+            var fmtProtocol = GetString(f, "protocol") ?? string.Empty;
+            var rawFmtUrl = GetString(f, "url");
+            var safeDirectUrl = !string.IsNullOrWhiteSpace(rawFmtUrl) &&
+                                !fmtProtocol.Contains("m3u8", StringComparison.OrdinalIgnoreCase) &&
+                                !fmtProtocol.Contains("dash", StringComparison.OrdinalIgnoreCase) &&
+                                UrlValidator.Validate(rawFmtUrl).IsValid
+                ? rawFmtUrl
+                : null;
+
             parsedRaw.Add(new MediaFormatOption
             {
                 FormatId = formatId,
@@ -383,7 +556,8 @@ public sealed class YtDlpExtractor : IMediaExtractor
                 FormatNote = note,
                 AudioLanguage = string.IsNullOrEmpty(audioLang) ? null : audioLang,
                 IsOriginalAudio = isOriginalAudio,
-                IsWatermarkFree = explicitNoWm
+                IsWatermarkFree = explicitNoWm,
+                DirectUrl = safeDirectUrl
             });
         }
 

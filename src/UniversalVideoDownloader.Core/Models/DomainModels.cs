@@ -91,6 +91,15 @@ public sealed class MediaItemInfo
     public int? Height { get; init; }
     public string? Album { get; init; }
     public int? TrackNumber { get; init; }
+    public int? TrackCount { get; init; }
+    public int? ReleaseYear { get; init; }
+    public string? Genre { get; init; }
+    public string? Description { get; init; }
+    public string? PreviewAudioUrl { get; init; }
+    public string? LyricsText { get; init; }
+    public string? LyricsExtension { get; init; }
+    public string? EpisodeGuid { get; init; }
+    public string? RssFeedId { get; init; }
     public string? MimeType { get; init; }
     public string? OriginalExtension { get; init; }
     public bool IsWatermarkFreeAvailable { get; init; }
@@ -117,6 +126,9 @@ public sealed class MediaAnalysisResult
     public bool HasMoreItems { get; init; }
     public int LoadedItemLimit { get; init; }
     public bool GalleryDlRecommended { get; init; }
+    public bool IsAlbum { get; init; }
+    public bool IsRssFeed { get; init; }
+    public string? RssFeedUrl { get; init; }
 }
 
 public sealed class DownloadRequest
@@ -138,6 +150,21 @@ public sealed class DownloadRequest
     public VideoContainer VideoContainer { get; init; } = VideoContainer.Mp4;
     public AudioFormat AudioFormat { get; init; } = AudioFormat.Mp3;
     public AudioBitrate AudioBitrate { get; init; } = AudioBitrate.Original;
+    public bool PreserveOriginalAudioQuality { get; init; }
+    public int AudioSampleRate { get; init; }
+    public int AudioChannels { get; init; }
+    public int? AudioVbrQuality { get; init; }
+    public bool NormalizeAudio { get; init; }
+    public double LoudnessTargetLufs { get; init; } = -14.0;
+    public bool SaveLyrics { get; init; }
+    public string? LyricsText { get; init; }
+    public string? LyricsExtension { get; init; }
+    public int? TrackNumber { get; init; }
+    public int? TrackCount { get; init; }
+    public int? ReleaseYear { get; init; }
+    public string? Genre { get; init; }
+    public string? RssFeedId { get; init; }
+    public string? RssEpisodeGuid { get; init; }
     public VideoCodecPreference CodecPreference { get; init; } = VideoCodecPreference.Auto;
     public string? AudioLanguage { get; init; }
     public bool EmbedAudioCoverArt { get; init; }
@@ -281,7 +308,11 @@ public sealed record ConversionAssessment(
     string FormatSelector,
     string EffectiveQualityLabel,
     string EffectiveCodecLabel,
-    long? EstimatedBytes);
+    long? EstimatedBytes,
+    bool IsLosslessFromLossySource = false,
+    bool IsOriginalPreserved = false,
+    string? SourceAudioCodec = null,
+    double? SourceAudioBitrateKbps = null);
 
 public sealed record DependencyStatus(
     string YtDlpPath,
@@ -359,6 +390,11 @@ public sealed record LocalConversionRequest
     public double CustomTargetSizeMb { get; init; } = 10.0;
     public AudioFormat AudioFormat { get; init; } = AudioFormat.Mp3;
     public AudioBitrate AudioBitrate { get; init; } = AudioBitrate.Kbps320;
+    public bool PreserveOriginalAudioQuality { get; init; }
+    public int AudioSampleRate { get; init; }
+    public int AudioChannels { get; init; }
+    public int? AudioVbrQuality { get; init; }
+    public double LoudnessTargetLufs { get; init; } = -14.0;
     public int AnimatedFps { get; init; } = 15;
     public int AnimatedMaxWidth { get; init; } = 480;
     public double? TrimStartSeconds { get; init; }
@@ -436,3 +472,57 @@ public sealed record LocalImageResizeRequest
     public bool StripMetadata { get; init; }
     public DuplicateFilePolicy DuplicatePolicy { get; init; } = DuplicateFilePolicy.AutoRename;
 }
+
+// ==================== v2.2 AUDIO, METADATA, WAVEFORM & RSS MODELS ====================
+
+public sealed class RssFeedSubscription
+{
+    public string Id { get; init; } = Guid.NewGuid().ToString("N");
+    public string FeedUrl { get; set; } = string.Empty;
+    public string Title { get; set; } = string.Empty;
+    public string Author { get; set; } = string.Empty;
+    public string? ArtworkUrl { get; set; }
+    public DateTime? LastCheckedUtc { get; set; }
+    public bool AutoCheckEnabled { get; set; }
+    public string? OutputDirectory { get; set; }
+    public DateTime CreatedAtUtc { get; init; } = DateTime.UtcNow;
+}
+
+public sealed class RssEpisodeRecord
+{
+    public string Id { get; init; } = System.Guid.NewGuid().ToString("N");
+    public string FeedId { get; init; } = string.Empty;
+    public string Guid { get; init; } = string.Empty;
+    public string Title { get; set; } = string.Empty;
+    public string AudioUrl { get; set; } = string.Empty;
+    public DateTime? PublishedAtUtc { get; set; }
+    public int? DurationSeconds { get; set; }
+    public bool IsDownloaded { get; set; }
+    public string? HistoryEntryId { get; set; }
+}
+
+public sealed record RssFeedCheckResult(
+    RssFeedSubscription Feed,
+    IReadOnlyList<RssEpisodeRecord> AllEpisodes,
+    IReadOnlyList<RssEpisodeRecord> NewEpisodes,
+    MediaAnalysisResult? AnalysisResult);
+
+public sealed record AudioTagMetadata
+{
+    public string? Title { get; init; }
+    public string? Artist { get; init; }
+    public string? Album { get; init; }
+    public int? Year { get; init; }
+    public int? TrackNumber { get; init; }
+    public int? TrackCount { get; init; }
+    public string? Genre { get; init; }
+    public string? Comment { get; init; }
+    public byte[]? CoverArtBytes { get; init; }
+    public string? CoverArtMimeType { get; init; }
+}
+
+public sealed record AudioWaveformData(
+    string FilePath,
+    double DurationSeconds,
+    float[] Peaks,
+    int SampleCount);

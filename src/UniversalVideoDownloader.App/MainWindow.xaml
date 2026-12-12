@@ -494,6 +494,7 @@
                                     <RowDefinition Height="Auto" />
                                     <RowDefinition Height="Auto" />
                                     <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
                                 </Grid.RowDefinitions>
 
                                 <TextBlock Grid.Row="0" Grid.Column="0" Text="{DynamicResource Inspector_Resolution}" Style="{StaticResource CaptionText}" Margin="0,0,0,7" />
@@ -520,8 +521,13 @@
                                 <TextBlock Grid.Row="7" Grid.Column="0" Text="{DynamicResource Inspector_FileSize}" Style="{StaticResource CaptionText}" Margin="0,0,0,7" />
                                 <TextBlock Grid.Row="7" Grid.Column="1" Text="{Binding MediaInspectorSize}" FontSize="12.5" Margin="0,0,0,7" />
 
-                                <TextBlock Grid.Row="8" Grid.Column="0" Text="{DynamicResource Inspector_Container}" Style="{StaticResource CaptionText}" />
-                                <TextBlock Grid.Row="8" Grid.Column="1" Text="{Binding MediaInspectorContainer}" FontSize="12.5" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Grid.Row="8" Grid.Column="0" Text="{DynamicResource Inspector_Container}" Style="{StaticResource CaptionText}" Margin="0,0,0,7" />
+                                <TextBlock Grid.Row="8" Grid.Column="1" Text="{Binding MediaInspectorContainer}" FontSize="12.5" TextTrimming="CharacterEllipsis" Margin="0,0,0,7" />
+
+                                <TextBlock Grid.Row="9" Grid.Column="0" Text="{DynamicResource Inspector_AudioTags}" Style="{StaticResource CaptionText}"
+                                           Visibility="{Binding MediaInspectorAudioTags, Converter={StaticResource StringToVis}}" />
+                                <TextBlock Grid.Row="9" Grid.Column="1" Text="{Binding MediaInspectorAudioTags}" FontSize="12.5" TextWrapping="Wrap"
+                                           Visibility="{Binding MediaInspectorAudioTags, Converter={StaticResource StringToVis}}" />
                             </Grid>
 
                             <!-- Image Technical Details Grid (v2.1 via Magick.NET) -->
@@ -531,6 +537,7 @@
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
                                 <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
                                     <RowDefinition Height="Auto" />
                                     <RowDefinition Height="Auto" />
                                     <RowDefinition Height="Auto" />

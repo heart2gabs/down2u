@@ -22,11 +22,14 @@ public sealed partial class MainViewModel : ObservableObject
     private readonly IAppUpdateService _appUpdateService;
     private readonly ILocalMediaConverterService _converterService;
     private readonly ILocalImageProcessingService _imageService;
+    private readonly IAudioMetadataService _audioMetadataService;
+    private readonly IRssSubscriptionService _rssService;
     private readonly CompanionBridgeServer _companionBridge;
     private readonly NotificationService _notifications;
     private readonly ShellService _shell;
     private DispatcherTimer? _powerTimer;
     private DispatcherTimer? _noticeTimer;
+    private DispatcherTimer? _rssAutoCheckTimer;
     private PostQueueAction _pendingPowerAction = PostQueueAction.None;
     private LocalMediaProbeResult? _lastInspectedProbe;
 
@@ -79,6 +82,7 @@ public sealed partial class MainViewModel : ObservableObject
     [ObservableProperty] private string _mediaInspectorVideoCodec = "—";
     [ObservableProperty] private string _mediaInspectorColorSpace = "—";
     [ObservableProperty] private string _mediaInspectorAudio = "—";
+    [ObservableProperty] private string _mediaInspectorAudioTags = string.Empty;
     [ObservableProperty] private string _mediaInspectorBitrate = "—";
     [ObservableProperty] private bool _mediaInspectorIsHdr;
     [ObservableProperty] private bool _mediaInspectorIsImage;
@@ -113,6 +117,8 @@ public sealed partial class MainViewModel : ObservableObject
         IAppUpdateService appUpdateService,
         ILocalMediaConverterService converterService,
         ILocalImageProcessingService imageService,
+        IAudioMetadataService audioMetadataService,
+        IRssSubscriptionService rssService,
         CompanionBridgeServer companionBridge,
         NotificationService notifications,
         ShellService shell)
@@ -128,9 +134,16 @@ public sealed partial class MainViewModel : ObservableObject
         _appUpdateService = appUpdateService;
         _converterService = converterService;
         _imageService = imageService;
+        _audioMetadataService = audioMetadataService;
+        _rssService = rssService;
         _companionBridge = companionBridge;
         _notifications = notifications;
         _shell = shell;
+
+        _settingsService.SettingsChanged += (_, s) =>
+        {
+            Application.Current?.Dispatcher.BeginInvoke(() => ConfigureRssAutoCheckTimer(s.RssAutoCheckIntervalMinutes));
+        };
 
         Home.NavigateToDownloadsRequested += (_, _) => SelectedTabIndex = 1;
         Home.SendToConverterRequested += async (_, path) => await SendFilesToConverterAsync([path]);
@@ -232,6 +245,9 @@ public sealed partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(IsConverterSelected));
         OnPropertyChanged(nameof(IsSettingsSelected));
 
+        if (value != 0)
+            Home.StopAudioPreview();
+
         if (value == 2)
             _ = History.RefreshAsync();
         else if (value == 4)
@@ -241,9 +257,12 @@ public sealed partial class MainViewModel : ObservableObject
     public async Task InitializeAsync()
     {
         await _downloadManager.InitializeAndRestoreQueueAsync();
+        await _rssService.InitializeAsync();
         Downloads.LoadInitialSnapshot();
         await History.RefreshAsync();
         await Home.RefreshRecentDownloadsAsync();
+        await Home.RefreshPodcastsAsync();
+        ConfigureRssAutoCheckTimer(_settingsService.Current.RssAutoCheckIntervalMinutes);
 
         // 1. Check GitHub app releases immediately in parallel (never blocked by FFmpeg/GPU diagnostics)
         if (!SuppressStartupUpdateCheck && _settingsService.Current.AutoCheckAppUpdates)
@@ -558,6 +577,7 @@ public sealed partial class MainViewModel : ObservableObject
         MediaInspectorVideoCodec = "—";
         MediaInspectorColorSpace = "—";
         MediaInspectorAudio = "—";
+        MediaInspectorAudioTags = string.Empty;
         MediaInspectorBitrate = "—";
         MediaInspectorIsHdr = false;
         MediaInspectorIsImage = LocalMediaConverterService.IsSupportedImageFile(filePath);
@@ -624,6 +644,22 @@ public sealed partial class MainViewModel : ObservableObject
             MediaInspectorIsHdr = probe.IsHdr;
             MediaInspectorAudio = MediaInspectorFormatter.FormatAudioSummary(probe);
             MediaInspectorBitrate = MediaInspectorFormatter.FormatBitrateSummary(probe);
+
+            if (probe.HasAudio && _audioMetadataService.SupportsTagging(probe.FilePath))
+            {
+                var tags = await Task.Run(() => _audioMetadataService.ReadTags(probe.FilePath));
+                if (tags is not null && IsMediaInspectorVisible)
+                {
+                    var tagParts = new List<string>();
+                    if (!string.IsNullOrWhiteSpace(tags.Artist)) tagParts.Add(tags.Artist);
+                    if (!string.IsNullOrWhiteSpace(tags.Album)) tagParts.Add(tags.Album);
+                    if (tags.TrackNumber is > 0)
+                        tagParts.Add(tags.TrackCount is > 0 ? $"#{tags.TrackNumber}/{tags.TrackCount}" : $"#{tags.TrackNumber}");
+                    if (tags.Year is > 0) tagParts.Add(tags.Year.Value.ToString());
+                    if (!string.IsNullOrWhiteSpace(tags.Genre)) tagParts.Add(tags.Genre);
+                    MediaInspectorAudioTags = string.Join(" · ", tagParts);
+                }
+            }
         }
         catch
         {
@@ -712,6 +748,40 @@ public sealed partial class MainViewModel : ObservableObject
     private void SetBanner(string message)
     {
         Application.Current?.Dispatcher.BeginInvoke(() => DependencyBannerMessage = message);
+    }
+
+    private void ConfigureRssAutoCheckTimer(int intervalMinutes)
+    {
+        _rssAutoCheckTimer?.Stop();
+        _rssAutoCheckTimer = null;
+
+        // Disabled by default (0 = manual on-demand checks only, zero background calls)
+        if (intervalMinutes <= 0)
+            return;
+
+        _rssAutoCheckTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromMinutes(Math.Clamp(intervalMinutes, 30, 1440))
+        };
+        _rssAutoCheckTimer.Tick += async (_, _) =>
+        {
+            try
+            {
+                var results = await _rssService.CheckAllAutoFeedsAsync();
+                var totalNew = results.Sum(r => r.NewEpisodes.Count);
+                if (totalNew > 0)
+                {
+                    await Home.RefreshPodcastsAsync();
+                    var firstTitle = results.First(r => r.NewEpisodes.Count > 0).Feed.Title;
+                    ShowTransientNotice(LocalizationService.Instance.Format("Rss_NewEpisodesNotice", totalNew, firstTitle));
+                }
+            }
+            catch
+            {
+                // Non-fatal background check
+            }
+        };
+        _rssAutoCheckTimer.Start();
     }
 
     [RelayCommand] private void NavigateHome() => SelectedTabIndex = 0;

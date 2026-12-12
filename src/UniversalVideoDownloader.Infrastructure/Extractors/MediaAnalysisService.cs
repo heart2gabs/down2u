@@ -146,10 +146,17 @@ public sealed class MediaAnalysisService : IMediaAnalysisService
             });
         }
 
-        if (hint is MediaCategory.Video or MediaCategory.Audio)
+        if (hint == MediaCategory.Audio)
         {
             return _extractors
                 .Where(e => e is not DirectImageExtractor and not GalleryDlExtractor)
+                .OrderBy(e => e is RssPodcastExtractor ? 1 : 10 + e.Priority);
+        }
+
+        if (hint == MediaCategory.Video)
+        {
+            return _extractors
+                .Where(e => e is not DirectImageExtractor and not GalleryDlExtractor and not RssPodcastExtractor)
                 .OrderBy(e => e.Priority);
         }
 
@@ -171,7 +178,10 @@ public sealed class MediaAnalysisService : IMediaAnalysisService
         AvailableResolutions = source.AvailableResolutions,
         HasMoreItems = source.HasMoreItems,
         LoadedItemLimit = source.LoadedItemLimit,
-        GalleryDlRecommended = recommended
+        GalleryDlRecommended = recommended,
+        IsAlbum = source.IsAlbum,
+        IsRssFeed = source.IsRssFeed,
+        RssFeedUrl = source.RssFeedUrl
     };
 
     private async Task PopulateThumbnailsAsync(MediaAnalysisResult result, CancellationToken cancellationToken)

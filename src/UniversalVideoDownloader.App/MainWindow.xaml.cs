@@ -584,6 +584,7 @@ public partial class MainWindow : Window
 
         if (!AllowTrueClose && _settingsService.Current.MinimizeToTray)
         {
+            _viewModel.Home.StopAudioPreview();
             SaveWindowPlacement(waitForCompletion: false);
             e.Cancel = true;
             Hide();
@@ -619,6 +620,7 @@ public partial class MainWindow : Window
             }
         }
 
+        _viewModel.Home.StopAudioPreview();
         SaveWindowPlacement(waitForCompletion: true);
         SystemEvents.UserPreferenceChanged -= OnSystemPreferenceChanged;
     }
@@ -684,6 +686,12 @@ public partial class MainWindow : Window
                 if (_viewModel.Home.IsBatchPanelOpen)
                 {
                     _viewModel.Home.IsBatchPanelOpen = false;
+                    e.Handled = true;
+                    return;
+                }
+                if (_viewModel.Home.IsPodcastsPanelOpen)
+                {
+                    _viewModel.Home.IsPodcastsPanelOpen = false;
                     e.Handled = true;
                     return;
                 }

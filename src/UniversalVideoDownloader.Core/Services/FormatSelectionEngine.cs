@@ -17,7 +17,11 @@ public static class FormatSelectionEngine
         bool preferWatermarkFree,
         bool preferRemuxOverRecode,
         IReadOnlyList<MediaFormatOption>? availableFormats,
-        string? preferredAudioLanguage = null)
+        string? preferredAudioLanguage = null,
+        bool preserveOriginalAudioQuality = false,
+        int audioSampleRate = 0,
+        int audioChannels = 0,
+        int? audioVbrQuality = null)
     {
         var formats = availableFormats ?? [];
 
@@ -62,7 +66,15 @@ public static class FormatSelectionEngine
 
         if (mode == DownloadMode.AudioOnly)
         {
-            return EvaluateAudio(audioFormat, audioBitrate, formats, preferredAudioLanguage);
+            return EvaluateAudio(
+                audioFormat,
+                audioBitrate,
+                formats,
+                preferredAudioLanguage,
+                preserveOriginalAudioQuality,
+                audioSampleRate,
+                audioChannels,
+                audioVbrQuality);
         }
 
         if (mode == DownloadMode.QuickMp4)
@@ -237,14 +249,85 @@ public static class FormatSelectionEngine
         return $"[language^={pref}]";
     }
 
+    public static bool IsLosslessAudioFormat(AudioFormat format) =>
+        format is AudioFormat.Wav or AudioFormat.Flac or AudioFormat.Aiff or AudioFormat.Alac;
+
+    public static bool SupportsAudioVbr(AudioFormat format) =>
+        format is AudioFormat.Mp3 or AudioFormat.Ogg or AudioFormat.M4a or AudioFormat.Aac or AudioFormat.Opus;
+
+    public static string GetExtensionForAudioFormat(AudioFormat format) => format switch
+    {
+        AudioFormat.Aac => "m4a",
+        AudioFormat.Alac => "m4a",
+        _ => format.ToString().ToLowerInvariant()
+    };
+
+    public static bool IsLossyAudioCodec(string? codec)
+    {
+        if (string.IsNullOrWhiteSpace(codec))
+            return false;
+
+        var c = codec.Trim().ToLowerInvariant();
+        if (c is "flac" or "alac" or "wav" or "aiff" || c.StartsWith("pcm_", StringComparison.Ordinal))
+            return false;
+
+        return c.Contains("mp3", StringComparison.Ordinal) ||
+               c.Contains("aac", StringComparison.Ordinal) ||
+               c.Contains("mp4a", StringComparison.Ordinal) ||
+               c.Contains("opus", StringComparison.Ordinal) ||
+               c.Contains("vorbis", StringComparison.Ordinal) ||
+               c.Contains("ogg", StringComparison.Ordinal) ||
+               c.Contains("wma", StringComparison.Ordinal) ||
+               c.Contains("ac3", StringComparison.Ordinal) ||
+               c.Contains("eac3", StringComparison.Ordinal) ||
+               c.Contains("mp2", StringComparison.Ordinal);
+    }
+
+    public static string NormalizeAudioCodecDisplay(string? codec, string? fallbackExt = null)
+    {
+        if (!string.IsNullOrWhiteSpace(codec) && !codec.Equals("none", StringComparison.OrdinalIgnoreCase))
+        {
+            var c = codec.Trim().ToLowerInvariant();
+            if (c.StartsWith("mp4a", StringComparison.Ordinal) || c.Contains("aac", StringComparison.Ordinal)) return "AAC";
+            if (c.Contains("opus", StringComparison.Ordinal)) return "OPUS";
+            if (c.Contains("mp3", StringComparison.Ordinal)) return "MP3";
+            if (c.Contains("vorbis", StringComparison.Ordinal)) return "VORBIS";
+            if (c.Contains("flac", StringComparison.Ordinal)) return "FLAC";
+            if (c.Contains("alac", StringComparison.Ordinal)) return "ALAC";
+            if (c.Contains("wma", StringComparison.Ordinal)) return "WMA";
+            if (c.StartsWith("pcm_", StringComparison.Ordinal)) return "PCM";
+            return codec.ToUpperInvariant();
+        }
+
+        return !string.IsNullOrWhiteSpace(fallbackExt)
+            ? fallbackExt.TrimStart('.').ToUpperInvariant()
+            : "ORIGINAL";
+    }
+
+    private static string ResolveOriginalAudioExtension(string sourceExt, string sourceCodec)
+    {
+        if (sourceCodec.Contains("opus", StringComparison.Ordinal)) return "opus";
+        if (sourceCodec.Contains("mp4a", StringComparison.Ordinal) || sourceCodec.Contains("aac", StringComparison.Ordinal)) return "m4a";
+        if (sourceCodec.Contains("mp3", StringComparison.Ordinal)) return "mp3";
+        if (sourceCodec.Contains("flac", StringComparison.Ordinal)) return "flac";
+        if (sourceCodec.Contains("vorbis", StringComparison.Ordinal)) return "ogg";
+        if (sourceCodec.Contains("alac", StringComparison.Ordinal)) return "m4a";
+        if (sourceCodec.Contains("wma", StringComparison.Ordinal)) return "wma";
+        if (sourceExt is "mp3" or "m4a" or "opus" or "ogg" or "flac" or "wav" or "aiff" or "wma" or "aac")
+            return sourceExt;
+        return "m4a";
+    }
+
     private static ConversionAssessment EvaluateAudio(
         AudioFormat targetFormat,
         AudioBitrate bitrate,
         IReadOnlyList<MediaFormatOption> formats,
-        string? preferredAudioLanguage = null)
+        string? preferredAudioLanguage = null,
+        bool preserveOriginalAudioQuality = false,
+        int audioSampleRate = 0,
+        int audioChannels = 0,
+        int? audioVbrQuality = null)
     {
-        // yt-dlp --audio-format aac writes an .m4a container (P2-07)
-        var ext = targetFormat == AudioFormat.Aac ? "m4a" : targetFormat.ToString().ToLowerInvariant();
         var langFilter = ResolveAudioLanguageFilter(preferredAudioLanguage, formats);
         var bestAudio = FindBestAudioFormat(formats, preferAac: false, preferredAudioLanguage: preferredAudioLanguage)
                         ?? formats.Where(f => f.HasAudio)
@@ -255,22 +338,77 @@ public static class FormatSelectionEngine
         var sourceExt = bestAudio?.Extension?.ToLowerInvariant() ?? string.Empty;
         var sourceCodec = bestAudio?.AudioCodec?.ToLowerInvariant() ?? string.Empty;
 
+        var selector = string.IsNullOrEmpty(langFilter)
+            ? "bestaudio/best"
+            : $"bestaudio{langFilter}/bestaudio/best";
+
+        var hasCustomAudioParams = audioSampleRate is 44100 or 48000 ||
+                                   audioChannels is 1 or 2 ||
+                                   audioVbrQuality.HasValue;
+
+        if (preserveOriginalAudioQuality && !hasCustomAudioParams)
+        {
+            var origExt = ResolveOriginalAudioExtension(sourceExt, sourceCodec);
+            var origLabel = bestAudio?.AudioBitrateKbps > 0
+                ? $"Original (~{(int)Math.Round(bestAudio.AudioBitrateKbps.Value)} kbps)"
+                : "Original";
+
+            return new ConversionAssessment(
+                RequiresReencode: false,
+                RequiresRemux: bestAudio is { IsAudioOnly: false },
+                ReasonCode: "AudioPreserveOriginal",
+                OutputExtension: origExt,
+                FormatSelector: selector,
+                EffectiveQualityLabel: origLabel,
+                EffectiveCodecLabel: NormalizeAudioCodecDisplay(bestAudio?.AudioCodec, origExt),
+                EstimatedBytes: bestAudio?.FileSizeBytes,
+                IsLosslessFromLossySource: false,
+                IsOriginalPreserved: true,
+                SourceAudioCodec: bestAudio?.AudioCodec,
+                SourceAudioBitrateKbps: bestAudio?.AudioBitrateKbps);
+        }
+
+        // yt-dlp --audio-format aac / alac writes an .m4a container (P2-07 / v2.2)
+        var ext = GetExtensionForAudioFormat(targetFormat);
+
         var nativeMatch =
+            !hasCustomAudioParams &&
             bitrate == AudioBitrate.Original &&
             ((targetFormat == AudioFormat.M4a && (sourceExt == "m4a" || sourceCodec.Contains("mp4a"))) ||
              (targetFormat == AudioFormat.Opus && (sourceExt == "opus" || sourceCodec.Contains("opus"))) ||
              (targetFormat == AudioFormat.Mp3 && (sourceExt == "mp3" || sourceCodec.Contains("mp3"))) ||
              (targetFormat == AudioFormat.Aac && sourceCodec.Contains("aac")) ||
              (targetFormat == AudioFormat.Flac && sourceCodec.Contains("flac")) ||
-             (targetFormat == AudioFormat.Ogg && sourceCodec.Contains("vorbis")));
+             (targetFormat == AudioFormat.Ogg && sourceCodec.Contains("vorbis")) ||
+             (targetFormat == AudioFormat.Alac && sourceCodec.Contains("alac")) ||
+             (targetFormat == AudioFormat.Aiff && sourceExt is "aiff" or "aif") ||
+             (targetFormat == AudioFormat.Wma && (sourceExt == "wma" || sourceCodec.Contains("wma"))) ||
+             (targetFormat == AudioFormat.Wav && (sourceExt == "wav" || sourceCodec.StartsWith("pcm_", StringComparison.Ordinal))));
 
-        var bitrateLabel = bitrate == AudioBitrate.Original
-            ? (bestAudio?.AudioBitrateKbps > 0 ? $"Original (~{(int)Math.Round(bestAudio.AudioBitrateKbps.Value)} kbps)" : "Original")
-            : $"{(int)bitrate} kbps";
+        var isLosslessTarget = IsLosslessAudioFormat(targetFormat);
+        var isLosslessFromLossy = isLosslessTarget &&
+                                  ((bestAudio is not null && IsLossyAudioCodec(sourceCodec)) ||
+                                   (string.IsNullOrEmpty(sourceCodec) && sourceExt is "mp3" or "m4a" or "aac" or "opus" or "ogg" or "webm" or "mp4" or "wma"));
 
-        var selector = string.IsNullOrEmpty(langFilter)
-            ? "bestaudio/best"
-            : $"bestaudio{langFilter}/bestaudio/best";
+        string bitrateLabel;
+        if (isLosslessTarget)
+        {
+            bitrateLabel = "Lossless";
+        }
+        else if (audioVbrQuality.HasValue && SupportsAudioVbr(targetFormat))
+        {
+            bitrateLabel = $"VBR V{Math.Clamp(audioVbrQuality.Value, 0, 9)}";
+        }
+        else if (bitrate == AudioBitrate.Original)
+        {
+            bitrateLabel = bestAudio?.AudioBitrateKbps > 0
+                ? $"Original (~{(int)Math.Round(bestAudio.AudioBitrateKbps.Value)} kbps)"
+                : "Original";
+        }
+        else
+        {
+            bitrateLabel = $"{(int)bitrate} kbps";
+        }
 
         return new ConversionAssessment(
             RequiresReencode: !nativeMatch,
@@ -280,7 +418,11 @@ public static class FormatSelectionEngine
             FormatSelector: selector,
             EffectiveQualityLabel: bitrateLabel,
             EffectiveCodecLabel: targetFormat.ToString().ToUpperInvariant(),
-            EstimatedBytes: bestAudio?.FileSizeBytes);
+            EstimatedBytes: bestAudio?.FileSizeBytes,
+            IsLosslessFromLossySource: isLosslessFromLossy,
+            IsOriginalPreserved: false,
+            SourceAudioCodec: bestAudio?.AudioCodec,
+            SourceAudioBitrateKbps: bestAudio?.AudioBitrateKbps);
     }
 
     private static ConversionAssessment EvaluateQuickMp4(

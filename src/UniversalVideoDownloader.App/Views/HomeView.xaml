@@ -87,8 +87,12 @@
                             </Button>
                         </Grid>
 
-                        <!-- Sub-action row inside Hero Card: Ctrl+V hint + Discreet Category Hint (Auto/Video/Audio/Image) + Batch toggle -->
-                        <Grid Margin="0,15,0,0">
+                        <!-- Sub-action row inside Hero Card: Ctrl+V hint + Discreet Category Hint (Auto/Video/Audio/Image) + RSS/Batch toggles -->
+                        <Grid x:Name="HeroSubActionGrid" Margin="0,15,0,0">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
@@ -96,8 +100,8 @@
                             </Grid.ColumnDefinitions>
 
                             <!-- Raycast/Linear-style Ctrl + V keycap hint (clickable to paste) -->
-                            <Button Grid.Column="0" Style="{StaticResource GhostButton}" HorizontalAlignment="Left"
-                                    Padding="4,3" MinHeight="28" Margin="0,0,10,0"
+                            <Button Grid.Row="0" Grid.Column="0" Style="{StaticResource GhostButton}" HorizontalAlignment="Left"
+                                    Padding="4,3" MinHeight="28" Margin="0,0,8,0"
                                     Command="{Binding PasteAndOptionallyAnalyzeCommand}"
                                     ToolTip="{DynamicResource Home_CtrlVTooltip}"
                                     AutomationProperties.Name="{DynamicResource Home_Paste}">
@@ -122,61 +126,88 @@
                                 </StackPanel>
                             </Button>
 
-                            <!-- Discreet Auto | Video | Audio | Image intention selector (v2.1) -->
-                            <Border Grid.Column="1" HorizontalAlignment="Center" VerticalAlignment="Center"
+                            <!-- Discreet Auto | Video | Audio | Image intention selector (v2.1, wraps cleanly on narrow Snap layouts) -->
+                            <Border x:Name="CategoryHintBorder" Grid.Row="0" Grid.Column="1" HorizontalAlignment="Center" VerticalAlignment="Center"
                                     Background="{DynamicResource InputFillBrush}" CornerRadius="7" Padding="2.5"
                                     ToolTip="{DynamicResource Home_CategoryHintTooltip}">
                                 <StackPanel Orientation="Horizontal">
                                     <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="UrlCategoryHint"
-                                                 Padding="10,4" FontSize="11.5"
+                                                 Padding="9,4" FontSize="11.5"
                                                  IsChecked="{Binding IsHintAuto, Mode=OneWay}"
                                                  Command="{Binding SetCategoryHintCommand}" CommandParameter="Auto"
                                                  Content="{DynamicResource Category_Auto}" />
                                     <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="UrlCategoryHint"
-                                                 Padding="10,4" FontSize="11.5"
+                                                 Padding="9,4" FontSize="11.5"
                                                  IsChecked="{Binding IsHintVideo, Mode=OneWay}"
                                                  Command="{Binding SetCategoryHintCommand}" CommandParameter="Video"
                                                  Content="{DynamicResource Category_Video}" />
                                     <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="UrlCategoryHint"
-                                                 Padding="10,4" FontSize="11.5"
+                                                 Padding="9,4" FontSize="11.5"
                                                  IsChecked="{Binding IsHintAudio, Mode=OneWay}"
                                                  Command="{Binding SetCategoryHintCommand}" CommandParameter="Audio"
                                                  Content="{DynamicResource Category_Audio}" />
                                     <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="UrlCategoryHint"
-                                                 Padding="10,4" FontSize="11.5"
+                                                 Padding="9,4" FontSize="11.5"
                                                  IsChecked="{Binding IsHintImage, Mode=OneWay}"
                                                  Command="{Binding SetCategoryHintCommand}" CommandParameter="Image"
                                                  Content="{DynamicResource Category_Image}" />
                                 </StackPanel>
                             </Border>
 
-                            <!-- Tactile Secondary Button for Multiple Links (Batch mode) -->
-                            <Button Grid.Column="2" HorizontalAlignment="Right" Margin="10,0,0,0"
-                                    Padding="11,5" MinHeight="30"
-                                    Command="{Binding ToggleBatchPanelCommand}"
-                                    ToolTip="{DynamicResource Home_BatchTooltip}"
-                                    AutomationProperties.Name="{DynamicResource Home_BatchToggle}">
-                                <Button.Style>
-                                    <Style TargetType="Button" BasedOn="{StaticResource SecondaryButton}">
-                                        <Setter Property="FontSize" Value="12" />
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding IsBatchPanelOpen}" Value="True">
-                                                <Setter Property="Background" Value="{DynamicResource AccentSubtleBrush}" />
-                                                <Setter Property="BorderBrush" Value="{DynamicResource AccentSubtleBorderBrush}" />
-                                                <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </Button.Style>
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <TextBlock Text="&#xE710;" Style="{StaticResource GlyphIcon}" FontSize="11"
-                                               Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                                               Margin="0,0,7,0" />
-                                    <TextBlock Text="{DynamicResource Home_BatchToggle}" FontSize="12" FontWeight="Medium"
-                                               Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                                               VerticalAlignment="Center" />
-                                </StackPanel>
-                            </Button>
+                            <!-- Tactile Secondary Buttons: RSS Podcasts & Multiple Links (Batch mode) -->
+                            <StackPanel Grid.Row="0" Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="8,0,0,0">
+                                <Button Padding="10,5" MinHeight="30" Margin="0,0,6,0"
+                                        Command="{Binding TogglePodcastsPanelCommand}"
+                                        ToolTip="{DynamicResource Rss_PodcastsTooltip}"
+                                        AutomationProperties.Name="{DynamicResource Rss_PodcastsToggle}">
+                                    <Button.Style>
+                                        <Style TargetType="Button" BasedOn="{StaticResource SecondaryButton}">
+                                            <Setter Property="FontSize" Value="12" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsPodcastsPanelOpen}" Value="True">
+                                                    <Setter Property="Background" Value="{DynamicResource AccentSubtleBrush}" />
+                                                    <Setter Property="BorderBrush" Value="{DynamicResource AccentSubtleBorderBrush}" />
+                                                    <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Button.Style>
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock Text="&#xE720;" Style="{StaticResource GlyphIcon}" FontSize="11"
+                                                   Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                                   Margin="0,0,6,0" />
+                                        <TextBlock Text="{DynamicResource Rss_PodcastsToggle}" FontSize="12" FontWeight="Medium"
+                                                   Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                                   VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+
+                                <Button Padding="11,5" MinHeight="30"
+                                        Command="{Binding ToggleBatchPanelCommand}"
+                                        ToolTip="{DynamicResource Home_BatchTooltip}"
+                                        AutomationProperties.Name="{DynamicResource Home_BatchToggle}">
+                                    <Button.Style>
+                                        <Style TargetType="Button" BasedOn="{StaticResource SecondaryButton}">
+                                            <Setter Property="FontSize" Value="12" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsBatchPanelOpen}" Value="True">
+                                                    <Setter Property="Background" Value="{DynamicResource AccentSubtleBrush}" />
+                                                    <Setter Property="BorderBrush" Value="{DynamicResource AccentSubtleBorderBrush}" />
+                                                    <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Button.Style>
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock Text="&#xE710;" Style="{StaticResource GlyphIcon}" FontSize="11"
+                                                   Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                                   Margin="0,0,7,0" />
+                                        <TextBlock Text="{DynamicResource Home_BatchToggle}" FontSize="12" FontWeight="Medium"
+                                                   Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                                   VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                            </StackPanel>
                         </Grid>
                     </StackPanel>
                 </Border>
@@ -246,6 +277,74 @@
                                    Foreground="{DynamicResource TextSecondaryBrush}" />
                     </Button>
                 </WrapPanel>
+
+                <!-- Expandable RSS Podcasts Subscriptions Panel (v2.2) -->
+                <Border Style="{StaticResource SurfacePanel}" Padding="16" Margin="0,16,0,0"
+                        Visibility="{Binding IsPodcastsPanelOpen, Converter={StaticResource BoolToVis}}">
+                    <StackPanel>
+                        <Grid Margin="0,0,0,10">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="&#xE720;" Style="{StaticResource GlyphIcon}" FontSize="14"
+                                           Foreground="{DynamicResource AccentBrush}" Margin="0,0,8,0" />
+                                <TextBlock Text="{DynamicResource Rss_PodcastsToggle}" Style="{StaticResource SectionHeadingText}" VerticalAlignment="Center" />
+                            </StackPanel>
+                            <Button Style="{StaticResource SecondaryButton}" HorizontalAlignment="Right" Padding="10,4" MinHeight="28" FontSize="11.5"
+                                    Command="{Binding CheckAllPodcastsCommand}"
+                                    Visibility="{Binding HasSubscribedPodcasts, Converter={StaticResource BoolToVis}}"
+                                    IsEnabled="{Binding IsCheckingPodcasts, Converter={StaticResource InverseBool}}"
+                                    Content="{DynamicResource Rss_CheckAll}" />
+                        </Grid>
+
+                        <TextBlock Text="{DynamicResource Rss_EmptyList}" Style="{StaticResource SecondaryText}" TextWrapping="Wrap"
+                                   Visibility="{Binding HasSubscribedPodcasts, Converter={StaticResource InverseBoolToVis}}" />
+
+                        <ItemsControl ItemsSource="{Binding SubscribedPodcasts}"
+                                      Visibility="{Binding HasSubscribedPodcasts, Converter={StaticResource BoolToVis}}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Background="{DynamicResource InputFillBrush}"
+                                            BorderBrush="{DynamicResource HairlineBorderBrush}" BorderThickness="1"
+                                            CornerRadius="8" Padding="12,9" Margin="0,0,0,8">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
+                                                <TextBlock Text="{Binding Title}" FontSize="13" FontWeight="SemiBold"
+                                                           Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Text="{Binding MetaLine}" Style="{StaticResource CaptionText}" Margin="0,2,0,0"
+                                                           TextTrimming="CharacterEllipsis" />
+                                            </StackPanel>
+                                            <WrapPanel Grid.Column="1" VerticalAlignment="Center">
+                                                <CheckBox IsChecked="{Binding AutoCheckEnabled, Mode=TwoWay}"
+                                                          Command="{Binding DataContext.TogglePodcastAutoCheckCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                          CommandParameter="{Binding}"
+                                                          Content="{DynamicResource Rss_AutoCheck}"
+                                                          FontSize="11.5" VerticalAlignment="Center" Margin="0,0,10,0" />
+                                                <Button Style="{StaticResource SecondaryButton}" Padding="8,4" MinHeight="26" FontSize="11.5" Margin="0,0,6,0"
+                                                        Command="{Binding DataContext.OpenSubscribedPodcastCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                        CommandParameter="{Binding}"
+                                                        Content="{DynamicResource Rss_OpenFeed}" />
+                                                <Button Style="{StaticResource GhostButton}" Padding="8,4" MinHeight="26" FontSize="11.5" Margin="0,0,4,0"
+                                                        Command="{Binding DataContext.CheckSubscribedPodcastCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                        CommandParameter="{Binding}"
+                                                        IsEnabled="{Binding IsChecking, Converter={StaticResource InverseBool}}"
+                                                        Content="{DynamicResource Rss_CheckNow}" />
+                                                <Button Style="{StaticResource DangerGhostButton}" Padding="7,4" MinHeight="26"
+                                                        Command="{Binding DataContext.UnsubscribePodcastCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                        CommandParameter="{Binding}"
+                                                        ToolTip="{DynamicResource Rss_Unfollow}">
+                                                    <TextBlock Text="&#xE74D;" Style="{StaticResource GlyphIcon}" FontSize="12" />
+                                                </Button>
+                                            </WrapPanel>
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </Border>
 
                 <!-- Expandable Batch Links Panel -->
                 <Border Style="{StaticResource SurfacePanel}" Padding="16" Margin="0,16,0,0"
@@ -453,6 +552,20 @@
                                         <TextBlock Text="{Binding PreviewPlatform}" FontSize="11" FontWeight="SemiBold"
                                                    Foreground="{DynamicResource AccentBrush}" />
                                     </Border>
+                                    <Border Padding="7,2" CornerRadius="4" Margin="0,0,8,4"
+                                            Background="{DynamicResource SuccessBgBrush}"
+                                            Visibility="{Binding IsAlbumResult, Converter={StaticResource BoolToVis}}">
+                                        <TextBlock Text="{Binding AlbumBadgeText}" FontSize="11" FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource SuccessBrush}" />
+                                    </Border>
+                                    <Button Style="{StaticResource SecondaryButton}" Padding="9,2" MinHeight="24" FontSize="11" Margin="0,0,8,4"
+                                            Visibility="{Binding IsRssFeedResult, Converter={StaticResource BoolToVis}}"
+                                            Command="{Binding ToggleFollowCurrentPodcastCommand}">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="&#xE720;" Style="{StaticResource GlyphIcon}" FontSize="10.5" Margin="0,0,5,0" />
+                                            <TextBlock Text="{Binding FollowPodcastButtonText}" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </Button>
                                     <TextBlock Text="{Binding PreviewAuthor}" Style="{StaticResource SecondaryText}"
                                                VerticalAlignment="Center" Margin="0,0,12,4" />
                                     <TextBlock Style="{StaticResource CaptionText}" VerticalAlignment="Center" Margin="0,0,12,4">
@@ -467,6 +580,68 @@
                                 </WrapPanel>
                             </StackPanel>
                         </Grid>
+
+                        <!-- Discreet Pre-Download Audio Preview Player (v2.2: Podcasts RSS, SoundCloud/Bandcamp, Direct Audio) -->
+                        <Border Margin="0,12,0,0" Padding="10,7" CornerRadius="8"
+                                Background="{DynamicResource InputFillBrush}"
+                                BorderBrush="{DynamicResource HairlineBorderBrush}" BorderThickness="1"
+                                Visibility="{Binding CanPlayAudioPreview, Converter={StaticResource BoolToVis}}">
+                            <StackPanel>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Button Grid.Column="0" Style="{StaticResource SecondaryButton}" Padding="10,4" MinHeight="28" Margin="0,0,8,0"
+                                            Command="{Binding ToggleAudioPreviewCommand}">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock FontSize="11" Margin="0,0,6,0">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock" BasedOn="{StaticResource GlyphIcon}">
+                                                        <Setter Property="Text" Value="&#xE768;" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsAudioPreviewPlaying}" Value="True">
+                                                                <Setter Property="Text" Value="&#xE769;" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                            <TextBlock FontSize="11.5" FontWeight="Medium" VerticalAlignment="Center">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Text" Value="{DynamicResource Audio_PreviewListen}" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsAudioPreviewPlaying}" Value="True">
+                                                                <Setter Property="Text" Value="{DynamicResource Audio_PreviewPause}" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                        </StackPanel>
+                                    </Button>
+                                    <TextBlock Grid.Column="1" Text="{Binding PreviewAudioTitle}" Style="{StaticResource CaptionText}"
+                                               MaxWidth="180" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="0,0,10,0" />
+                                    <Slider x:Name="AudioPreviewSlider" Grid.Column="2" VerticalAlignment="Center"
+                                            Minimum="0" Maximum="{Binding AudioPreviewDurationSeconds}"
+                                            Value="{Binding AudioPreviewPositionSeconds, Mode=TwoWay}"
+                                            PreviewMouseLeftButtonUp="AudioPreviewSlider_OnPreviewMouseLeftButtonUp" />
+                                    <TextBlock Grid.Column="3" Text="{Binding AudioPreviewTimeText}" Style="{StaticResource CaptionText}"
+                                               VerticalAlignment="Center" Margin="10,0,6,0" />
+                                    <Button Grid.Column="4" Style="{StaticResource GhostButton}" Padding="6,3" MinHeight="26"
+                                            Command="{Binding StopAudioPreviewCommand}"
+                                            ToolTip="{DynamicResource Audio_PreviewStop}">
+                                        <TextBlock Text="&#xE71A;" Style="{StaticResource GlyphIcon}" FontSize="10.5" />
+                                    </Button>
+                                </Grid>
+                                <TextBlock Text="{Binding AudioPreviewError}" FontSize="11" Foreground="{DynamicResource ErrorBrush}" Margin="2,4,0,0"
+                                           Visibility="{Binding AudioPreviewError, Converter={StaticResource StringToVis}}" />
+                            </StackPanel>
+                        </Border>
 
                         <!-- v2.0 Duplicate Detection Banner (SQLite History) -->
                         <Border Margin="0,12,0,0" Padding="11,8" CornerRadius="8"
@@ -682,24 +857,32 @@
                                             <Grid Margin="0,2">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="Auto" />
                                                     <ColumnDefinition Width="*" />
                                                     <ColumnDefinition Width="Auto" />
                                                     <ColumnDefinition Width="Auto" />
                                                     <ColumnDefinition Width="Auto" />
                                                 </Grid.ColumnDefinitions>
                                                 <CheckBox Grid.Column="0" IsChecked="{Binding IsSelected}" VerticalAlignment="Center" />
-                                                <TextBlock Grid.Column="1" Text="{Binding Title}" TextTrimming="CharacterEllipsis"
+                                                <Button Grid.Column="1" Style="{StaticResource GhostButton}" Padding="5,2" MinHeight="22" Margin="4,0,2,0"
+                                                        Visibility="{Binding HasPreviewAudio, Converter={StaticResource BoolToVis}}"
+                                                        Command="{Binding DataContext.PlayCollectionItemPreviewCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                        CommandParameter="{Binding}"
+                                                        ToolTip="{DynamicResource Audio_PreviewListen}">
+                                                    <TextBlock Text="&#xE768;" Style="{StaticResource GlyphIcon}" FontSize="10" />
+                                                </Button>
+                                                <TextBlock Grid.Column="2" Text="{Binding DisplayTitle}" TextTrimming="CharacterEllipsis"
                                                            Foreground="{DynamicResource TextPrimaryBrush}"
                                                            VerticalAlignment="Center" Margin="6,0,10,0" FontSize="12.5" />
-                                                <Border Grid.Column="2" Padding="6,1" CornerRadius="3" Background="{DynamicResource SuccessBgBrush}" Margin="0,0,6,0"
+                                                <Border Grid.Column="3" Padding="6,1" CornerRadius="3" Background="{DynamicResource SuccessBgBrush}" Margin="0,0,6,0"
                                                         Visibility="{Binding IsAlreadyDownloaded, Converter={StaticResource BoolToVis}}">
                                                     <TextBlock Text="{Binding AlreadyDownloadedText}" FontSize="10.5" FontWeight="SemiBold"
                                                                Foreground="{DynamicResource SuccessBrush}" />
                                                 </Border>
-                                                <Border Grid.Column="3" Padding="5,1" CornerRadius="3" Background="{DynamicResource BadgeNeutralBgBrush}" Margin="0,0,8,0">
+                                                <Border Grid.Column="4" Padding="5,1" CornerRadius="3" Background="{DynamicResource BadgeNeutralBgBrush}" Margin="0,0,8,0">
                                                     <TextBlock Text="{Binding KindBadge}" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}" />
                                                 </Border>
-                                                <TextBlock Grid.Column="4" Text="{Binding DurationText}" Style="{StaticResource CaptionText}" VerticalAlignment="Center" />
+                                                <TextBlock Grid.Column="5" Text="{Binding DurationText}" Style="{StaticResource CaptionText}" VerticalAlignment="Center" />
                                             </Grid>
                                         </DataTemplate>
                                     </ListBox.ItemTemplate>
@@ -896,28 +1079,100 @@
                                            Text="MP4 · H.264 + AAC · Fast-start" />
                             </Border>
 
-                            <StackPanel Grid.Column="0" Margin="0,0,10,0"
+                            <!-- Audio Mode Controls (v2.2: Original Quality + 10 Formats + Advanced Params) -->
+                            <StackPanel Grid.Column="0" Grid.ColumnSpan="3"
                                         Visibility="{Binding IsAudioMode, Converter={StaticResource BoolToVis}}">
-                                <TextBlock Text="{DynamicResource Preview_Format}" Style="{StaticResource CaptionText}" Margin="0,0,0,5" />
-                                <ComboBox ItemsSource="{Binding AudioFormats}" SelectedItem="{Binding SelectedAudioFormat}">
-                                    <ComboBox.ItemTemplate>
-                                        <DataTemplate>
-                                            <TextBlock Text="{Binding Converter={StaticResource EnumLabel}}" />
-                                        </DataTemplate>
-                                    </ComboBox.ItemTemplate>
-                                </ComboBox>
-                            </StackPanel>
+                                <WrapPanel VerticalAlignment="Bottom">
+                                    <CheckBox IsChecked="{Binding PreserveOriginalAudioQuality}" VerticalAlignment="Center" Margin="0,0,16,8"
+                                              Content="{DynamicResource Audio_PreserveOriginal}"
+                                              ToolTip="{DynamicResource Audio_PreserveOriginalDesc}" />
 
-                            <StackPanel Grid.Column="1" Margin="0,0,10,0"
-                                        Visibility="{Binding IsAudioMode, Converter={StaticResource BoolToVis}}">
-                                <TextBlock Text="{DynamicResource Preview_AudioQuality}" Style="{StaticResource CaptionText}" Margin="0,0,0,5" />
-                                <ComboBox ItemsSource="{Binding AudioBitrates}" SelectedItem="{Binding SelectedAudioBitrate}">
-                                    <ComboBox.ItemTemplate>
-                                        <DataTemplate>
-                                            <TextBlock Text="{Binding Converter={StaticResource EnumLabel}}" />
-                                        </DataTemplate>
-                                    </ComboBox.ItemTemplate>
-                                </ComboBox>
+                                    <StackPanel Width="148" Margin="0,0,10,8"
+                                                Visibility="{Binding ShowAudioTargetFormatPickers, Converter={StaticResource BoolToVis}}">
+                                        <TextBlock Text="{DynamicResource Preview_Format}" Style="{StaticResource CaptionText}" Margin="0,0,0,5" />
+                                        <ComboBox ItemsSource="{Binding AudioFormats}" SelectedItem="{Binding SelectedAudioFormat}">
+                                            <ComboBox.ItemTemplate>
+                                                <DataTemplate>
+                                                    <TextBlock Text="{Binding Converter={StaticResource EnumLabel}}" />
+                                                </DataTemplate>
+                                            </ComboBox.ItemTemplate>
+                                        </ComboBox>
+                                    </StackPanel>
+
+                                    <StackPanel Width="140" Margin="0,0,10,8"
+                                                Visibility="{Binding ShowAudioBitratePicker, Converter={StaticResource BoolToVis}}">
+                                        <TextBlock Text="{DynamicResource Preview_AudioQuality}" Style="{StaticResource CaptionText}" Margin="0,0,0,5" />
+                                        <ComboBox ItemsSource="{Binding AudioBitrates}" SelectedItem="{Binding SelectedAudioBitrate}">
+                                            <ComboBox.ItemTemplate>
+                                                <DataTemplate>
+                                                    <TextBlock Text="{Binding Converter={StaticResource EnumLabel}}" />
+                                                </DataTemplate>
+                                            </ComboBox.ItemTemplate>
+                                        </ComboBox>
+                                    </StackPanel>
+
+                                    <Button Style="{StaticResource GhostButton}" Padding="9,5" MinHeight="32" Margin="0,0,0,8" VerticalAlignment="Bottom"
+                                            Command="{Binding ToggleAdvancedAudioParamsCommand}">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="&#xE713;" Style="{StaticResource GlyphIcon}" FontSize="11.5" Margin="0,0,6,0" />
+                                            <TextBlock Text="{DynamicResource Audio_AdvancedParams}" FontSize="12" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </Button>
+                                </WrapPanel>
+
+                                <!-- Collapsible Advanced Audio Params (VBR, Channels, Sample Rate, LUFS Normalization, Lyrics) -->
+                                <Border Margin="0,4,0,6" Padding="12,10" CornerRadius="8"
+                                        Background="{DynamicResource InputFillBrush}"
+                                        BorderBrush="{DynamicResource HairlineBorderBrush}" BorderThickness="1"
+                                        Visibility="{Binding ShowAdvancedAudioParams, Converter={StaticResource BoolToVis}}">
+                                    <StackPanel>
+                                        <WrapPanel VerticalAlignment="Bottom">
+                                            <StackPanel Width="156" Margin="0,0,12,8"
+                                                        Visibility="{Binding ShowAudioVbrPicker, Converter={StaticResource BoolToVis}}">
+                                                <TextBlock Text="{DynamicResource Audio_VbrQuality}" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                                                <ComboBox ItemsSource="{Binding AudioVbrOptions}" SelectedValue="{Binding SelectedAudioVbrKey}"
+                                                          SelectedValuePath="Value" DisplayMemberPath="Label" />
+                                            </StackPanel>
+                                            <StackPanel Width="134" Margin="0,0,12,8"
+                                                        Visibility="{Binding ShowAudioTargetFormatPickers, Converter={StaticResource BoolToVis}}">
+                                                <TextBlock Text="{DynamicResource Audio_SampleRate}" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                                                <ComboBox ItemsSource="{Binding AudioSampleRateOptions}" SelectedValue="{Binding SelectedAudioSampleRateKey}"
+                                                          SelectedValuePath="Value" DisplayMemberPath="Label" />
+                                            </StackPanel>
+                                            <StackPanel Width="138" Margin="0,0,12,8"
+                                                        Visibility="{Binding ShowAudioTargetFormatPickers, Converter={StaticResource BoolToVis}}">
+                                                <TextBlock Text="{DynamicResource Audio_Channels}" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                                                <ComboBox ItemsSource="{Binding AudioChannelOptions}" SelectedValue="{Binding SelectedAudioChannelsKey}"
+                                                          SelectedValuePath="Value" DisplayMemberPath="Label" />
+                                            </StackPanel>
+                                            <StackPanel Width="220" Margin="0,0,12,8"
+                                                        Visibility="{Binding ShowAudioLoudnessTarget, Converter={StaticResource BoolToVis}}">
+                                                <TextBlock Text="{DynamicResource Audio_LoudnessTarget}" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                                                <ComboBox ItemsSource="{Binding LoudnessTargetOptions}" SelectedValue="{Binding SelectedLoudnessTargetKey}"
+                                                          SelectedValuePath="Value" DisplayMemberPath="Label" />
+                                            </StackPanel>
+                                        </WrapPanel>
+                                        <WrapPanel Margin="0,2,0,0">
+                                            <CheckBox IsChecked="{Binding NormalizeDownloadedAudio}" Margin="0,0,16,4"
+                                                      Content="{DynamicResource Audio_NormalizeAfterDownload}" />
+                                            <CheckBox IsChecked="{Binding SaveLyricsWhenAvailable}" Margin="0,0,16,4"
+                                                      Content="{DynamicResource Audio_SaveLyrics}" />
+                                            <CheckBox IsChecked="{Binding OrganizeByAlbum}" Margin="0,0,0,4"
+                                                      Content="{DynamicResource Image_OrganizeByAlbum}" />
+                                        </WrapPanel>
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- Discreet False-Lossless Informative Warning -->
+                                <Border Margin="0,2,0,4" Padding="10,7" CornerRadius="6"
+                                        Background="{DynamicResource WarningBgBrush}"
+                                        Visibility="{Binding ShowLosslessFromLossyWarning, Converter={StaticResource BoolToVis}}">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="&#xE7BA;" Style="{StaticResource GlyphIcon}" FontSize="12"
+                                                   Foreground="{DynamicResource WarningBrush}" Margin="0,0,8,0" />
+                                        <TextBlock Text="{Binding LosslessFromLossyWarningText}" FontSize="12" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </Border>
                             </StackPanel>
                         </Grid>
 

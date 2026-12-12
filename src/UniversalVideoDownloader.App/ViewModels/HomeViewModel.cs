@@ -1,6 +1,9 @@
 using System.Collections.ObjectModel;
+using System.Globalization;
 using System.IO;
 using System.Windows;
+using System.Windows.Media;
+using System.Windows.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using UniversalVideoDownloader.App.Services;
@@ -113,6 +116,11 @@ public sealed partial class SelectableMediaItemViewModel : ObservableObject
         _ => Model.MaxHeight > 0 ? $"{Model.MaxHeight}p" : FormatBadge
     };
     public string? ThumbnailPath => Model.LocalThumbnailPath;
+    public bool HasPreviewAudio => !string.IsNullOrWhiteSpace(Model.PreviewAudioUrl);
+    public string TrackPrefix => Model.TrackNumber is > 0 ? $"{Model.TrackNumber.Value:D2} · " : string.Empty;
+    public string DisplayTitle => Model.TrackNumber is > 0 && Model.MediaKind == MediaKind.Audio
+        ? $"{Model.TrackNumber.Value:D2} — {Model.Title}"
+        : Model.Title;
 
     public SelectableMediaItemViewModel(MediaItemInfo model)
     {
@@ -137,16 +145,54 @@ public sealed partial class SelectableMediaItemViewModel : ObservableObject
     private void ToggleSelect() => IsSelected = !IsSelected;
 }
 
+public sealed partial class RssFeedSubscriptionViewModel : ObservableObject
+{
+    public RssFeedSubscription Model { get; }
+    public string Id => Model.Id;
+    public string FeedUrl => Model.FeedUrl;
+    public string Title => Model.Title;
+    public string Author => Model.Author;
+    public string? ArtworkUrl => Model.ArtworkUrl;
+
+    [ObservableProperty] private bool _autoCheckEnabled;
+    [ObservableProperty] private string _lastCheckedText = string.Empty;
+    [ObservableProperty] private int _episodeCount;
+    [ObservableProperty] private int _downloadedCount;
+    [ObservableProperty] private bool _isChecking;
+
+    public string MetaLine => $"{Author} · {LastCheckedText}";
+
+    public RssFeedSubscriptionViewModel(RssFeedSubscription model)
+    {
+        Model = model;
+        _autoCheckEnabled = model.AutoCheckEnabled;
+        RefreshLabels();
+    }
+
+    public void RefreshLabels()
+    {
+        var loc = LocalizationService.Instance;
+        LastCheckedText = Model.LastCheckedUtc.HasValue
+            ? loc.Format("Rss_LastChecked", Model.LastCheckedUtc.Value.ToLocalTime().ToString("dd/MM HH:mm"))
+            : loc["Rss_NeverChecked"];
+        OnPropertyChanged(nameof(MetaLine));
+    }
+}
+
 public sealed partial class HomeViewModel : ObservableObject
 {
     private readonly IMediaAnalysisService _analysisService;
     private readonly IDownloadManager _downloadManager;
     private readonly IHistoryRepository _historyRepo;
     private readonly IDependencyManager _dependencyManager;
+    private readonly IRssSubscriptionService _rssService;
     private readonly ISettingsService _settingsService;
     private readonly ShellService _shell;
     private readonly IDiagnosticsLogger _logger;
     private CancellationTokenSource? _analysisCts;
+    private MediaPlayer? _audioPreviewPlayer;
+    private DispatcherTimer? _audioPreviewTimer;
+    private string? _loadedPreviewUrl;
     private DateTime _lastRecentRefreshUtc = DateTime.MinValue;
     private DateTime _lastPlatformsToggleUtc = DateTime.MinValue;
     private string _lastAnalyzedUrl = string.Empty;
@@ -232,6 +278,40 @@ public sealed partial class HomeViewModel : ObservableObject
     [ObservableProperty] private string _galleryDlInstallStatusText = string.Empty;
     private string _errorResourceKey = string.Empty;
 
+    // v2.2 Audio, Albums, Lyrics, Audio Preview & RSS Podcasts
+    [ObservableProperty] private bool _preserveOriginalAudioQuality = true;
+    [ObservableProperty] private bool _showAdvancedAudioParams;
+    [ObservableProperty] private string _selectedAudioSampleRateKey = "0";
+    [ObservableProperty] private string _selectedAudioChannelsKey = "0";
+    [ObservableProperty] private string _selectedAudioVbrKey = "off";
+    [ObservableProperty] private bool _normalizeDownloadedAudio;
+    [ObservableProperty] private string _selectedLoudnessTargetKey = "-14";
+    [ObservableProperty] private bool _saveLyricsWhenAvailable;
+    [ObservableProperty] private bool _showLosslessFromLossyWarning;
+    [ObservableProperty] private string _losslessFromLossyWarningText = string.Empty;
+    [ObservableProperty] private bool _isAlbumResult;
+    [ObservableProperty] private string _albumBadgeText = string.Empty;
+
+    // Pre-download Audio Preview state
+    [ObservableProperty] private string? _previewAudioUrl;
+    [ObservableProperty] private string _previewAudioTitle = string.Empty;
+    [ObservableProperty] private bool _isAudioPreviewPlaying;
+    [ObservableProperty] private double _audioPreviewPositionSeconds;
+    [ObservableProperty] private double _audioPreviewDurationSeconds;
+    [ObservableProperty] private string _audioPreviewError = string.Empty;
+
+    // RSS Podcast Subscriptions state
+    [ObservableProperty] private bool _isPodcastsPanelOpen;
+    [ObservableProperty] private bool _isCheckingPodcasts;
+    [ObservableProperty] private bool _isRssFeedResult;
+    [ObservableProperty] private bool _isCurrentRssSubscribed;
+    [ObservableProperty] private string? _currentRssFeedId;
+    public ObservableCollection<RssFeedSubscriptionViewModel> SubscribedPodcasts { get; } = [];
+    public ObservableCollection<FilterOption> AudioSampleRateOptions { get; } = [];
+    public ObservableCollection<FilterOption> AudioChannelOptions { get; } = [];
+    public ObservableCollection<FilterOption> AudioVbrOptions { get; } = [];
+    public ObservableCollection<FilterOption> LoudnessTargetOptions { get; } = [];
+
     // v2.0.5 Recent & Favorite Folders
     public ObservableCollection<string> RecentOutputDirectories { get; } = [];
     public ObservableCollection<string> FavoriteOutputDirectories { get; } = [];
@@ -307,7 +387,17 @@ public sealed partial class HomeViewModel : ObservableObject
     public bool ShowAudioTrackSelector => HasMultipleAudioTracks && !IsImageMode;
     public bool ShowSubtitlesCheckbox => !IsImageMode && !IsAudioMode;
     public bool ShowEmbedSubtitlesCheckbox => ShowSubtitlesCheckbox && DownloadSubtitles;
-    public bool ShowEmbedAudioCoverArtCheckbox => IsAudioMode && YtDlpArgumentBuilder.SupportsEmbeddedCoverArt(SelectedAudioFormat);
+    public bool ShowEmbedAudioCoverArtCheckbox => IsAudioMode && (PreserveOriginalAudioQuality || YtDlpArgumentBuilder.SupportsEmbeddedCoverArt(SelectedAudioFormat) || SelectedAudioFormat is AudioFormat.Aiff or AudioFormat.Wma);
+    public bool ShowAudioTargetFormatPickers => IsAudioMode && !PreserveOriginalAudioQuality;
+    public bool ShowAudioBitratePicker => ShowAudioTargetFormatPickers && !FormatSelectionEngine.IsLosslessAudioFormat(SelectedAudioFormat) && SelectedAudioVbrKey == "off";
+    public bool ShowAudioVbrPicker => ShowAudioTargetFormatPickers && FormatSelectionEngine.SupportsAudioVbr(SelectedAudioFormat);
+    public bool ShowAudioLoudnessTarget => IsAudioMode && NormalizeDownloadedAudio;
+    public bool CanPlayAudioPreview => !string.IsNullOrWhiteSpace(PreviewAudioUrl);
+    public string AudioPreviewTimeText => AudioPreviewDurationSeconds > 0
+        ? $"{ByteFormatter.FormatTimestamp(AudioPreviewPositionSeconds)} / {ByteFormatter.FormatTimestamp(AudioPreviewDurationSeconds)}"
+        : ByteFormatter.FormatTimestamp(AudioPreviewPositionSeconds);
+    public bool HasSubscribedPodcasts => SubscribedPodcasts.Count > 0;
+    public string FollowPodcastButtonText => LocalizationService.Instance[IsCurrentRssSubscribed ? "Rss_FollowingPodcast" : "Rss_FollowPodcast"];
     public bool CanRecoverYtDlp => ErrorKind == DownloadErrorKind.OutdatedDependencies &&
                                    !string.Equals(_errorResourceKey, "Error_MissingGalleryDl", StringComparison.Ordinal) &&
                                    !IsRecoveringYtDlp;
@@ -342,6 +432,7 @@ public sealed partial class HomeViewModel : ObservableObject
         IDownloadManager downloadManager,
         IHistoryRepository historyRepo,
         IDependencyManager dependencyManager,
+        IRssSubscriptionService rssService,
         ISettingsService settingsService,
         ShellService shell,
         IDiagnosticsLogger logger)
@@ -350,10 +441,12 @@ public sealed partial class HomeViewModel : ObservableObject
         _downloadManager = downloadManager;
         _historyRepo = historyRepo;
         _dependencyManager = dependencyManager;
+        _rssService = rssService;
         _settingsService = settingsService;
         _shell = shell;
         _logger = logger;
 
+        RebuildAudioOptionLabels();
         SyncDefaultsFromSettings(settingsService.Current);
         settingsService.SettingsChanged += (_, s) =>
         {
@@ -365,14 +458,22 @@ public sealed partial class HomeViewModel : ObservableObject
         };
         LocalizationService.Instance.LanguageChanged += (_, _) =>
         {
+            RebuildAudioOptionLabels();
             RecalculateAssessment();
             ValidateClipInputs();
             UpdateOutputDriveFreeSpace();
             if (AnalysisResult is not null && AnalysisResult.IsCollection)
                 PreviewDuration = LocalizationService.Instance.Format("Preview_ItemsCount", AnalysisResult.Items.Count);
+            if (IsAlbumResult && AnalysisResult is not null)
+                AlbumBadgeText = LocalizationService.Instance.Format("Audio_AlbumBadge", AnalysisResult.Items.Count);
+            foreach (var pod in SubscribedPodcasts)
+                pod.RefreshLabels();
+            OnPropertyChanged(nameof(FollowPodcastButtonText));
             OnPropertyChanged(nameof(DownloadButtonText));
             _ = RefreshRecentDownloadsAsync();
         };
+
+        SubscribedPodcasts.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasSubscribedPodcasts));
 
         _downloadManager.JobAdded += (_, _) => _ = RefreshRecentDownloadsAsync();
         _downloadManager.JobCompleted += (_, _) =>
@@ -596,8 +697,53 @@ public sealed partial class HomeViewModel : ObservableObject
         OrganizeByDate = s.OrganizeByDate;
         ExportGalleryAsZip = s.ExportGalleryAsZip;
         KeepFilesAfterZip = s.KeepFilesAfterZip;
+        PreserveOriginalAudioQuality = s.AudioPreserveOriginalQuality;
+        SelectedAudioSampleRateKey = s.DefaultAudioSampleRate.ToString(CultureInfo.InvariantCulture);
+        SelectedAudioChannelsKey = s.DefaultAudioChannels.ToString(CultureInfo.InvariantCulture);
+        SelectedAudioVbrKey = s.DefaultAudioVbrQuality.HasValue
+            ? s.DefaultAudioVbrQuality.Value.ToString(CultureInfo.InvariantCulture)
+            : "off";
+        NormalizeDownloadedAudio = s.NormalizeDownloadedAudio;
+        SelectedLoudnessTargetKey = ((int)Math.Round(LocalMediaConverterService.NormalizeLoudnessTargetLufs(s.DefaultLoudnessTargetLufs))).ToString(CultureInfo.InvariantCulture);
+        SaveLyricsWhenAvailable = s.SaveLyricsWhenAvailable;
         SyncFolderShortcuts(s);
         UpdateOutputDriveFreeSpace();
+    }
+
+    private void RebuildAudioOptionLabels()
+    {
+        var loc = LocalizationService.Instance;
+        var curSr = SelectedAudioSampleRateKey;
+        var curCh = SelectedAudioChannelsKey;
+        var curVbr = SelectedAudioVbrKey;
+        var curLufs = SelectedLoudnessTargetKey;
+
+        AudioSampleRateOptions.Clear();
+        AudioSampleRateOptions.Add(new("0", loc["Audio_SampleRateOriginal"]));
+        AudioSampleRateOptions.Add(new("44100", "44.1 kHz"));
+        AudioSampleRateOptions.Add(new("48000", "48 kHz"));
+
+        AudioChannelOptions.Clear();
+        AudioChannelOptions.Add(new("0", loc["Audio_ChannelsOriginal"]));
+        AudioChannelOptions.Add(new("2", loc["Audio_ChannelsStereo"]));
+        AudioChannelOptions.Add(new("1", loc["Audio_ChannelsMono"]));
+
+        AudioVbrOptions.Clear();
+        AudioVbrOptions.Add(new("off", loc["Audio_VbrOff"]));
+        AudioVbrOptions.Add(new("0", loc["Audio_VbrBest"]));
+        AudioVbrOptions.Add(new("2", loc["Audio_VbrHigh"]));
+        AudioVbrOptions.Add(new("4", loc["Audio_VbrBalanced"]));
+        AudioVbrOptions.Add(new("6", loc["Audio_VbrCompact"]));
+
+        LoudnessTargetOptions.Clear();
+        LoudnessTargetOptions.Add(new("-14", loc["Audio_Lufs14"]));
+        LoudnessTargetOptions.Add(new("-16", loc["Audio_Lufs16"]));
+        LoudnessTargetOptions.Add(new("-23", loc["Audio_Lufs23"]));
+
+        SelectedAudioSampleRateKey = string.IsNullOrWhiteSpace(curSr) ? "0" : curSr;
+        SelectedAudioChannelsKey = string.IsNullOrWhiteSpace(curCh) ? "0" : curCh;
+        SelectedAudioVbrKey = string.IsNullOrWhiteSpace(curVbr) ? "off" : curVbr;
+        SelectedLoudnessTargetKey = string.IsNullOrWhiteSpace(curLufs) ? "-14" : curLufs;
     }
 
     private void SyncFolderShortcuts(AppSettings s)
@@ -715,6 +861,10 @@ public sealed partial class HomeViewModel : ObservableObject
         OnPropertyChanged(nameof(ShowSubtitlesCheckbox));
         OnPropertyChanged(nameof(ShowEmbedSubtitlesCheckbox));
         OnPropertyChanged(nameof(ShowEmbedAudioCoverArtCheckbox));
+        OnPropertyChanged(nameof(ShowAudioTargetFormatPickers));
+        OnPropertyChanged(nameof(ShowAudioBitratePicker));
+        OnPropertyChanged(nameof(ShowAudioVbrPicker));
+        OnPropertyChanged(nameof(ShowAudioLoudnessTarget));
         OnPropertyChanged(nameof(CanUseClip));
         RecalculateAssessment();
     }
@@ -749,11 +899,404 @@ public sealed partial class HomeViewModel : ObservableObject
     partial void OnSelectedAudioFormatChanged(AudioFormat value)
     {
         OnPropertyChanged(nameof(ShowEmbedAudioCoverArtCheckbox));
+        OnPropertyChanged(nameof(ShowAudioBitratePicker));
+        OnPropertyChanged(nameof(ShowAudioVbrPicker));
         RecalculateAssessment();
     }
     partial void OnSelectedAudioBitrateChanged(AudioBitrate value) => RecalculateAssessment();
+    partial void OnPreserveOriginalAudioQualityChanged(bool value)
+    {
+        OnPropertyChanged(nameof(ShowEmbedAudioCoverArtCheckbox));
+        OnPropertyChanged(nameof(ShowAudioTargetFormatPickers));
+        OnPropertyChanged(nameof(ShowAudioBitratePicker));
+        OnPropertyChanged(nameof(ShowAudioVbrPicker));
+        RecalculateAssessment();
+    }
+    partial void OnSelectedAudioSampleRateKeyChanged(string value) => RecalculateAssessment();
+    partial void OnSelectedAudioChannelsKeyChanged(string value) => RecalculateAssessment();
+    partial void OnSelectedAudioVbrKeyChanged(string value)
+    {
+        OnPropertyChanged(nameof(ShowAudioBitratePicker));
+        RecalculateAssessment();
+    }
+    partial void OnNormalizeDownloadedAudioChanged(bool value) => OnPropertyChanged(nameof(ShowAudioLoudnessTarget));
+    partial void OnPreviewAudioUrlChanged(string? value) => OnPropertyChanged(nameof(CanPlayAudioPreview));
+    partial void OnAudioPreviewPositionSecondsChanged(double value) => OnPropertyChanged(nameof(AudioPreviewTimeText));
+    partial void OnAudioPreviewDurationSecondsChanged(double value) => OnPropertyChanged(nameof(AudioPreviewTimeText));
+    partial void OnIsCurrentRssSubscribedChanged(bool value) => OnPropertyChanged(nameof(FollowPodcastButtonText));
     partial void OnSelectedCodecChanged(VideoCodecPreference value) => RecalculateAssessment();
     partial void OnPreferWatermarkFreeChanged(bool value) => RecalculateAssessment();
+
+    [RelayCommand]
+    private void ToggleAdvancedAudioParams() => ShowAdvancedAudioParams = !ShowAdvancedAudioParams;
+
+    [RelayCommand]
+    private async Task TogglePodcastsPanelAsync()
+    {
+        IsPodcastsPanelOpen = !IsPodcastsPanelOpen;
+        if (IsPodcastsPanelOpen)
+            await RefreshPodcastsAsync();
+    }
+
+    public async Task RefreshPodcastsAsync()
+    {
+        try
+        {
+            var feeds = await _rssService.GetSubscriptionsAsync();
+            var vms = new List<RssFeedSubscriptionViewModel>(feeds.Count);
+            foreach (var feed in feeds)
+            {
+                var eps = await _rssService.GetEpisodesAsync(feed.Id);
+                var vm = new RssFeedSubscriptionViewModel(feed)
+                {
+                    EpisodeCount = eps.Count,
+                    DownloadedCount = eps.Count(e => e.IsDownloaded)
+                };
+                vms.Add(vm);
+            }
+
+            void Apply()
+            {
+                SubscribedPodcasts.Clear();
+                foreach (var vm in vms)
+                    SubscribedPodcasts.Add(vm);
+                OnPropertyChanged(nameof(HasSubscribedPodcasts));
+            }
+
+            var disp = Application.Current?.Dispatcher;
+            if (disp is null || disp.CheckAccess()) Apply();
+            else await disp.InvokeAsync(Apply);
+        }
+        catch
+        {
+            // Non-fatal RSS list refresh
+        }
+    }
+
+    [RelayCommand]
+    private async Task ToggleFollowCurrentPodcastAsync()
+    {
+        if (AnalysisResult is null || !AnalysisResult.IsRssFeed)
+            return;
+
+        var loc = LocalizationService.Instance;
+        try
+        {
+            if (IsCurrentRssSubscribed && !string.IsNullOrWhiteSpace(CurrentRssFeedId))
+            {
+                var title = AnalysisResult.Title;
+                await _rssService.UnsubscribeAsync(CurrentRssFeedId);
+                IsCurrentRssSubscribed = false;
+                CurrentRssFeedId = null;
+                await RefreshPodcastsAsync();
+                TransientNoticeRequested?.Invoke(this, (loc.Format("Rss_UnsubscribedNotice", title), false));
+            }
+            else
+            {
+                var check = await _rssService.SubscribeFromAnalysisAsync(AnalysisResult, OutputDirectory, autoCheckEnabled: false);
+                IsCurrentRssSubscribed = true;
+                CurrentRssFeedId = check.Feed.Id;
+                await RefreshPodcastsAsync();
+                TransientNoticeRequested?.Invoke(this, (loc.Format("Rss_SubscribedNotice", check.Feed.Title), false));
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.Warn("Home", $"RSS follow/unfollow failed: {ex.Message}");
+        }
+    }
+
+    [RelayCommand]
+    private async Task OpenSubscribedPodcastAsync(RssFeedSubscriptionViewModel? sub)
+    {
+        if (sub is null)
+            return;
+
+        IsPodcastsPanelOpen = false;
+        SelectedCategoryHint = MediaCategory.Audio;
+        UrlInput = sub.FeedUrl;
+        await AnalyzeAsync();
+    }
+
+    [RelayCommand]
+    private async Task CheckSubscribedPodcastAsync(RssFeedSubscriptionViewModel? sub)
+    {
+        if (sub is null || sub.IsChecking)
+            return;
+
+        sub.IsChecking = true;
+        var loc = LocalizationService.Instance;
+        try
+        {
+            var result = await _rssService.CheckFeedAsync(sub.Id);
+            await RefreshPodcastsAsync();
+            if (result is not null)
+            {
+                var msg = result.NewEpisodes.Count > 0
+                    ? loc.Format("Rss_NewEpisodesNotice", result.NewEpisodes.Count, result.Feed.Title)
+                    : loc.Format("Rss_NoNewEpisodesNotice", result.Feed.Title);
+                TransientNoticeRequested?.Invoke(this, (msg, false));
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.Warn("Home", $"Check podcast failed: {ex.Message}");
+            TransientNoticeRequested?.Invoke(this, (loc["Error_NetworkFailure"], true));
+        }
+        finally
+        {
+            sub.IsChecking = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task CheckAllPodcastsAsync()
+    {
+        if (IsCheckingPodcasts || SubscribedPodcasts.Count == 0)
+            return;
+
+        IsCheckingPodcasts = true;
+        var loc = LocalizationService.Instance;
+        try
+        {
+            var totalNew = 0;
+            string? firstNewTitle = null;
+            foreach (var sub in SubscribedPodcasts.ToList())
+            {
+                try
+                {
+                    var res = await _rssService.CheckFeedAsync(sub.Id);
+                    if (res is { NewEpisodes.Count: > 0 })
+                    {
+                        totalNew += res.NewEpisodes.Count;
+                        firstNewTitle ??= res.Feed.Title;
+                    }
+                }
+                catch
+                {
+                    // Continue checking remaining feeds
+                }
+            }
+
+            await RefreshPodcastsAsync();
+            var msg = totalNew > 0
+                ? loc.Format("Rss_NewEpisodesNotice", totalNew, firstNewTitle ?? "Podcasts")
+                : loc.Format("Rss_NoNewEpisodesNotice", "Podcasts");
+            TransientNoticeRequested?.Invoke(this, (msg, false));
+        }
+        finally
+        {
+            IsCheckingPodcasts = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task TogglePodcastAutoCheckAsync(RssFeedSubscriptionViewModel? sub)
+    {
+        if (sub is null)
+            return;
+
+        try
+        {
+            await _rssService.SetAutoCheckAsync(sub.Id, sub.AutoCheckEnabled);
+        }
+        catch (Exception ex)
+        {
+            _logger.Warn("Home", $"Toggle podcast auto-check failed: {ex.Message}");
+        }
+    }
+
+    [RelayCommand]
+    private async Task UnsubscribePodcastAsync(RssFeedSubscriptionViewModel? sub)
+    {
+        if (sub is null)
+            return;
+
+        try
+        {
+            var title = sub.Title;
+            await _rssService.UnsubscribeAsync(sub.Id);
+            if (string.Equals(CurrentRssFeedId, sub.Id, StringComparison.Ordinal))
+            {
+                CurrentRssFeedId = null;
+                IsCurrentRssSubscribed = false;
+            }
+            await RefreshPodcastsAsync();
+            TransientNoticeRequested?.Invoke(this, (LocalizationService.Instance.Format("Rss_UnsubscribedNotice", title), false));
+        }
+        catch (Exception ex)
+        {
+            _logger.Warn("Home", $"Unsubscribe podcast failed: {ex.Message}");
+        }
+    }
+
+    [RelayCommand]
+    private void ToggleAudioPreview()
+    {
+        if (string.IsNullOrWhiteSpace(PreviewAudioUrl))
+            return;
+
+        if (IsAudioPreviewPlaying && _audioPreviewPlayer is not null && string.Equals(_loadedPreviewUrl, PreviewAudioUrl, StringComparison.Ordinal))
+        {
+            _audioPreviewPlayer.Pause();
+            _audioPreviewTimer?.Stop();
+            IsAudioPreviewPlaying = false;
+            return;
+        }
+
+        if (_audioPreviewPlayer is not null && string.Equals(_loadedPreviewUrl, PreviewAudioUrl, StringComparison.Ordinal))
+        {
+            _audioPreviewPlayer.Play();
+            _audioPreviewTimer?.Start();
+            IsAudioPreviewPlaying = true;
+            return;
+        }
+
+        StartAudioPreviewUrl(PreviewAudioUrl, string.IsNullOrWhiteSpace(PreviewAudioTitle) ? PreviewTitle : PreviewAudioTitle);
+    }
+
+    [RelayCommand]
+    private void PlayCollectionItemPreview(SelectableMediaItemViewModel? item)
+    {
+        if (item is null || string.IsNullOrWhiteSpace(item.Model.PreviewAudioUrl))
+            return;
+
+        if (IsAudioPreviewPlaying && string.Equals(_loadedPreviewUrl, item.Model.PreviewAudioUrl, StringComparison.Ordinal))
+        {
+            _audioPreviewPlayer?.Pause();
+            _audioPreviewTimer?.Stop();
+            IsAudioPreviewPlaying = false;
+            return;
+        }
+
+        PreviewAudioUrl = item.Model.PreviewAudioUrl;
+        PreviewAudioTitle = item.Title;
+        StartAudioPreviewUrl(item.Model.PreviewAudioUrl, item.Title);
+    }
+
+    [RelayCommand]
+    public void StopAudioPreview()
+    {
+        try { _audioPreviewTimer?.Stop(); } catch { }
+        _audioPreviewTimer = null;
+
+        if (_audioPreviewPlayer is not null)
+        {
+            try
+            {
+                _audioPreviewPlayer.Stop();
+                _audioPreviewPlayer.Close();
+            }
+            catch
+            {
+                // Best-effort native MediaPlayer cleanup
+            }
+            _audioPreviewPlayer = null;
+        }
+
+        _loadedPreviewUrl = null;
+        IsAudioPreviewPlaying = false;
+        AudioPreviewPositionSeconds = 0;
+        AudioPreviewDurationSeconds = 0;
+        AudioPreviewError = string.Empty;
+    }
+
+    public void SeekAudioPreview(double seconds)
+    {
+        if (_audioPreviewPlayer is null)
+            return;
+
+        try
+        {
+            var clamped = Math.Max(0, seconds);
+            _audioPreviewPlayer.Position = TimeSpan.FromSeconds(clamped);
+            AudioPreviewPositionSeconds = clamped;
+        }
+        catch
+        {
+            // Ignore seek failure while buffering
+        }
+    }
+
+    private void StartAudioPreviewUrl(string url, string title)
+    {
+        StopAudioPreview();
+        AudioPreviewError = string.Empty;
+
+        var validation = UrlValidator.Validate(url);
+        if (!validation.IsValid || validation.NormalizedUri is null)
+        {
+            AudioPreviewError = LocalizationService.Instance["Audio_PreviewUnavailable"];
+            return;
+        }
+
+        try
+        {
+            var player = new MediaPlayer();
+            player.MediaOpened += (_, _) =>
+            {
+                Application.Current?.Dispatcher.BeginInvoke(() =>
+                {
+                    if (!ReferenceEquals(_audioPreviewPlayer, player))
+                        return;
+                    if (player.NaturalDuration.HasTimeSpan)
+                        AudioPreviewDurationSeconds = player.NaturalDuration.TimeSpan.TotalSeconds;
+                });
+            };
+            player.MediaEnded += (_, _) =>
+            {
+                Application.Current?.Dispatcher.BeginInvoke(() =>
+                {
+                    if (!ReferenceEquals(_audioPreviewPlayer, player))
+                        return;
+                    _audioPreviewTimer?.Stop();
+                    IsAudioPreviewPlaying = false;
+                    AudioPreviewPositionSeconds = 0;
+                    try { player.Stop(); } catch { }
+                });
+            };
+            player.MediaFailed += (_, _) =>
+            {
+                Application.Current?.Dispatcher.BeginInvoke(() =>
+                {
+                    if (!ReferenceEquals(_audioPreviewPlayer, player))
+                        return;
+                    StopAudioPreview();
+                    AudioPreviewError = LocalizationService.Instance["Audio_PreviewUnavailable"];
+                });
+            };
+
+            _audioPreviewPlayer = player;
+            _loadedPreviewUrl = validation.NormalizedUri.AbsoluteUri;
+            PreviewAudioTitle = title;
+            player.Open(validation.NormalizedUri);
+            player.Play();
+            IsAudioPreviewPlaying = true;
+
+            _audioPreviewTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+            _audioPreviewTimer.Tick += (_, _) =>
+            {
+                if (_audioPreviewPlayer is null)
+                    return;
+                try
+                {
+                    AudioPreviewPositionSeconds = _audioPreviewPlayer.Position.TotalSeconds;
+                    if (AudioPreviewDurationSeconds <= 0 && _audioPreviewPlayer.NaturalDuration.HasTimeSpan)
+                        AudioPreviewDurationSeconds = _audioPreviewPlayer.NaturalDuration.TimeSpan.TotalSeconds;
+                }
+                catch
+                {
+                    // Ignore transient position read
+                }
+            };
+            _audioPreviewTimer.Start();
+        }
+        catch
+        {
+            StopAudioPreview();
+            AudioPreviewError = LocalizationService.Instance["Audio_PreviewUnavailable"];
+        }
+    }
 
     [RelayCommand]
     private void SetMode(string modeName)
@@ -1178,6 +1721,7 @@ public sealed partial class HomeViewModel : ObservableObject
         if (string.IsNullOrWhiteSpace(raw))
             return;
 
+        StopAudioPreview();
         if (!preserveLimit)
             CurrentGalleryLimit = GalleryDlExtractor.DefaultMaxItems;
 
@@ -1275,6 +1819,17 @@ public sealed partial class HomeViewModel : ObservableObject
         HasMoreGalleryItems = result.HasMoreItems;
         ShowGalleryDlBanner = result.GalleryDlRecommended;
         IsCollectionGridView = IsCollectionResult && result.Items.Any(i => i.MediaKind is MediaKind.Image or MediaKind.Gif);
+        IsAlbumResult = result.IsAlbum;
+        AlbumBadgeText = result.IsAlbum
+            ? LocalizationService.Instance.Format("Audio_AlbumBadge", result.Items.Count)
+            : string.Empty;
+        IsRssFeedResult = result.IsRssFeed;
+        IsCurrentRssSubscribed = false;
+        CurrentRssFeedId = null;
+
+        PreviewAudioUrl = first.PreviewAudioUrl;
+        PreviewAudioTitle = first.Title;
+        AudioPreviewError = string.Empty;
 
         // Reset Clip / Trim state & populate chapters if present
         IsClipPanelOpen = false;
@@ -1371,9 +1926,11 @@ public sealed partial class HomeViewModel : ObservableObject
         {
             SelectedMode = DownloadMode.ImageOrCarousel;
         }
-        else if (SelectedCategoryHint == MediaCategory.Audio)
+        else if (result.IsRssFeed || result.IsAlbum || result.Items.All(i => i.MediaKind == MediaKind.Audio) || SelectedCategoryHint == MediaCategory.Audio)
         {
             SelectedMode = DownloadMode.AudioOnly;
+            if (result.IsAlbum)
+                OrganizeByAlbum = true;
         }
         else if (SelectedCategoryHint == MediaCategory.Image && HasImageItemsInResult)
         {
@@ -1440,6 +1997,10 @@ public sealed partial class HomeViewModel : ObservableObject
             ? SelectedAudioTrack.LanguageCode
             : _settingsService.Current.PreferredAudioLanguage;
 
+        var parsedSampleRate = ParseSampleRateKey();
+        var parsedChannels = ParseChannelsKey();
+        var parsedVbr = ParseVbrKey();
+
         var assessment = FormatSelectionEngine.Evaluate(
             SelectedMode,
             SelectedQuality,
@@ -1450,7 +2011,11 @@ public sealed partial class HomeViewModel : ObservableObject
             PreferWatermarkFree && ShowWatermarkFreeOption,
             _settingsService.Current.PreferRemuxOverRecode,
             formats,
-            audioLang);
+            audioLang,
+            preserveOriginalAudioQuality: PreserveOriginalAudioQuality,
+            audioSampleRate: parsedSampleRate,
+            audioChannels: parsedChannels,
+            audioVbrQuality: parsedVbr);
 
         RequiresConversion = assessment.RequiresReencode;
         EffectiveQualityLabel = assessment.EffectiveQualityLabel;
@@ -1460,12 +2025,38 @@ public sealed partial class HomeViewModel : ObservableObject
             : (AnalysisResult?.Items.FirstOrDefault()?.EstimatedSizeBytes is { } s ? ByteFormatter.FormatBytes(s) : "—");
 
         var loc = LocalizationService.Instance;
-        ConversionNotice = assessment.RequiresReencode
-            ? loc["Preview_RecodeWarning"]
-            : SelectedMode == DownloadMode.QuickMp4
-                ? loc["Preview_QuickNote"]
-                : loc["Preview_NoRecodeInfo"];
+        ShowLosslessFromLossyWarning = SelectedMode == DownloadMode.AudioOnly && assessment.IsLosslessFromLossySource;
+        LosslessFromLossyWarningText = ShowLosslessFromLossyWarning
+            ? loc.Format(
+                "Audio_LosslessFromLossyWarning",
+                FormatSelectionEngine.NormalizeAudioCodecDisplay(assessment.SourceAudioCodec),
+                SelectedAudioFormat.ToString().ToUpperInvariant())
+            : string.Empty;
+
+        ConversionNotice = assessment.IsOriginalPreserved
+            ? loc["Audio_OriginalPreservedNotice"]
+            : assessment.RequiresReencode
+                ? loc["Preview_RecodeWarning"]
+                : SelectedMode == DownloadMode.QuickMp4
+                    ? loc["Preview_QuickNote"]
+                    : loc["Preview_NoRecodeInfo"];
     }
+
+    private int ParseSampleRateKey() =>
+        int.TryParse(SelectedAudioSampleRateKey, NumberStyles.Integer, CultureInfo.InvariantCulture, out var sr) && sr is 44100 or 48000 ? sr : 0;
+
+    private int ParseChannelsKey() =>
+        int.TryParse(SelectedAudioChannelsKey, NumberStyles.Integer, CultureInfo.InvariantCulture, out var ch) && ch is 1 or 2 ? ch : 0;
+
+    private int? ParseVbrKey() =>
+        SelectedAudioVbrKey != "off" && int.TryParse(SelectedAudioVbrKey, NumberStyles.Integer, CultureInfo.InvariantCulture, out var vbr)
+            ? Math.Clamp(vbr, 0, 9)
+            : null;
+
+    private double ParseLoudnessTargetKey() =>
+        double.TryParse(SelectedLoudnessTargetKey, NumberStyles.Float, CultureInfo.InvariantCulture, out var lufs)
+            ? LocalMediaConverterService.NormalizeLoudnessTargetLufs(lufs)
+            : -14.0;
 
     [RelayCommand]
     private void SelectAllItems()
@@ -1651,6 +2242,40 @@ public sealed partial class HomeViewModel : ObservableObject
                 CollectionDuplicateCount = dupCount;
                 SkipDuplicatesText = dupCount > 0 ? loc.Format("Preview_SkipDuplicates", dupCount) : string.Empty;
             }
+
+            if (result.IsRssFeed)
+            {
+                var feedUrl = !string.IsNullOrWhiteSpace(result.RssFeedUrl) ? result.RssFeedUrl : result.SourceUrl;
+                var existingFeed = await _rssService.GetByUrlAsync(feedUrl, ct);
+                if (!ct.IsCancellationRequested && ReferenceEquals(AnalysisResult, result) && existingFeed is not null)
+                {
+                    IsCurrentRssSubscribed = true;
+                    CurrentRssFeedId = existingFeed.Id;
+                    var savedEpisodes = await _rssService.GetEpisodesAsync(existingFeed.Id, ct);
+                    var downloadedGuids = new HashSet<string>(
+                        savedEpisodes.Where(e => e.IsDownloaded).Select(e => e.Guid),
+                        StringComparer.Ordinal);
+                    if (downloadedGuids.Count > 0 && CollectionItems.Count > 0)
+                    {
+                        var extraDupes = 0;
+                        foreach (var vm in CollectionItems)
+                        {
+                            var guid = vm.Model.EpisodeGuid ?? vm.Model.DirectMediaUrl;
+                            if (!vm.IsAlreadyDownloaded && !string.IsNullOrWhiteSpace(guid) && downloadedGuids.Contains(guid))
+                            {
+                                vm.IsAlreadyDownloaded = true;
+                                vm.AlreadyDownloadedText = "✓ RSS";
+                                extraDupes++;
+                            }
+                        }
+                        if (extraDupes > 0)
+                        {
+                            CollectionDuplicateCount += extraDupes;
+                            SkipDuplicatesText = loc.Format("Preview_SkipDuplicates", CollectionDuplicateCount);
+                        }
+                    }
+                }
+            }
         }
         catch
         {
@@ -1715,10 +2340,20 @@ public sealed partial class HomeViewModel : ObservableObject
     [RelayCommand]
     private void ClearAnalysis()
     {
+        StopAudioPreview();
         _lastAnalyzedUrl = string.Empty;
         AnalysisResult = null;
         HasAnalysisResult = false;
         IsCollectionResult = false;
+        IsAlbumResult = false;
+        AlbumBadgeText = string.Empty;
+        IsRssFeedResult = false;
+        IsCurrentRssSubscribed = false;
+        CurrentRssFeedId = null;
+        PreviewAudioUrl = null;
+        PreviewAudioTitle = string.Empty;
+        ShowLosslessFromLossyWarning = false;
+        LosslessFromLossyWarningText = string.Empty;
         CollectionItems.Clear();
         FilteredCollectionItems.Clear();
         CollectionSearchQuery = string.Empty;
@@ -1842,6 +2477,11 @@ public sealed partial class HomeViewModel : ObservableObject
             ? SelectedAudioTrack.LanguageCode
             : settings.PreferredAudioLanguage;
 
+        var parsedSampleRate = ParseSampleRateKey();
+        var parsedChannels = ParseChannelsKey();
+        var parsedVbr = ParseVbrKey();
+        var parsedLufs = ParseLoudnessTargetKey();
+
         var eval = FormatSelectionEngine.Evaluate(
             effectiveMode,
             SelectedQuality,
@@ -1852,7 +2492,11 @@ public sealed partial class HomeViewModel : ObservableObject
             PreferWatermarkFree && item.IsWatermarkFreeAvailable,
             settings.PreferRemuxOverRecode,
             item.Formats,
-            audioLang);
+            audioLang,
+            preserveOriginalAudioQuality: PreserveOriginalAudioQuality,
+            audioSampleRate: parsedSampleRate,
+            audioChannels: parsedChannels,
+            audioVbrQuality: parsedVbr);
 
         string? directUrl = item.DirectMediaUrl;
         if (PreferWatermarkFree && item.IsWatermarkFreeAvailable)
@@ -1889,6 +2533,21 @@ public sealed partial class HomeViewModel : ObservableObject
             VideoContainer = effectiveContainer,
             AudioFormat = SelectedAudioFormat,
             AudioBitrate = SelectedAudioBitrate,
+            PreserveOriginalAudioQuality = effectiveMode == DownloadMode.AudioOnly && PreserveOriginalAudioQuality,
+            AudioSampleRate = effectiveMode == DownloadMode.AudioOnly ? parsedSampleRate : 0,
+            AudioChannels = effectiveMode == DownloadMode.AudioOnly ? parsedChannels : 0,
+            AudioVbrQuality = effectiveMode == DownloadMode.AudioOnly ? parsedVbr : null,
+            NormalizeAudio = effectiveMode == DownloadMode.AudioOnly && NormalizeDownloadedAudio,
+            LoudnessTargetLufs = parsedLufs,
+            SaveLyrics = effectiveMode == DownloadMode.AudioOnly && SaveLyricsWhenAvailable,
+            LyricsText = item.LyricsText,
+            LyricsExtension = item.LyricsExtension,
+            TrackNumber = item.TrackNumber ?? playlistIndex,
+            TrackCount = item.TrackCount ?? playlistCount,
+            ReleaseYear = item.ReleaseYear,
+            Genre = item.Genre,
+            RssFeedId = item.RssFeedId ?? CurrentRssFeedId,
+            RssEpisodeGuid = item.EpisodeGuid,
             CodecPreference = SelectedCodec,
             AudioLanguage = audioLang,
             EmbedAudioCoverArt = effectiveMode == DownloadMode.AudioOnly && EmbedAudioCoverArt,

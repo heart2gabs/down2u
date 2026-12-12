@@ -237,6 +237,15 @@ public sealed class SettingsService : ISettingsService
         s.SpeedLimitKbps = Math.Max(0, s.SpeedLimitKbps);
         s.AutoRetryAttempts = Math.Clamp(s.AutoRetryAttempts, 0, 5);
         s.DefaultImageQuality = Math.Clamp(s.DefaultImageQuality, 1, 100);
+        s.DefaultAudioSampleRate = s.DefaultAudioSampleRate is 44100 or 48000 ? s.DefaultAudioSampleRate : 0;
+        s.DefaultAudioChannels = s.DefaultAudioChannels is 1 or 2 ? s.DefaultAudioChannels : 0;
+        s.DefaultAudioVbrQuality = s.DefaultAudioVbrQuality.HasValue
+            ? Math.Clamp(s.DefaultAudioVbrQuality.Value, 0, 9)
+            : null;
+        s.DefaultLoudnessTargetLufs = NormalizeLoudnessTargetLufs(s.DefaultLoudnessTargetLufs);
+        s.RssAutoCheckIntervalMinutes = s.RssAutoCheckIntervalMinutes is 30 or 60 or 180 or 360 or 720 or 1440
+            ? s.RssAutoCheckIntervalMinutes
+            : 0;
         if (string.IsNullOrWhiteSpace(s.FilenameTemplate))
             s.FilenameTemplate = "{title}";
         if (string.IsNullOrWhiteSpace(s.SubtitleLanguages))
@@ -312,5 +321,12 @@ public sealed class SettingsService : ISettingsService
         }
 
         return result;
+    }
+
+    public static double NormalizeLoudnessTargetLufs(double value)
+    {
+        if (Math.Abs(value - (-16.0)) <= 1.0) return -16.0;
+        if (Math.Abs(value - (-23.0)) <= 2.0) return -23.0;
+        return -14.0;
     }
 }

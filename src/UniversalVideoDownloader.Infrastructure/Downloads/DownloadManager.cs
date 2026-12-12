@@ -39,6 +39,8 @@ public sealed class DownloadManager : IDownloadManager
     private readonly IDiagnosticsLogger _logger;
     private readonly IMediaAnalysisService? _analysisService;
     private readonly ILocalImageProcessingService? _imageProcessor;
+    private readonly IAudioMetadataService? _audioMetadataService;
+    private readonly IRssSubscriptionService? _rssSubscriptionService;
 
     private readonly ConcurrentDictionary<string, DownloadJob> _jobs = new();
     private readonly ConcurrentDictionary<string, JobControl> _activeControls = new();
@@ -71,7 +73,9 @@ public sealed class DownloadManager : IDownloadManager
         HttpClient httpClient,
         IDiagnosticsLogger logger,
         IMediaAnalysisService? analysisService = null,
-        ILocalImageProcessingService? imageProcessor = null)
+        ILocalImageProcessingService? imageProcessor = null,
+        IAudioMetadataService? audioMetadataService = null,
+        IRssSubscriptionService? rssSubscriptionService = null)
     {
         _queueRepo = queueRepo;
         _historyRepo = historyRepo;
@@ -84,6 +88,8 @@ public sealed class DownloadManager : IDownloadManager
         _logger = logger;
         _analysisService = analysisService;
         _imageProcessor = imageProcessor;
+        _audioMetadataService = audioMetadataService;
+        _rssSubscriptionService = rssSubscriptionService;
 
         ApplySettings(settingsService.Current);
     }
@@ -135,8 +141,9 @@ public sealed class DownloadManager : IDownloadManager
     public async Task<DownloadJob> EnqueueAsync(DownloadRequest request, CancellationToken cancellationToken = default)
     {
         var ext = ResolveExpectedExtension(request);
+        var effectiveTemplate = ResolveEffectiveFilenameTemplate(request);
         var baseName = FilenameSanitizer.BuildBaseFileName(
-            request.FilenameTemplate,
+            effectiveTemplate,
             request.Title,
             request.Author,
             request.PlatformName,
@@ -144,8 +151,8 @@ public sealed class DownloadManager : IDownloadManager
             request.MediaId,
             request.UploadDate,
             request.PlaylistTitle,
-            request.PlaylistIndex,
-            request.PlaylistCount,
+            request.TrackNumber ?? request.PlaylistIndex,
+            request.TrackCount ?? request.PlaylistCount,
             request.Album);
 
         if (request.HasClipRange && request.Mode is DownloadMode.QuickMp4 or DownloadMode.Video or DownloadMode.AudioOnly)
@@ -608,7 +615,7 @@ public sealed class DownloadManager : IDownloadManager
             if (string.IsNullOrWhiteSpace(baseName) || request.NeedsPreAnalysis)
             {
                 baseName = FilenameSanitizer.BuildBaseFileName(
-                    request.FilenameTemplate,
+                    ResolveEffectiveFilenameTemplate(request),
                     request.Title,
                     request.Author,
                     request.PlatformName,
@@ -616,8 +623,8 @@ public sealed class DownloadManager : IDownloadManager
                     request.MediaId,
                     request.UploadDate,
                     request.PlaylistTitle,
-                    request.PlaylistIndex,
-                    request.PlaylistCount,
+                    request.TrackNumber ?? request.PlaylistIndex,
+                    request.TrackCount ?? request.PlaylistCount,
                     request.Album);
                 if (request.HasClipRange && request.Mode is DownloadMode.QuickMp4 or DownloadMode.Video or DownloadMode.AudioOnly)
                 {
@@ -686,6 +693,11 @@ public sealed class DownloadManager : IDownloadManager
                 finalFilePath = await ExecuteYtDlpDownloadAsync(job, request, resolvedPath, control.Token).ConfigureAwait(false);
             }
 
+            if (request.Mode == DownloadMode.AudioOnly && File.Exists(finalFilePath))
+            {
+                finalFilePath = await PostProcessAudioDownloadAsync(job, request, finalFilePath, control.Token).ConfigureAwait(false);
+            }
+
             long finalSize = File.Exists(finalFilePath) ? new FileInfo(finalFilePath).Length : job.DownloadedBytes;
             DownloadJob completedSnapshot;
             lock (_jobStateLock)
@@ -711,7 +723,7 @@ public sealed class DownloadManager : IDownloadManager
 
             await PersistAndNotifyAsync(job).ConfigureAwait(false);
 
-            await _historyRepo.AddAsync(new HistoryEntry
+            var historyEntry = new HistoryEntry
             {
                 Url = completedSnapshot.Url,
                 MediaId = request.MediaId,
@@ -729,7 +741,25 @@ public sealed class DownloadManager : IDownloadManager
                 MediaKind = ResolveEffectiveMediaKind(request),
                 OperationType = HistoryOperationType.Download,
                 CollectionGroupId = request.CollectionGroupId
-            }).ConfigureAwait(false);
+            };
+            await _historyRepo.AddAsync(historyEntry).ConfigureAwait(false);
+
+            if (!string.IsNullOrWhiteSpace(request.RssFeedId) &&
+                !string.IsNullOrWhiteSpace(request.RssEpisodeGuid) &&
+                _rssSubscriptionService is not null)
+            {
+                try
+                {
+                    await _rssSubscriptionService.MarkEpisodeDownloadedAsync(
+                        request.RssFeedId,
+                        request.RssEpisodeGuid,
+                        historyEntry.Id).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    _logger.Warn("DownloadManager", $"Failed marking RSS episode downloaded: {ex.Message}");
+                }
+            }
 
             _logger.Info("DownloadManager", $"Completed download: {completedSnapshot.FileName} ({ByteFormatter.FormatBytes(finalSize)})");
             JobCompleted?.Invoke(this, completedSnapshot);
@@ -911,7 +941,11 @@ public sealed class DownloadManager : IDownloadManager
             request.PreferWatermarkFree,
             _settingsService.Current.PreferRemuxOverRecode,
             item.Formats,
-            request.AudioLanguage ?? _settingsService.Current.PreferredAudioLanguage);
+            request.AudioLanguage ?? _settingsService.Current.PreferredAudioLanguage,
+            request.PreserveOriginalAudioQuality,
+            request.AudioSampleRate,
+            request.AudioChannels,
+            request.AudioVbrQuality);
 
         var useDirect = effectiveMode is not (DownloadMode.ThumbnailOnly or DownloadMode.SubtitlesOnly) &&
                         !string.IsNullOrWhiteSpace(item.DirectMediaUrl);
@@ -935,6 +969,21 @@ public sealed class DownloadManager : IDownloadManager
             VideoContainer = effectiveContainer,
             AudioFormat = request.AudioFormat,
             AudioBitrate = request.AudioBitrate,
+            PreserveOriginalAudioQuality = request.PreserveOriginalAudioQuality,
+            AudioSampleRate = request.AudioSampleRate,
+            AudioChannels = request.AudioChannels,
+            AudioVbrQuality = request.AudioVbrQuality,
+            NormalizeAudio = request.NormalizeAudio,
+            LoudnessTargetLufs = request.LoudnessTargetLufs,
+            SaveLyrics = request.SaveLyrics,
+            LyricsText = item.LyricsText ?? request.LyricsText,
+            LyricsExtension = item.LyricsExtension ?? request.LyricsExtension,
+            TrackNumber = item.TrackNumber ?? request.TrackNumber,
+            TrackCount = item.TrackCount ?? request.TrackCount,
+            ReleaseYear = item.ReleaseYear ?? request.ReleaseYear,
+            Genre = item.Genre ?? request.Genre,
+            RssFeedId = item.RssFeedId ?? request.RssFeedId,
+            RssEpisodeGuid = item.EpisodeGuid ?? request.RssEpisodeGuid,
             CodecPreference = request.CodecPreference,
             AudioLanguage = request.AudioLanguage ?? _settingsService.Current.PreferredAudioLanguage,
             EmbedAudioCoverArt = request.EmbedAudioCoverArt,
@@ -1108,6 +1157,21 @@ public sealed class DownloadManager : IDownloadManager
                 VideoContainer = request.VideoContainer,
                 AudioFormat = request.AudioFormat,
                 AudioBitrate = request.AudioBitrate,
+                PreserveOriginalAudioQuality = request.PreserveOriginalAudioQuality,
+                AudioSampleRate = request.AudioSampleRate,
+                AudioChannels = request.AudioChannels,
+                AudioVbrQuality = request.AudioVbrQuality,
+                NormalizeAudio = request.NormalizeAudio,
+                LoudnessTargetLufs = request.LoudnessTargetLufs,
+                SaveLyrics = request.SaveLyrics,
+                LyricsText = request.LyricsText,
+                LyricsExtension = request.LyricsExtension,
+                TrackNumber = request.TrackNumber,
+                TrackCount = request.TrackCount,
+                ReleaseYear = request.ReleaseYear,
+                Genre = request.Genre,
+                RssFeedId = request.RssFeedId,
+                RssEpisodeGuid = request.RssEpisodeGuid,
                 CodecPreference = request.CodecPreference,
                 AudioLanguage = request.AudioLanguage,
                 EmbedAudioCoverArt = request.EmbedAudioCoverArt,
@@ -1300,6 +1364,19 @@ public sealed class DownloadManager : IDownloadManager
                 ffprobePath,
                 hwCaps,
                 settings.ConversionPreset,
+                cancellationToken).ConfigureAwait(false);
+        }
+        else if (request.Mode == DownloadMode.AudioOnly &&
+                 !request.PreserveOriginalAudioQuality &&
+                 request.AudioFormat is AudioFormat.Aiff or AudioFormat.Wma &&
+                 File.Exists(resolvedOutput) &&
+                 ffmpegDir is not null)
+        {
+            resolvedOutput = await TranscodeAudioFormatAsync(
+                job,
+                request,
+                resolvedOutput,
+                ffmpegPath,
                 cancellationToken).ConfigureAwait(false);
         }
 
@@ -1754,10 +1831,21 @@ public sealed class DownloadManager : IDownloadManager
             }
         }
 
-        // If user requested Audio extraction, format/codec conversion, or clip trim on a direct video, run FFmpeg locally
+        // If user requested Audio extraction, format/codec conversion, or clip trim on a direct media file, run FFmpeg locally
         var sourceExt = (request.DirectMediaExtension ?? "mp4").TrimStart('.').ToLowerInvariant();
         var targetExt = Path.GetExtension(plannedOutputPath).TrimStart('.').ToLowerInvariant();
-        var needsFfmpegPostProcess = !isImageJob && (
+        var isDirectAudioFile = request.MediaKind == MediaKind.Audio ||
+                                sourceExt is "mp3" or "m4a" or "aac" or "ogg" or "opus" or "wav" or "flac" or "aiff" or "aif" or "wma";
+        var hasCustomAudioParams = request.AudioSampleRate is 44100 or 48000 ||
+                                   request.AudioChannels is 1 or 2 ||
+                                   request.AudioVbrQuality.HasValue;
+        var keepOriginalDirectAudio = request.Mode == DownloadMode.AudioOnly &&
+                                      isDirectAudioFile &&
+                                      request.PreserveOriginalAudioQuality &&
+                                      !request.HasClipRange &&
+                                      !hasCustomAudioParams;
+
+        var needsFfmpegPostProcess = !isImageJob && !keepOriginalDirectAudio && (
             request.Mode == DownloadMode.AudioOnly ||
             request.HasClipRange ||
             (request.RequiresConversion && request.Mode is DownloadMode.QuickMp4 or DownloadMode.Video) ||
@@ -1817,31 +1905,19 @@ public sealed class DownloadManager : IDownloadManager
             if (request.Mode == DownloadMode.AudioOnly)
             {
                 ffArgs.Add("-vn");
-                var isOriginal = request.AudioBitrate == AudioBitrate.Original;
-                var bitrateArg = isOriginal ? "320k" : $"{(int)request.AudioBitrate}k";
-                switch (request.AudioFormat)
+                if (request.PreserveOriginalAudioQuality && !hasCustomAudioParams)
                 {
-                    case AudioFormat.Mp3:
-                        if (isOriginal) ffArgs.AddRange(["-c:a", "libmp3lame", "-q:a", "0"]);
-                        else ffArgs.AddRange(["-c:a", "libmp3lame", "-b:a", bitrateArg]);
-                        break;
-                    case AudioFormat.M4a:
-                    case AudioFormat.Aac:
-                        ffArgs.AddRange(["-c:a", "aac", "-b:a", isOriginal ? "256k" : bitrateArg]);
-                        break;
-                    case AudioFormat.Wav:
-                        ffArgs.AddRange(["-c:a", "pcm_s16le"]);
-                        break;
-                    case AudioFormat.Flac:
-                        ffArgs.AddRange(["-c:a", "flac"]);
-                        break;
-                    case AudioFormat.Ogg:
-                        if (isOriginal) ffArgs.AddRange(["-c:a", "libvorbis", "-q:a", "8"]);
-                        else ffArgs.AddRange(["-c:a", "libvorbis", "-b:a", bitrateArg]);
-                        break;
-                    case AudioFormat.Opus:
-                        ffArgs.AddRange(["-c:a", "libopus", "-b:a", isOriginal ? "256k" : bitrateArg]);
-                        break;
+                    ffArgs.AddRange(["-c:a", "copy"]);
+                }
+                else
+                {
+                    LocalMediaConverterService.AppendAudioEncodeArguments(
+                        ffArgs,
+                        request.AudioFormat,
+                        request.AudioBitrate,
+                        request.AudioSampleRate,
+                        request.AudioChannels,
+                        request.AudioVbrQuality);
                 }
             }
             else if (request.HasClipRange || request.RequiresConversion || targetExt is "webm" or "avi")
@@ -2402,6 +2478,310 @@ public sealed class DownloadManager : IDownloadManager
         }
     }
 
+    private async Task<string> TranscodeAudioFormatAsync(
+        DownloadJob job,
+        DownloadRequest request,
+        string sourceFilePath,
+        string ffmpegPath,
+        CancellationToken cancellationToken)
+    {
+        var targetExt = FormatSelectionEngine.GetExtensionForAudioFormat(request.AudioFormat);
+        var dir = Path.GetDirectoryName(sourceFilePath)!;
+        var tempOut = Path.Combine(dir, $".d2u_aud_{Guid.NewGuid():N}.{targetExt}");
+
+        lock (_jobStateLock)
+        {
+            job.Status = DownloadStatus.Converting;
+            job.SpeedBytesPerSecond = 0;
+            job.EtaSeconds = null;
+            job.UpdatedAtUtc = DateTime.UtcNow;
+        }
+        JobUpdated?.Invoke(this, SnapshotJob(job));
+
+        var ffArgs = new List<string>
+        {
+            "-y", "-hide_banner", "-loglevel", "error",
+            "-protocol_whitelist", "file,pipe",
+            "-i", sourceFilePath,
+            "-vn"
+        };
+        LocalMediaConverterService.AppendAudioEncodeArguments(
+            ffArgs,
+            request.AudioFormat,
+            request.AudioBitrate,
+            request.AudioSampleRate,
+            request.AudioChannels,
+            request.AudioVbrQuality);
+        ffArgs.Add(tempOut);
+
+        try
+        {
+            var res = await _runner.RunBufferedAsync(ffmpegPath, ffArgs, timeout: TimeSpan.FromMinutes(30), cancellationToken: cancellationToken)
+                .ConfigureAwait(false);
+            if (res.ExitCode != 0 || !File.Exists(tempOut) || new FileInfo(tempOut).Length <= 0)
+            {
+                try { if (File.Exists(tempOut)) File.Delete(tempOut); } catch { }
+                throw new DownloadFailureException(ErrorClassifier.Classify(res.StandardError));
+            }
+
+            var finalPath = Path.ChangeExtension(sourceFilePath, "." + targetExt);
+            if (!string.Equals(sourceFilePath, finalPath, StringComparison.OrdinalIgnoreCase) &&
+                File.Exists(finalPath) &&
+                request.DuplicatePolicy != DuplicateFilePolicy.Overwrite)
+            {
+                (finalPath, _) = FilenameSanitizer.ResolveUniqueFilePath(
+                    dir,
+                    Path.GetFileNameWithoutExtension(sourceFilePath),
+                    targetExt,
+                    DuplicateFilePolicy.AutoRename);
+            }
+
+            File.Move(tempOut, finalPath, overwrite: true);
+            if (!string.Equals(sourceFilePath, finalPath, StringComparison.OrdinalIgnoreCase) && File.Exists(sourceFilePath))
+            {
+                try { File.Delete(sourceFilePath); } catch { }
+            }
+            return finalPath;
+        }
+        catch
+        {
+            try { if (File.Exists(tempOut)) File.Delete(tempOut); } catch { }
+            throw;
+        }
+    }
+
+    private async Task<string> PostProcessAudioDownloadAsync(
+        DownloadJob job,
+        DownloadRequest request,
+        string filePath,
+        CancellationToken cancellationToken)
+    {
+        var currentPath = filePath;
+
+        // 1. Optional post-download loudness normalization (-14 / -16 / -23 LUFS)
+        if (request.NormalizeAudio)
+        {
+            currentPath = await NormalizeAudioFileAsync(job, request, currentPath, cancellationToken).ConfigureAwait(false);
+        }
+
+        // 2. Structured audio tags & cover art (including ALAC, AIFF, WMA & direct RSS podcast episodes)
+        if (_audioMetadataService is not null &&
+            (request.PreserveMetadata || request.EmbedAudioCoverArt) &&
+            _audioMetadataService.SupportsTagging(currentPath))
+        {
+            await ApplyAudioTagsAsync(job, request, currentPath, cancellationToken).ConfigureAwait(false);
+        }
+
+        // 3. Ethical public lyrics sidecar (.lrc / .txt) only when explicitly enabled and publicly provided
+        if (request.SaveLyrics)
+        {
+            await SaveLyricsSidecarAsync(request, currentPath, cancellationToken).ConfigureAwait(false);
+        }
+
+        return currentPath;
+    }
+
+    private async Task<string> NormalizeAudioFileAsync(
+        DownloadJob job,
+        DownloadRequest request,
+        string filePath,
+        CancellationToken cancellationToken)
+    {
+        var ffmpegPath = _dependencies.ResolveToolPath("ffmpeg.exe");
+        if (!File.Exists(ffmpegPath))
+            return filePath;
+
+        lock (_jobStateLock)
+        {
+            job.Status = DownloadStatus.Converting;
+            job.SpeedBytesPerSecond = 0;
+            job.EtaSeconds = null;
+            job.UpdatedAtUtc = DateTime.UtcNow;
+        }
+        JobUpdated?.Invoke(this, SnapshotJob(job));
+
+        var dir = Path.GetDirectoryName(filePath)!;
+        var ext = Path.GetExtension(filePath).ToLowerInvariant();
+        if (string.IsNullOrWhiteSpace(ext)) ext = ".m4a";
+        var tempOut = Path.Combine(dir, $".d2u_norm_{Guid.NewGuid():N}{ext}");
+
+        var sourceCodec = request.AudioFormat == AudioFormat.Alac ? "alac" : null;
+        var args = new List<string>
+        {
+            "-y", "-hide_banner", "-loglevel", "error",
+            "-protocol_whitelist", "file,pipe",
+            "-i", filePath,
+            "-vn",
+            "-af", LocalMediaConverterService.BuildLoudnormFilter(request.LoudnessTargetLufs)
+        };
+        LocalMediaConverterService.AppendAudioCodecByExtension(args, ext, sourceCodec);
+        args.Add(tempOut);
+
+        try
+        {
+            var res = await _runner.RunBufferedAsync(ffmpegPath, args, timeout: TimeSpan.FromMinutes(30), cancellationToken: cancellationToken)
+                .ConfigureAwait(false);
+            if (res.ExitCode == 0 && File.Exists(tempOut) && new FileInfo(tempOut).Length > 0)
+            {
+                File.Move(tempOut, filePath, overwrite: true);
+                _logger.Info("DownloadManager", $"Normalized audio loudness ({request.LoudnessTargetLufs:F0} LUFS): {Path.GetFileName(filePath)}");
+            }
+            else
+            {
+                _logger.Warn("DownloadManager", $"Audio normalization skipped/failed for {Path.GetFileName(filePath)}: {res.StandardError}");
+                try { if (File.Exists(tempOut)) File.Delete(tempOut); } catch { }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            try { if (File.Exists(tempOut)) File.Delete(tempOut); } catch { }
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.Warn("DownloadManager", $"Audio normalization error: {ex.Message}");
+            try { if (File.Exists(tempOut)) File.Delete(tempOut); } catch { }
+        }
+
+        return filePath;
+    }
+
+    private async Task ApplyAudioTagsAsync(
+        DownloadJob job,
+        DownloadRequest request,
+        string filePath,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            byte[]? coverBytes = null;
+            if (request.EmbedAudioCoverArt && _audioMetadataService!.SupportsCoverArt(filePath))
+            {
+                var thumbPath = job.LocalThumbnailPath;
+                if ((string.IsNullOrWhiteSpace(thumbPath) || !File.Exists(thumbPath)) &&
+                    !string.IsNullOrWhiteSpace(request.ThumbnailUrl))
+                {
+                    try
+                    {
+                        thumbPath = await _thumbnailCache.GetOrDownloadAsync(request.ThumbnailUrl, cancellationToken).ConfigureAwait(false);
+                    }
+                    catch
+                    {
+                        // Best-effort cover art fetch
+                    }
+                }
+
+                if (!string.IsNullOrWhiteSpace(thumbPath) && File.Exists(thumbPath))
+                {
+                    var len = new FileInfo(thumbPath).Length;
+                    if (len is >= 32 and <= MaxThumbnailDownloadBytes)
+                    {
+                        coverBytes = await File.ReadAllBytesAsync(thumbPath, cancellationToken).ConfigureAwait(false);
+                    }
+                }
+            }
+
+            int? year = request.ReleaseYear;
+            if (!year.HasValue && request.UploadDate is { Length: >= 4 } && int.TryParse(request.UploadDate[..4], out var parsedYear))
+                year = parsedYear;
+
+            var metadata = new AudioTagMetadata
+            {
+                Title = request.PreserveMetadata ? request.Title : null,
+                Artist = request.PreserveMetadata ? request.Author : null,
+                Album = request.PreserveMetadata ? (request.Album ?? request.PlaylistTitle) : null,
+                Year = request.PreserveMetadata ? year : null,
+                TrackNumber = request.PreserveMetadata ? (request.TrackNumber ?? request.PlaylistIndex) : null,
+                TrackCount = request.PreserveMetadata ? (request.TrackCount ?? request.PlaylistCount) : null,
+                Genre = request.PreserveMetadata ? request.Genre : null,
+                CoverArtBytes = coverBytes
+            };
+
+            _audioMetadataService!.WriteTags(filePath, metadata, preserveExisting: true);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            // Never fail a completed download due to optional metadata tagging
+            _logger.Warn("DownloadManager", $"Audio tag embedding warning for {Path.GetFileName(filePath)}: {ex.Message}");
+        }
+    }
+
+    private async Task SaveLyricsSidecarAsync(
+        DownloadRequest request,
+        string audioFilePath,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var dir = Path.GetDirectoryName(audioFilePath)!;
+            var baseName = Path.GetFileNameWithoutExtension(audioFilePath);
+
+            if (!string.IsNullOrWhiteSpace(request.LyricsText))
+            {
+                var ext = string.Equals(request.LyricsExtension, "lrc", StringComparison.OrdinalIgnoreCase) ? "lrc" : "txt";
+                var target = Path.Combine(dir, $"{baseName}.{ext}");
+                await File.WriteAllTextAsync(target, request.LyricsText.Trim(), new UTF8Encoding(false), cancellationToken).ConfigureAwait(false);
+                _logger.Info("DownloadManager", $"Saved public lyrics sidecar: {Path.GetFileName(target)}");
+                return;
+            }
+
+            // Convert any author-provided public subtitle sidecar (.vtt/.srt) produced alongside the track into synchronized .lrc
+            var sidecars = Directory.GetFiles(dir, $"{baseName}.*")
+                .Where(f => (f.EndsWith(".vtt", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".srt", StringComparison.OrdinalIgnoreCase)) &&
+                            Path.GetFileName(f).StartsWith(baseName + ".", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+
+            if (sidecars.Count == 0)
+                return;
+
+            var chosen = sidecars.OrderByDescending(f => new FileInfo(f).Length).First();
+            var rawSub = await File.ReadAllTextAsync(chosen, Encoding.UTF8, cancellationToken).ConfigureAwait(false);
+            var lrc = SubtitleCleaner.ConvertToLrc(rawSub, request.Title, request.Author, request.Album ?? request.PlaylistTitle);
+            if (!string.IsNullOrWhiteSpace(lrc))
+            {
+                var lrcPath = Path.Combine(dir, $"{baseName}.lrc");
+                await File.WriteAllTextAsync(lrcPath, lrc, new UTF8Encoding(false), cancellationToken).ConfigureAwait(false);
+                _logger.Info("DownloadManager", $"Saved synchronized lyrics (.lrc): {Path.GetFileName(lrcPath)}");
+            }
+
+            // Clean up intermediate raw subtitle sidecars if the user did not separately ask for DownloadSubtitles
+            if (!request.DownloadSubtitles)
+            {
+                foreach (var sc in sidecars)
+                {
+                    try { File.Delete(sc); } catch { }
+                }
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.Warn("DownloadManager", $"Lyrics sidecar write warning: {ex.Message}");
+        }
+    }
+
+    private static string ResolveEffectiveFilenameTemplate(DownloadRequest request)
+    {
+        var template = string.IsNullOrWhiteSpace(request.FilenameTemplate) ? "{title}" : request.FilenameTemplate.Trim();
+        // For albums downloaded with default "{title}" template, prefix track number ("01 - Title") so tracks stay ordered
+        if (request.Mode == DownloadMode.AudioOnly &&
+            !string.IsNullOrWhiteSpace(request.Album) &&
+            (request.TrackNumber ?? request.PlaylistIndex) is > 0 &&
+            template.Equals("{title}", StringComparison.OrdinalIgnoreCase))
+        {
+            return "{index} - {title}";
+        }
+
+        return template;
+    }
+
     private static string ResolveExpectedExtension(DownloadRequest request)
     {
         if (request.Mode == DownloadMode.ThumbnailOnly)
@@ -2409,7 +2789,22 @@ public sealed class DownloadManager : IDownloadManager
         if (request.Mode == DownloadMode.SubtitlesOnly)
             return request.SubtitleFormat.ToString().ToLowerInvariant();
         if (request.Mode == DownloadMode.AudioOnly)
-            return request.AudioFormat == AudioFormat.Aac ? "m4a" : request.AudioFormat.ToString().ToLowerInvariant();
+        {
+            if (request.PreserveOriginalAudioQuality &&
+                request.AudioSampleRate is not (44100 or 48000) &&
+                request.AudioChannels is not (1 or 2) &&
+                !request.AudioVbrQuality.HasValue)
+            {
+                if (!string.IsNullOrWhiteSpace(request.DirectMediaExtension))
+                    return FilenameSanitizer.SanitizeExtension(request.DirectMediaExtension, "m4a");
+                if (!string.IsNullOrWhiteSpace(request.FormatLabel) &&
+                    !request.FormatLabel.Equals("ORIGINAL", StringComparison.OrdinalIgnoreCase))
+                    return FilenameSanitizer.SanitizeExtension(request.FormatLabel, "m4a");
+                return "m4a";
+            }
+
+            return FormatSelectionEngine.GetExtensionForAudioFormat(request.AudioFormat);
+        }
         if (request.Mode == DownloadMode.ImageOrCarousel)
         {
             if (request.TargetImageFormat != ImageFormat.Original)

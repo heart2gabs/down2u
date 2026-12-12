@@ -732,3 +732,304 @@ public sealed class SqliteDownloadQueueRepository : IDownloadQueueRepository
     private static DateTime ParseDate(string raw) =>
         DateTime.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var dt) ? dt : DateTime.UtcNow;
 }
+
+public sealed class SqliteRssRepository : IRssSubscriptionRepository
+{
+    private readonly SqliteConnectionFactory _factory;
+
+    public SqliteRssRepository(SqliteConnectionFactory factory)
+    {
+        _factory = factory;
+    }
+
+    public async Task InitializeAsync(CancellationToken cancellationToken = default)
+    {
+        await using var conn = await _factory.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            PRAGMA foreign_keys = ON;
+            CREATE TABLE IF NOT EXISTS RssFeeds (
+                Id TEXT PRIMARY KEY,
+                FeedUrl TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                Title TEXT NOT NULL,
+                Author TEXT NOT NULL DEFAULT '',
+                ArtworkUrl TEXT,
+                LastCheckedUtc TEXT,
+                AutoCheckEnabled INTEGER NOT NULL DEFAULT 0,
+                OutputDirectory TEXT,
+                CreatedAtUtc TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS RssEpisodes (
+                Id TEXT PRIMARY KEY,
+                FeedId TEXT NOT NULL,
+                Guid TEXT NOT NULL,
+                Title TEXT NOT NULL,
+                AudioUrl TEXT NOT NULL,
+                PublishedAtUtc TEXT,
+                DurationSeconds INTEGER,
+                IsDownloaded INTEGER NOT NULL DEFAULT 0,
+                HistoryEntryId TEXT,
+                FOREIGN KEY (FeedId) REFERENCES RssFeeds(Id) ON DELETE CASCADE,
+                UNIQUE(FeedId, Guid)
+            );
+            CREATE INDEX IF NOT EXISTS IX_RssFeeds_AutoCheck ON RssFeeds(AutoCheckEnabled);
+            CREATE INDEX IF NOT EXISTS IX_RssEpisodes_FeedDate ON RssEpisodes(FeedId, PublishedAtUtc DESC);
+            CREATE INDEX IF NOT EXISTS IX_RssEpisodes_Downloaded ON RssEpisodes(FeedId, IsDownloaded);
+            """;
+        await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task UpsertFeedAsync(RssFeedSubscription feed, CancellationToken cancellationToken = default)
+    {
+        await using var conn = await _factory.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO RssFeeds (Id, FeedUrl, Title, Author, ArtworkUrl, LastCheckedUtc, AutoCheckEnabled, OutputDirectory, CreatedAtUtc)
+            VALUES ($id, $url, $title, $author, $art, $lastChecked, $autoCheck, $outDir, $created)
+            ON CONFLICT(Id) DO UPDATE SET
+                FeedUrl = excluded.FeedUrl,
+                Title = excluded.Title,
+                Author = excluded.Author,
+                ArtworkUrl = excluded.ArtworkUrl,
+                LastCheckedUtc = excluded.LastCheckedUtc,
+                AutoCheckEnabled = excluded.AutoCheckEnabled,
+                OutputDirectory = excluded.OutputDirectory;
+            """;
+        cmd.Parameters.AddWithValue("$id", feed.Id);
+        cmd.Parameters.AddWithValue("$url", feed.FeedUrl.Trim());
+        cmd.Parameters.AddWithValue("$title", string.IsNullOrWhiteSpace(feed.Title) ? feed.FeedUrl : feed.Title);
+        cmd.Parameters.AddWithValue("$author", feed.Author ?? string.Empty);
+        cmd.Parameters.AddWithValue("$art", (object?)feed.ArtworkUrl ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$lastChecked", feed.LastCheckedUtc.HasValue ? feed.LastCheckedUtc.Value.ToString("O", CultureInfo.InvariantCulture) : DBNull.Value);
+        cmd.Parameters.AddWithValue("$autoCheck", feed.AutoCheckEnabled ? 1 : 0);
+        cmd.Parameters.AddWithValue("$outDir", (object?)feed.OutputDirectory ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$created", feed.CreatedAtUtc.ToString("O", CultureInfo.InvariantCulture));
+        await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<IReadOnlyList<RssFeedSubscription>> GetAllFeedsAsync(CancellationToken cancellationToken = default)
+    {
+        await using var conn = await _factory.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT Id, FeedUrl, Title, Author, ArtworkUrl, LastCheckedUtc, AutoCheckEnabled, OutputDirectory, CreatedAtUtc
+            FROM RssFeeds
+            ORDER BY Title COLLATE NOCASE ASC;
+            """;
+
+        var list = new List<RssFeedSubscription>();
+        await using var reader = await cmd.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            list.Add(ReadFeed(reader));
+        }
+        return list;
+    }
+
+    public async Task<RssFeedSubscription?> GetFeedByUrlAsync(string feedUrl, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(feedUrl))
+            return null;
+
+        await using var conn = await _factory.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT Id, FeedUrl, Title, Author, ArtworkUrl, LastCheckedUtc, AutoCheckEnabled, OutputDirectory, CreatedAtUtc
+            FROM RssFeeds
+            WHERE FeedUrl = $url COLLATE NOCASE
+            LIMIT 1;
+            """;
+        cmd.Parameters.AddWithValue("$url", feedUrl.Trim());
+
+        await using var reader = await cmd.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        return await reader.ReadAsync(cancellationToken).ConfigureAwait(false) ? ReadFeed(reader) : null;
+    }
+
+    public async Task<RssFeedSubscription?> GetFeedByIdAsync(string feedId, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(feedId))
+            return null;
+
+        await using var conn = await _factory.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT Id, FeedUrl, Title, Author, ArtworkUrl, LastCheckedUtc, AutoCheckEnabled, OutputDirectory, CreatedAtUtc
+            FROM RssFeeds
+            WHERE Id = $id
+            LIMIT 1;
+            """;
+        cmd.Parameters.AddWithValue("$id", feedId);
+
+        await using var reader = await cmd.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        return await reader.ReadAsync(cancellationToken).ConfigureAwait(false) ? ReadFeed(reader) : null;
+    }
+
+    public async Task DeleteFeedAsync(string feedId, CancellationToken cancellationToken = default)
+    {
+        await using var conn = await _factory.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var fk = conn.CreateCommand();
+        fk.CommandText = "PRAGMA foreign_keys = ON;";
+        await fk.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            DELETE FROM RssEpisodes WHERE FeedId = $id;
+            DELETE FROM RssFeeds WHERE Id = $id;
+            """;
+        cmd.Parameters.AddWithValue("$id", feedId);
+        await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<int> UpsertEpisodesAsync(
+        string feedId,
+        IEnumerable<RssEpisodeRecord> episodes,
+        CancellationToken cancellationToken = default)
+    {
+        var list = episodes.Where(e => !string.IsNullOrWhiteSpace(e.Guid) && !string.IsNullOrWhiteSpace(e.AudioUrl)).ToList();
+        if (list.Count == 0)
+            return 0;
+
+        await using var conn = await _factory.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var fk = conn.CreateCommand();
+        fk.CommandText = "PRAGMA foreign_keys = ON;";
+        await fk.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+
+        var existingGuids = new HashSet<string>(StringComparer.Ordinal);
+        await using (var existingCmd = conn.CreateCommand())
+        {
+            existingCmd.CommandText = "SELECT Guid FROM RssEpisodes WHERE FeedId = $feedId;";
+            existingCmd.Parameters.AddWithValue("$feedId", feedId);
+            await using var r = await existingCmd.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            while (await r.ReadAsync(cancellationToken).ConfigureAwait(false))
+                existingGuids.Add(r.GetString(0));
+        }
+
+        var newlyInserted = 0;
+        await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await using var cmd = conn.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = """
+                INSERT INTO RssEpisodes (Id, FeedId, Guid, Title, AudioUrl, PublishedAtUtc, DurationSeconds, IsDownloaded, HistoryEntryId)
+                VALUES ($id, $feedId, $guid, $title, $audioUrl, $pub, $dur, $isDl, $histId)
+                ON CONFLICT(FeedId, Guid) DO UPDATE SET
+                    Title = excluded.Title,
+                    AudioUrl = excluded.AudioUrl,
+                    PublishedAtUtc = COALESCE(excluded.PublishedAtUtc, RssEpisodes.PublishedAtUtc),
+                    DurationSeconds = COALESCE(excluded.DurationSeconds, RssEpisodes.DurationSeconds);
+                """;
+            var pId = cmd.Parameters.Add("$id", SqliteType.Text);
+            var pFeedId = cmd.Parameters.Add("$feedId", SqliteType.Text);
+            var pGuid = cmd.Parameters.Add("$guid", SqliteType.Text);
+            var pTitle = cmd.Parameters.Add("$title", SqliteType.Text);
+            var pAudioUrl = cmd.Parameters.Add("$audioUrl", SqliteType.Text);
+            var pPub = cmd.Parameters.Add("$pub", SqliteType.Text);
+            var pDur = cmd.Parameters.Add("$dur", SqliteType.Integer);
+            var pIsDl = cmd.Parameters.Add("$isDl", SqliteType.Integer);
+            var pHist = cmd.Parameters.Add("$histId", SqliteType.Text);
+
+            foreach (var ep in list)
+            {
+                if (existingGuids.Add(ep.Guid))
+                    newlyInserted++;
+
+                pId.Value = ep.Id;
+                pFeedId.Value = feedId;
+                pGuid.Value = ep.Guid;
+                pTitle.Value = ep.Title;
+                pAudioUrl.Value = ep.AudioUrl;
+                pPub.Value = ep.PublishedAtUtc.HasValue ? ep.PublishedAtUtc.Value.ToString("O", CultureInfo.InvariantCulture) : DBNull.Value;
+                pDur.Value = ep.DurationSeconds.HasValue ? ep.DurationSeconds.Value : DBNull.Value;
+                pIsDl.Value = ep.IsDownloaded ? 1 : 0;
+                pHist.Value = (object?)ep.HistoryEntryId ?? DBNull.Value;
+                await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            await tx.RollbackAsync(cancellationToken).ConfigureAwait(false);
+            throw;
+        }
+
+        return newlyInserted;
+    }
+
+    public async Task<IReadOnlyList<RssEpisodeRecord>> GetEpisodesByFeedAsync(
+        string feedId,
+        CancellationToken cancellationToken = default)
+    {
+        await using var conn = await _factory.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT Id, FeedId, Guid, Title, AudioUrl, PublishedAtUtc, DurationSeconds, IsDownloaded, HistoryEntryId
+            FROM RssEpisodes
+            WHERE FeedId = $feedId
+            ORDER BY COALESCE(PublishedAtUtc, '') DESC, Title COLLATE NOCASE ASC;
+            """;
+        cmd.Parameters.AddWithValue("$feedId", feedId);
+
+        var list = new List<RssEpisodeRecord>();
+        await using var reader = await cmd.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            list.Add(new RssEpisodeRecord
+            {
+                Id = reader.GetString(0),
+                FeedId = reader.GetString(1),
+                Guid = reader.GetString(2),
+                Title = reader.GetString(3),
+                AudioUrl = reader.GetString(4),
+                PublishedAtUtc = reader.IsDBNull(5) ? null : ParseNullableDate(reader.GetString(5)),
+                DurationSeconds = reader.IsDBNull(6) ? null : reader.GetInt32(6),
+                IsDownloaded = reader.GetInt32(7) == 1,
+                HistoryEntryId = reader.IsDBNull(8) ? null : reader.GetString(8)
+            });
+        }
+        return list;
+    }
+
+    public async Task MarkEpisodeDownloadedAsync(
+        string feedId,
+        string episodeGuid,
+        string? historyEntryId,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(feedId) || string.IsNullOrWhiteSpace(episodeGuid))
+            return;
+
+        await using var conn = await _factory.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            UPDATE RssEpisodes
+            SET IsDownloaded = 1,
+                HistoryEntryId = COALESCE($histId, HistoryEntryId)
+            WHERE FeedId = $feedId AND Guid = $guid;
+            """;
+        cmd.Parameters.AddWithValue("$feedId", feedId);
+        cmd.Parameters.AddWithValue("$guid", episodeGuid);
+        cmd.Parameters.AddWithValue("$histId", (object?)historyEntryId ?? DBNull.Value);
+        await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private static RssFeedSubscription ReadFeed(SqliteDataReader reader) => new()
+    {
+        Id = reader.GetString(0),
+        FeedUrl = reader.GetString(1),
+        Title = reader.GetString(2),
+        Author = reader.GetString(3),
+        ArtworkUrl = reader.IsDBNull(4) ? null : reader.GetString(4),
+        LastCheckedUtc = reader.IsDBNull(5) ? null : ParseNullableDate(reader.GetString(5)),
+        AutoCheckEnabled = reader.GetInt32(6) == 1,
+        OutputDirectory = reader.IsDBNull(7) ? null : reader.GetString(7),
+        CreatedAtUtc = ParseNullableDate(reader.GetString(8)) ?? DateTime.UtcNow
+    };
+
+    private static DateTime? ParseNullableDate(string? raw) =>
+        !string.IsNullOrWhiteSpace(raw) &&
+        DateTime.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var dt)
+            ? dt
+            : null;
+}

@@ -9,7 +9,7 @@ $ProgressPreference = "SilentlyContinue"
 $Root = Split-Path -Parent $PSScriptRoot
 $Dist = Join-Path $Root "dist"
 $ToolsCache = Join-Path $Dist "_tools_cache"
-$Version = "2.1.0"
+$Version = "2.2.0"
 
 New-Item -ItemType Directory -Force -Path $Dist, $ToolsCache | Out-Null
 

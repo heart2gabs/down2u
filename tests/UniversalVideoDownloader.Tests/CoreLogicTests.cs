@@ -44,7 +44,12 @@ public sealed class CoreLogicTests
     [InlineData("https://www.pixiv.net/en/artworks/12345678", "pixiv")]
     [InlineData("https://www.flickr.com/photos/user/1234567890/", "flickr")]
     [InlineData("https://www.deviantart.com/artist/art/Sample-12345", "deviantart")]
-    public void PlatformRegistry_DetectsAll29PriorityPlatforms(string url, string expectedId)
+    [InlineData("https://soundcloud.com/artist/sample-track", "soundcloud")]
+    [InlineData("https://on.soundcloud.com/abc123", "soundcloud")]
+    [InlineData("https://artist.bandcamp.com/album/sample-album", "bandcamp")]
+    [InlineData("https://bandcamp.com/discover", "bandcamp")]
+    [InlineData("https://www.mixcloud.com/dj/sample-mix/", "mixcloud")]
+    public void PlatformRegistry_DetectsAll32PriorityPlatforms(string url, string expectedId)
     {
         var validation = UrlValidator.Validate(url);
         Assert.True(validation.IsValid);
@@ -53,9 +58,9 @@ public sealed class CoreLogicTests
     }
 
     [Fact]
-    public void PlatformRegistry_HasExactly29PriorityPlatforms()
+    public void PlatformRegistry_HasExactly32PriorityPlatforms()
     {
-        Assert.Equal(29, PlatformRegistry.PriorityPlatforms.Count);
+        Assert.Equal(32, PlatformRegistry.PriorityPlatforms.Count);
     }
 
     [Theory]

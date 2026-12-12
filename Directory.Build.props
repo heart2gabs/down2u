@@ -5,9 +5,9 @@
     <LangVersion>latest</LangVersion>
     <Authors>down2u Contributors</Authors>
     <Product>down2u</Product>
-    <Version>2.1.0</Version>
-    <AssemblyVersion>2.1.0.0</AssemblyVersion>
-    <FileVersion>2.1.0.0</FileVersion>
+    <Version>2.2.0</Version>
+    <AssemblyVersion>2.2.0.0</AssemblyVersion>
+    <FileVersion>2.2.0.0</FileVersion>
     <Copyright>Copyright © 2026 down2u</Copyright>
     <Deterministic>true</Deterministic>
   </PropertyGroup>

@@ -2,7 +2,7 @@
 ; Per-user installation (no admin privileges required), multi-language (pt-BR, en-US, es-ES)
 
 #define MyAppName "down2u"
-#define MyAppVersion "2.1.0"
+#define MyAppVersion "2.2.0"
 #define MyAppPublisher "down2u"
 #define MyAppExeName "down2u.exe"
 
@@ -68,6 +68,9 @@ Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flac\shell\down2uC
 Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ogg\shell\down2uConvert"; Flags: uninsdeletekey dontcreatekey
 Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.opus\shell\down2uConvert"; Flags: uninsdeletekey dontcreatekey
 Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wma\shell\down2uConvert"; Flags: uninsdeletekey dontcreatekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aiff\shell\down2uConvert"; Flags: uninsdeletekey dontcreatekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aif\shell\down2uConvert"; Flags: uninsdeletekey dontcreatekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.alac\shell\down2uConvert"; Flags: uninsdeletekey dontcreatekey
 Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpg\shell\down2uConvert"; Flags: uninsdeletekey dontcreatekey
 Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpeg\shell\down2uConvert"; Flags: uninsdeletekey dontcreatekey
 Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.png\shell\down2uConvert"; Flags: uninsdeletekey dontcreatekey

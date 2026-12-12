@@ -223,7 +223,12 @@ public sealed class EnumFriendlyNameConverter : IValueConverter
         {
             VideoQualityPreset q => q == VideoQualityPreset.Best ? loc["Preview_QualityBest"] : FormatSelectionEngine.FormatPresetLabel(q),
             VideoContainer vc => vc.ToString().ToUpperInvariant(),
-            AudioFormat af => af.ToString().ToUpperInvariant(),
+            AudioFormat af => af switch
+            {
+                AudioFormat.Alac => "ALAC (M4A)",
+                AudioFormat.Aac => "AAC (M4A)",
+                _ => af.ToString().ToUpperInvariant()
+            },
             AudioBitrate ab => ab == AudioBitrate.Original ? "Original" : $"{(int)ab} kbps",
             VideoCodecPreference cp => FormatSelectionEngine.FormatCodecLabel(cp),
             MediaCategory mc => mc switch

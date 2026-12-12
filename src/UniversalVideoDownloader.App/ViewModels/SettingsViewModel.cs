@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Globalization;
 using System.IO;
 using System.Windows;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -96,6 +97,15 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private bool _exportGalleryAsZip;
     [ObservableProperty] private bool _keepFilesAfterZip = true;
 
+    // Audio & Podcasts Defaults (v2.2)
+    [ObservableProperty] private bool _audioPreserveOriginalQuality = true;
+    [ObservableProperty] private string _defaultAudioSampleRateKey = "0";
+    [ObservableProperty] private string _defaultAudioChannelsKey = "0";
+    [ObservableProperty] private string _defaultLoudnessTargetKey = "-14";
+    [ObservableProperty] private bool _normalizeDownloadedAudio;
+    [ObservableProperty] private bool _saveLyricsWhenAvailable;
+    [ObservableProperty] private string _rssAutoCheckIntervalKey = "0";
+
     // Advanced
     [ObservableProperty] private string _customDependenciesDirectory = string.Empty;
     [ObservableProperty] private bool _autoCheckDependencyUpdates;
@@ -120,6 +130,11 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private string _settingsBackupMessage = string.Empty;
 
     public ObservableCollection<FilterOption> PreferredAudioLanguageOptions { get; } = [];
+    public ObservableCollection<FilterOption> AudioSampleRateOptions { get; } = [];
+    public ObservableCollection<FilterOption> AudioChannelOptions { get; } = [];
+    public ObservableCollection<FilterOption> LoudnessTargetOptions { get; } = [];
+    public ObservableCollection<FilterOption> RssAutoCheckIntervalOptions { get; } = [];
+    public IReadOnlyList<AudioFormat> AudioFormats { get; } = Enum.GetValues<AudioFormat>();
 
     public IReadOnlyList<FilterOption> LanguageOptions { get; } =
     [
@@ -181,6 +196,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         _paths = paths;
 
         RebuildPreferredAudioLanguageOptions();
+        RebuildAudioDefaultsOptions();
         LoadFromModel(settingsService.Current);
         RefreshCompanionStatus();
         UpdateOutputDriveFreeSpace();
@@ -213,6 +229,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         LocalizationService.Instance.LanguageChanged += (_, _) =>
         {
             RebuildPreferredAudioLanguageOptions();
+            RebuildAudioDefaultsOptions();
             RefreshCompanionStatus();
             RefreshLocalizedDiagnosticsDisplay();
             UpdateOutputDriveFreeSpace();
@@ -248,6 +265,52 @@ public sealed partial class SettingsViewModel : ObservableObject
             }
 
             PreferredAudioLanguage = string.IsNullOrWhiteSpace(current) ? "original" : current;
+        }
+        finally
+        {
+            _suppressSave = prevSuppress;
+        }
+    }
+
+    private void RebuildAudioDefaultsOptions()
+    {
+        var curSr = DefaultAudioSampleRateKey;
+        var curCh = DefaultAudioChannelsKey;
+        var curLufs = DefaultLoudnessTargetKey;
+        var curRss = RssAutoCheckIntervalKey;
+        var prevSuppress = _suppressSave;
+        _suppressSave = true;
+        try
+        {
+            var loc = LocalizationService.Instance;
+            AudioSampleRateOptions.Clear();
+            AudioSampleRateOptions.Add(new("0", loc["Audio_SampleRateOriginal"]));
+            AudioSampleRateOptions.Add(new("44100", "44.1 kHz"));
+            AudioSampleRateOptions.Add(new("48000", "48 kHz"));
+
+            AudioChannelOptions.Clear();
+            AudioChannelOptions.Add(new("0", loc["Audio_ChannelsOriginal"]));
+            AudioChannelOptions.Add(new("2", loc["Audio_ChannelsStereo"]));
+            AudioChannelOptions.Add(new("1", loc["Audio_ChannelsMono"]));
+
+            LoudnessTargetOptions.Clear();
+            LoudnessTargetOptions.Add(new("-14", loc["Audio_Lufs14"]));
+            LoudnessTargetOptions.Add(new("-16", loc["Audio_Lufs16"]));
+            LoudnessTargetOptions.Add(new("-23", loc["Audio_Lufs23"]));
+
+            RssAutoCheckIntervalOptions.Clear();
+            RssAutoCheckIntervalOptions.Add(new("0", loc["Settings_RssIntervalManual"]));
+            RssAutoCheckIntervalOptions.Add(new("30", loc["Settings_RssInterval30m"]));
+            RssAutoCheckIntervalOptions.Add(new("60", loc["Settings_RssInterval1h"]));
+            RssAutoCheckIntervalOptions.Add(new("180", loc["Settings_RssInterval3h"]));
+            RssAutoCheckIntervalOptions.Add(new("360", loc["Settings_RssInterval6h"]));
+            RssAutoCheckIntervalOptions.Add(new("720", loc["Settings_RssInterval12h"]));
+            RssAutoCheckIntervalOptions.Add(new("1440", loc["Settings_RssInterval24h"]));
+
+            DefaultAudioSampleRateKey = string.IsNullOrWhiteSpace(curSr) ? "0" : curSr;
+            DefaultAudioChannelsKey = string.IsNullOrWhiteSpace(curCh) ? "0" : curCh;
+            DefaultLoudnessTargetKey = string.IsNullOrWhiteSpace(curLufs) ? "-14" : curLufs;
+            RssAutoCheckIntervalKey = string.IsNullOrWhiteSpace(curRss) ? "0" : curRss;
         }
         finally
         {
@@ -370,6 +433,13 @@ public sealed partial class SettingsViewModel : ObservableObject
             OrganizeByDate = s.OrganizeByDate;
             ExportGalleryAsZip = s.ExportGalleryAsZip;
             KeepFilesAfterZip = s.KeepFilesAfterZip;
+            AudioPreserveOriginalQuality = s.AudioPreserveOriginalQuality;
+            DefaultAudioSampleRateKey = s.DefaultAudioSampleRate.ToString(CultureInfo.InvariantCulture);
+            DefaultAudioChannelsKey = s.DefaultAudioChannels.ToString(CultureInfo.InvariantCulture);
+            DefaultLoudnessTargetKey = ((int)Math.Round(SettingsService.NormalizeLoudnessTargetLufs(s.DefaultLoudnessTargetLufs))).ToString(CultureInfo.InvariantCulture);
+            NormalizeDownloadedAudio = s.NormalizeDownloadedAudio;
+            SaveLyricsWhenAvailable = s.SaveLyricsWhenAvailable;
+            RssAutoCheckIntervalKey = s.RssAutoCheckIntervalMinutes.ToString(CultureInfo.InvariantCulture);
 
             CustomDependenciesDirectory = s.CustomDependenciesDirectory;
             AutoCheckDependencyUpdates = s.AutoCheckDependencyUpdates;
@@ -557,6 +627,13 @@ public sealed partial class SettingsViewModel : ObservableObject
     partial void OnOrganizeByDateChanged(bool value) => PersistSettings();
     partial void OnExportGalleryAsZipChanged(bool value) => PersistSettings();
     partial void OnKeepFilesAfterZipChanged(bool value) => PersistSettings();
+    partial void OnAudioPreserveOriginalQualityChanged(bool value) => PersistSettings();
+    partial void OnDefaultAudioSampleRateKeyChanged(string value) => PersistSettings();
+    partial void OnDefaultAudioChannelsKeyChanged(string value) => PersistSettings();
+    partial void OnDefaultLoudnessTargetKeyChanged(string value) => PersistSettings();
+    partial void OnNormalizeDownloadedAudioChanged(bool value) => PersistSettings();
+    partial void OnSaveLyricsWhenAvailableChanged(bool value) => PersistSettings();
+    partial void OnRssAutoCheckIntervalKeyChanged(string value) => PersistSettings();
     partial void OnCustomDependenciesDirectoryChanged(string value) => PersistSettings();
     partial void OnAutoCheckDependencyUpdatesChanged(bool value) => PersistSettings();
     partial void OnConversionPresetChanged(string value) => PersistSettings();
@@ -630,6 +707,17 @@ public sealed partial class SettingsViewModel : ObservableObject
         s.OrganizeByDate = OrganizeByDate;
         s.ExportGalleryAsZip = ExportGalleryAsZip;
         s.KeepFilesAfterZip = KeepFilesAfterZip;
+        s.AudioPreserveOriginalQuality = AudioPreserveOriginalQuality;
+        s.DefaultAudioSampleRate = int.TryParse(DefaultAudioSampleRateKey, NumberStyles.Integer, CultureInfo.InvariantCulture, out var sr) && sr is 44100 or 48000 ? sr : 0;
+        s.DefaultAudioChannels = int.TryParse(DefaultAudioChannelsKey, NumberStyles.Integer, CultureInfo.InvariantCulture, out var ch) && ch is 1 or 2 ? ch : 0;
+        s.DefaultLoudnessTargetLufs = double.TryParse(DefaultLoudnessTargetKey, NumberStyles.Float, CultureInfo.InvariantCulture, out var lufs)
+            ? SettingsService.NormalizeLoudnessTargetLufs(lufs)
+            : -14.0;
+        s.NormalizeDownloadedAudio = NormalizeDownloadedAudio;
+        s.SaveLyricsWhenAvailable = SaveLyricsWhenAvailable;
+        s.RssAutoCheckIntervalMinutes = int.TryParse(RssAutoCheckIntervalKey, NumberStyles.Integer, CultureInfo.InvariantCulture, out var rssMin) && rssMin is 30 or 60 or 180 or 360 or 720 or 1440
+            ? rssMin
+            : 0;
 
         s.CustomDependenciesDirectory = CustomDependenciesDirectory;
         s.AutoCheckDependencyUpdates = AutoCheckDependencyUpdates;

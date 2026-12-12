@@ -16,6 +16,53 @@ public partial class HomeView : UserControl
     {
         InitializeComponent();
         PreviewKeyDown += HomeView_OnPreviewKeyDown;
+        SizeChanged += HomeView_OnSizeChanged;
+        Loaded += (_, _) => UpdateResponsiveHeroSubActionLayout(ActualWidth);
+        Unloaded += (_, _) =>
+        {
+            if (DataContext is HomeViewModel vm)
+                vm.StopAudioPreview();
+        };
+    }
+
+    private void HomeView_OnSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (e.WidthChanged)
+            UpdateResponsiveHeroSubActionLayout(e.NewSize.Width);
+    }
+
+    private void UpdateResponsiveHeroSubActionLayout(double viewWidth)
+    {
+        if (CategoryHintBorder is null)
+            return;
+
+        // On narrow Windows 11 Snap widths (< 740px inner view width), drop the category segmented pill
+        // cleanly onto a second row so Portuguese/Spanish/English labels never clip.
+        var isNarrow = viewWidth > 0 && viewWidth < 740;
+        if (isNarrow)
+        {
+            Grid.SetRow(CategoryHintBorder, 1);
+            Grid.SetColumn(CategoryHintBorder, 0);
+            Grid.SetColumnSpan(CategoryHintBorder, 3);
+            CategoryHintBorder.HorizontalAlignment = HorizontalAlignment.Left;
+            CategoryHintBorder.Margin = new Thickness(0, 10, 0, 0);
+        }
+        else
+        {
+            Grid.SetRow(CategoryHintBorder, 0);
+            Grid.SetColumn(CategoryHintBorder, 1);
+            Grid.SetColumnSpan(CategoryHintBorder, 1);
+            CategoryHintBorder.HorizontalAlignment = HorizontalAlignment.Center;
+            CategoryHintBorder.Margin = new Thickness(0);
+        }
+    }
+
+    private void AudioPreviewSlider_OnPreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is Slider slider && DataContext is HomeViewModel vm)
+        {
+            vm.SeekAudioPreview(slider.Value);
+        }
     }
 
     private void HomeView_OnPreviewKeyDown(object sender, KeyEventArgs e)

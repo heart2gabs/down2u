@@ -155,6 +155,81 @@ public sealed class ProcessRunner : IDisposable
         return process.ExitCode;
     }
 
+    public async Task<int> RunBinaryStdoutAsync(
+        string executablePath,
+        IEnumerable<string> arguments,
+        Func<Stream, CancellationToken, Task> consumeStdoutAsync,
+        Action<string>? onStderrLine = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(executablePath) ||
+            !Path.IsPathFullyQualified(executablePath) ||
+            !File.Exists(executablePath))
+        {
+            throw new InvalidOperationException("An explicit existing executable path is required.");
+        }
+
+        var psi = new ProcessStartInfo
+        {
+            FileName = executablePath,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardErrorEncoding = Encoding.UTF8
+        };
+
+        foreach (var arg in arguments)
+        {
+            psi.ArgumentList.Add(arg);
+        }
+
+        using var process = new Process { StartInfo = psi };
+        if (!process.Start())
+        {
+            throw new InvalidOperationException($"Failed to start process: {Path.GetFileName(executablePath)}");
+        }
+
+        _jobObject.TryAssignProcess(process);
+
+        using var registration = cancellationToken.Register(() =>
+        {
+            try
+            {
+                if (!process.HasExited)
+                    process.Kill(entireProcessTree: true);
+            }
+            catch
+            {
+                // Ignore race
+            }
+        });
+
+        var stdoutTask = consumeStdoutAsync(process.StandardOutput.BaseStream, cancellationToken);
+        var stderrTask = ReadStreamLinesAsync(process.StandardError, onStderrLine, cancellationToken);
+
+        try
+        {
+            await Task.WhenAll(stdoutTask, stderrTask).ConfigureAwait(false);
+            await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            try
+            {
+                if (!process.HasExited)
+                    process.Kill(entireProcessTree: true);
+            }
+            catch
+            {
+                // Ignore race
+            }
+            throw;
+        }
+
+        return process.ExitCode;
+    }
+
     public static List<string> NormalizeToolArguments(string executablePath, IEnumerable<string> arguments)
     {
         var argList = arguments.ToList();

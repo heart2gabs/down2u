@@ -54,6 +54,16 @@ public sealed class AppSettings
     public bool ExportGalleryAsZip { get; set; } = false;
     public bool KeepFilesAfterZip { get; set; } = true;
 
+    // Audio & Podcasts (v2.2)
+    public bool AudioPreserveOriginalQuality { get; set; } = true;
+    public int DefaultAudioSampleRate { get; set; } = 0; // 0 = original, 44100, 48000
+    public int DefaultAudioChannels { get; set; } = 0; // 0 = original, 1 = mono, 2 = stereo
+    public int? DefaultAudioVbrQuality { get; set; } = null; // Optional codec VBR level (0..9)
+    public double DefaultLoudnessTargetLufs { get; set; } = -14.0; // -14, -16, -23
+    public bool NormalizeDownloadedAudio { get; set; } = false;
+    public bool SaveLyricsWhenAvailable { get; set; } = false;
+    public int RssAutoCheckIntervalMinutes { get; set; } = 0; // 0 = manual only (zero background network calls by default)
+
     // Advanced
     public string CustomDependenciesDirectory { get; set; } = string.Empty;
     public bool AutoCheckDependencyUpdates { get; set; } = false; // Disabled by default (no background network calls on startup)

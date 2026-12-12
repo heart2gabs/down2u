@@ -419,6 +419,8 @@ public partial class App : Application
                 // Cancel conversion without deadlocking UI thread awaiting a UI-bound continuation (P1-14)
                 converter?.CancelForShutdown();
 
+                _serviceProvider.GetService<HomeViewModel>()?.StopAudioPreview();
+
                 var dm = _serviceProvider.GetService<IDownloadManager>();
                 if (dm is not null)
                 {
@@ -454,6 +456,7 @@ public partial class App : Application
         services.AddSingleton<SqliteConnectionFactory>();
         services.AddSingleton<IHistoryRepository, SqliteHistoryRepository>();
         services.AddSingleton<IDownloadQueueRepository, SqliteDownloadQueueRepository>();
+        services.AddSingleton<IRssSubscriptionRepository, SqliteRssRepository>();
         services.AddSingleton<ProcessRunner>();
 
         services.AddSingleton(_ =>
@@ -512,11 +515,16 @@ public partial class App : Application
         services.AddSingleton<IMediaExtractor, ThreadsExtractor>();
         services.AddSingleton<IMediaExtractor, KwaiExtractor>();
         services.AddSingleton<IMediaExtractor, DirectImageExtractor>();
+        services.AddSingleton<RssPodcastExtractor>();
+        services.AddSingleton<IMediaExtractor>(sp => sp.GetRequiredService<RssPodcastExtractor>());
         services.AddSingleton<IMediaExtractor, YtDlpExtractor>();
         services.AddSingleton<IMediaExtractor, GalleryDlExtractor>();
         services.AddSingleton<IMediaExtractor, PublicMediaFallbackExtractor>();
         services.AddSingleton<IMediaAnalysisService, MediaAnalysisService>();
 
+        services.AddSingleton<IRssSubscriptionService, RssSubscriptionService>();
+        services.AddSingleton<IAudioMetadataService, AudioMetadataService>();
+        services.AddSingleton<IAudioWaveformService, AudioWaveformService>();
         services.AddSingleton<ILocalImageProcessingService, LocalImageProcessingService>();
         services.AddSingleton<IDownloadManager, DownloadManager>();
         services.AddSingleton<ILocalMediaConverterService, LocalMediaConverterService>();

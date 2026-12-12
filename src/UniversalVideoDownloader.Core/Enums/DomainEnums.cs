@@ -132,7 +132,10 @@ public enum AudioFormat
     Wav,
     Flac,
     Ogg,
-    Opus
+    Opus,
+    Aiff,
+    Wma,
+    Alac
 }
 
 public enum AudioBitrate

@@ -109,11 +109,13 @@ public sealed partial class ConverterViewModel : ObservableObject
 {
     private readonly ILocalMediaConverterService _converterService;
     private readonly ILocalImageProcessingService _imageService;
+    private readonly IAudioWaveformService _waveformService;
     private readonly IHistoryRepository _historyRepo;
     private readonly ISettingsService _settingsService;
     private readonly ShellService _shell;
     private readonly NotificationService _notifications;
     private CancellationTokenSource? _cts;
+    private CancellationTokenSource? _waveformCts;
     private Task? _activeBatchTask;
 
     private static readonly IReadOnlyList<LocalConversionPreset> VideoPresets =
@@ -151,6 +153,10 @@ public sealed partial class ConverterViewModel : ObservableObject
     public ObservableCollection<ConverterItemViewModel> Items { get; } = [];
     public ObservableCollection<string> RecentOutputDirectories { get; } = [];
     public ObservableCollection<string> FavoriteOutputDirectories { get; } = [];
+    public ObservableCollection<FilterOption> AudioSampleRateOptions { get; } = [];
+    public ObservableCollection<FilterOption> AudioChannelOptions { get; } = [];
+    public ObservableCollection<FilterOption> AudioVbrOptions { get; } = [];
+    public ObservableCollection<FilterOption> LoudnessTargetOptions { get; } = [];
 
     public IReadOnlyList<LocalConversionPreset> Presets => SelectedConverterCategory == MediaCategory.Audio ? AudioPresets : VideoPresets;
     public IReadOnlyList<AudioFormat> AudioFormats { get; } = Enum.GetValues<AudioFormat>();
@@ -183,6 +189,13 @@ public sealed partial class ConverterViewModel : ObservableObject
     [ObservableProperty] private string _customTargetMbText = "10";
     [ObservableProperty] private AudioFormat _selectedAudioFormat = AudioFormat.Mp3;
     [ObservableProperty] private AudioBitrate _selectedAudioBitrate = AudioBitrate.Kbps320;
+    [ObservableProperty] private bool _preserveOriginalAudioQuality;
+    [ObservableProperty] private string _selectedAudioSampleRateKey = "0";
+    [ObservableProperty] private string _selectedAudioChannelsKey = "0";
+    [ObservableProperty] private string _selectedAudioVbrKey = "off";
+    [ObservableProperty] private string _selectedLoudnessTargetKey = "-14";
+    [ObservableProperty] private bool _showAudioLosslessFromLossyWarning;
+    [ObservableProperty] private string _audioLosslessFromLossyWarningText = string.Empty;
     [ObservableProperty] private int _selectedResizeHeight = 1080;
     [ObservableProperty] private int _animatedFps = 15;
     [ObservableProperty] private int _animatedMaxWidth = 480;
@@ -209,6 +222,12 @@ public sealed partial class ConverterViewModel : ObservableObject
     [ObservableProperty] private bool _isPreviewPlaying;
     [ObservableProperty] private bool _isCapturingFrame;
 
+    // v2.2 Interactive Audio Waveform
+    [ObservableProperty] private IReadOnlyList<float>? _waveformPeaks;
+    [ObservableProperty] private bool _isLoadingWaveform;
+    [ObservableProperty] private double? _trimStartSeconds;
+    [ObservableProperty] private double? _trimEndSeconds;
+
     // v2.0.5 Concatenation Output Banner
     [ObservableProperty] private string? _lastConcatOutputPath;
     [ObservableProperty] private string _lastConcatSummaryText = string.Empty;
@@ -227,11 +246,16 @@ public sealed partial class ConverterViewModel : ObservableObject
 
     public bool IsCustomSizeSelected => IsVideoOrAudioCategory && SelectedPreset == LocalConversionPreset.CompressCustomTargetMb;
     public bool IsExtractAudioSelected => IsVideoOrAudioCategory && SelectedPreset == LocalConversionPreset.ExtractAudio;
+    public bool IsNormalizeLufsSelected => IsVideoOrAudioCategory && SelectedPreset == LocalConversionPreset.NormalizeAudioLufs;
+    public bool ShowExtractAudioFormatControls => IsExtractAudioSelected && !PreserveOriginalAudioQuality;
+    public bool ShowExtractAudioVbr => ShowExtractAudioFormatControls && FormatSelectionEngine.SupportsAudioVbr(SelectedAudioFormat);
+    public bool ShowExtractAudioBitrate => ShowExtractAudioFormatControls && !FormatSelectionEngine.IsLosslessAudioFormat(SelectedAudioFormat) && SelectedAudioVbrKey == "off";
     public bool IsAnimatedSelected => IsVideoOrAudioCategory && SelectedPreset is LocalConversionPreset.ConvertToGif or LocalConversionPreset.ConvertToWebP;
     public bool IsResizeSelected => IsVideoOrAudioCategory && SelectedPreset == LocalConversionPreset.ResizeResolution;
     public bool IsConcatSelected => IsVideoOrAudioCategory && SelectedPreset == LocalConversionPreset.ConcatenateClips;
     public bool ShowTrimToggle => IsVideoOrAudioCategory && !IsConcatSelected && HasItems;
     public bool HasPreviewItem => !IsImageCategory && SelectedItem is not null && !SelectedItem.IsImage && File.Exists(SelectedItem.InputFilePath);
+    public bool ShowWaveform => HasPreviewItem && (SelectedItem?.ProbeResult?.HasAudio ?? true);
     public bool PreviewItemHasVideo => HasPreviewItem && SelectedItem!.HasVideo;
     public bool CanCaptureFrame => PreviewItemHasVideo && !IsCapturingFrame && !IsConverting;
     public string PreviewPositionText => ByteFormatter.FormatTimestamp(PreviewPositionSeconds);
@@ -258,6 +282,7 @@ public sealed partial class ConverterViewModel : ObservableObject
     public ConverterViewModel(
         ILocalMediaConverterService converterService,
         ILocalImageProcessingService imageService,
+        IAudioWaveformService waveformService,
         IHistoryRepository historyRepo,
         ISettingsService settingsService,
         ShellService shell,
@@ -265,6 +290,7 @@ public sealed partial class ConverterViewModel : ObservableObject
     {
         _converterService = converterService;
         _imageService = imageService;
+        _waveformService = waveformService;
         _historyRepo = historyRepo;
         _settingsService = settingsService;
         _shell = shell;
@@ -272,6 +298,14 @@ public sealed partial class ConverterViewModel : ObservableObject
         CustomOutputDirectory = settingsService.Current.OutputDirectory;
         ImageQuality = Math.Clamp(settingsService.Current.DefaultImageQuality, 1, 100);
         StripImageMetadata = !settingsService.Current.PreserveImageMetadata;
+        SelectedAudioFormat = settingsService.Current.DefaultAudioFormat;
+        SelectedAudioSampleRateKey = settingsService.Current.DefaultAudioSampleRate.ToString(CultureInfo.InvariantCulture);
+        SelectedAudioChannelsKey = settingsService.Current.DefaultAudioChannels.ToString(CultureInfo.InvariantCulture);
+        SelectedAudioVbrKey = settingsService.Current.DefaultAudioVbrQuality.HasValue
+            ? settingsService.Current.DefaultAudioVbrQuality.Value.ToString(CultureInfo.InvariantCulture)
+            : "off";
+        SelectedLoudnessTargetKey = ((int)Math.Round(LocalMediaConverterService.NormalizeLoudnessTargetLufs(settingsService.Current.DefaultLoudnessTargetLufs))).ToString(CultureInfo.InvariantCulture);
+        RebuildAudioOptionLabels();
         SyncFolderShortcuts(settingsService.Current);
 
         settingsService.SettingsChanged += (_, s) =>
@@ -286,10 +320,48 @@ public sealed partial class ConverterViewModel : ObservableObject
         Items.CollectionChanged += (_, _) => NotifyQueueMetricsChanged();
         LocalizationService.Instance.LanguageChanged += (_, _) =>
         {
+            RebuildAudioOptionLabels();
             NotifyQueueMetricsChanged();
             ValidateTrimInputs();
+            UpdateAudioLosslessWarning();
             OnPropertyChanged(nameof(Presets));
         };
+    }
+
+    private void RebuildAudioOptionLabels()
+    {
+        var loc = LocalizationService.Instance;
+        var curSr = SelectedAudioSampleRateKey;
+        var curCh = SelectedAudioChannelsKey;
+        var curVbr = SelectedAudioVbrKey;
+        var curLufs = SelectedLoudnessTargetKey;
+
+        AudioSampleRateOptions.Clear();
+        AudioSampleRateOptions.Add(new("0", loc["Audio_SampleRateOriginal"]));
+        AudioSampleRateOptions.Add(new("44100", "44.1 kHz"));
+        AudioSampleRateOptions.Add(new("48000", "48 kHz"));
+
+        AudioChannelOptions.Clear();
+        AudioChannelOptions.Add(new("0", loc["Audio_ChannelsOriginal"]));
+        AudioChannelOptions.Add(new("2", loc["Audio_ChannelsStereo"]));
+        AudioChannelOptions.Add(new("1", loc["Audio_ChannelsMono"]));
+
+        AudioVbrOptions.Clear();
+        AudioVbrOptions.Add(new("off", loc["Audio_VbrOff"]));
+        AudioVbrOptions.Add(new("0", loc["Audio_VbrBest"]));
+        AudioVbrOptions.Add(new("2", loc["Audio_VbrHigh"]));
+        AudioVbrOptions.Add(new("4", loc["Audio_VbrBalanced"]));
+        AudioVbrOptions.Add(new("6", loc["Audio_VbrCompact"]));
+
+        LoudnessTargetOptions.Clear();
+        LoudnessTargetOptions.Add(new("-14", loc["Audio_Lufs14"]));
+        LoudnessTargetOptions.Add(new("-16", loc["Audio_Lufs16"]));
+        LoudnessTargetOptions.Add(new("-23", loc["Audio_Lufs23"]));
+
+        SelectedAudioSampleRateKey = string.IsNullOrWhiteSpace(curSr) ? "0" : curSr;
+        SelectedAudioChannelsKey = string.IsNullOrWhiteSpace(curCh) ? "0" : curCh;
+        SelectedAudioVbrKey = string.IsNullOrWhiteSpace(curVbr) ? "off" : curVbr;
+        SelectedLoudnessTargetKey = string.IsNullOrWhiteSpace(curLufs) ? "-14" : curLufs;
     }
 
     private void SyncFolderShortcuts(AppSettings s)
@@ -343,14 +415,21 @@ public sealed partial class ConverterViewModel : ObservableObject
         PreviewDurationSeconds = value?.DurationSeconds ?? 0;
         IsPreviewPlaying = false;
         OnPropertyChanged(nameof(HasPreviewItem));
+        OnPropertyChanged(nameof(ShowWaveform));
         OnPropertyChanged(nameof(PreviewItemHasVideo));
         OnPropertyChanged(nameof(CanCaptureFrame));
         OnPropertyChanged(nameof(PreviewPositionText));
         OnPropertyChanged(nameof(PreviewDurationText));
+        UpdateAudioLosslessWarning();
 
         if (IsTrimPreviewOpen)
         {
             PreviewSourceChanged?.Invoke(this, value?.InputFilePath);
+            _ = LoadWaveformForSelectedItemAsync();
+        }
+        else
+        {
+            CancelAndClearWaveform();
         }
     }
 
@@ -362,6 +441,70 @@ public sealed partial class ConverterViewModel : ObservableObject
         }
 
         PreviewSourceChanged?.Invoke(this, value ? SelectedItem?.InputFilePath : null);
+        if (value)
+            _ = LoadWaveformForSelectedItemAsync();
+        else
+            CancelAndClearWaveform();
+    }
+
+    private void CancelAndClearWaveform()
+    {
+        try { _waveformCts?.Cancel(); } catch { }
+        try { _waveformCts?.Dispose(); } catch { }
+        _waveformCts = null;
+        IsLoadingWaveform = false;
+        WaveformPeaks = null;
+    }
+
+    private async Task LoadWaveformForSelectedItemAsync()
+    {
+        CancelAndClearWaveform();
+        var item = SelectedItem;
+        if (!IsTrimPreviewOpen || item is null || item.IsImage || !File.Exists(item.InputFilePath))
+            return;
+
+        if (item.ProbeResult is not null && !item.ProbeResult.HasAudio)
+            return;
+
+        var cts = new CancellationTokenSource();
+        _waveformCts = cts;
+        IsLoadingWaveform = true;
+
+        try
+        {
+            var data = await _waveformService.GenerateWaveformAsync(
+                item.InputFilePath,
+                targetPeaks: 240,
+                knownDurationSeconds: item.DurationSeconds > 0 ? item.DurationSeconds : null,
+                cancellationToken: cts.Token);
+
+            if (!ReferenceEquals(_waveformCts, cts) || cts.IsCancellationRequested)
+                return;
+
+            await Application.Current.Dispatcher.InvokeAsync(() =>
+            {
+                if (!ReferenceEquals(_waveformCts, cts))
+                    return;
+                WaveformPeaks = data?.Peaks;
+                if (data is { DurationSeconds: > 0 } && PreviewDurationSeconds <= 0)
+                    PreviewDurationSeconds = data.DurationSeconds;
+            });
+        }
+        catch (OperationCanceledException)
+        {
+            // Expected on fast file switch or close
+        }
+        finally
+        {
+            if (ReferenceEquals(_waveformCts, cts))
+            {
+                await Application.Current.Dispatcher.InvokeAsync(() =>
+                {
+                    if (ReferenceEquals(_waveformCts, cts))
+                        IsLoadingWaveform = false;
+                });
+            }
+        }
     }
 
     partial void OnPreviewPositionSecondsChanged(double value) => OnPropertyChanged(nameof(PreviewPositionText));
@@ -383,6 +526,10 @@ public sealed partial class ConverterViewModel : ObservableObject
     {
         OnPropertyChanged(nameof(IsCustomSizeSelected));
         OnPropertyChanged(nameof(IsExtractAudioSelected));
+        OnPropertyChanged(nameof(IsNormalizeLufsSelected));
+        OnPropertyChanged(nameof(ShowExtractAudioFormatControls));
+        OnPropertyChanged(nameof(ShowExtractAudioVbr));
+        OnPropertyChanged(nameof(ShowExtractAudioBitrate));
         OnPropertyChanged(nameof(IsAnimatedSelected));
         OnPropertyChanged(nameof(IsResizeSelected));
         OnPropertyChanged(nameof(IsConcatSelected));
@@ -398,10 +545,61 @@ public sealed partial class ConverterViewModel : ObservableObject
         LastConcatOutputPath = null;
         LastConcatSummaryText = string.Empty;
         LastConcatErrorMessage = null;
+        UpdateAudioLosslessWarning();
         ResetCompletedItemsForReconversion();
     }
 
-    partial void OnSelectedAudioFormatChanged(AudioFormat value) => ResetCompletedItemsForReconversion();
+    partial void OnSelectedAudioFormatChanged(AudioFormat value)
+    {
+        OnPropertyChanged(nameof(ShowExtractAudioVbr));
+        OnPropertyChanged(nameof(ShowExtractAudioBitrate));
+        UpdateAudioLosslessWarning();
+        ResetCompletedItemsForReconversion();
+    }
+
+    partial void OnPreserveOriginalAudioQualityChanged(bool value)
+    {
+        OnPropertyChanged(nameof(ShowExtractAudioFormatControls));
+        OnPropertyChanged(nameof(ShowExtractAudioVbr));
+        OnPropertyChanged(nameof(ShowExtractAudioBitrate));
+        UpdateAudioLosslessWarning();
+        ResetCompletedItemsForReconversion();
+    }
+
+    partial void OnSelectedAudioSampleRateKeyChanged(string value) => ResetCompletedItemsForReconversion();
+    partial void OnSelectedAudioChannelsKeyChanged(string value) => ResetCompletedItemsForReconversion();
+    partial void OnSelectedAudioVbrKeyChanged(string value)
+    {
+        OnPropertyChanged(nameof(ShowExtractAudioBitrate));
+        ResetCompletedItemsForReconversion();
+    }
+    partial void OnSelectedLoudnessTargetKeyChanged(string value) => ResetCompletedItemsForReconversion();
+
+    private void UpdateAudioLosslessWarning()
+    {
+        if (!IsExtractAudioSelected || PreserveOriginalAudioQuality || !FormatSelectionEngine.IsLosslessAudioFormat(SelectedAudioFormat))
+        {
+            ShowAudioLosslessFromLossyWarning = false;
+            AudioLosslessFromLossyWarningText = string.Empty;
+            return;
+        }
+
+        var probe = SelectedItem?.ProbeResult ?? Items.FirstOrDefault(i => i.ProbeResult is not null)?.ProbeResult;
+        if (probe is not null && FormatSelectionEngine.IsLossyAudioCodec(probe.AudioCodec))
+        {
+            var srcLabel = FormatSelectionEngine.NormalizeAudioCodecDisplay(probe.AudioCodec);
+            ShowAudioLosslessFromLossyWarning = true;
+            AudioLosslessFromLossyWarningText = LocalizationService.Instance.Format(
+                "Audio_LosslessFromLossyWarning",
+                srcLabel,
+                SelectedAudioFormat.ToString().ToUpperInvariant());
+        }
+        else
+        {
+            ShowAudioLosslessFromLossyWarning = false;
+            AudioLosslessFromLossyWarningText = string.Empty;
+        }
+    }
     partial void OnSelectedAudioBitrateChanged(AudioBitrate value) => ResetCompletedItemsForReconversion();
     partial void OnSelectedResizeHeightChanged(int value) => ResetCompletedItemsForReconversion();
     partial void OnCustomTargetMbTextChanged(string value) => ResetCompletedItemsForReconversion();
@@ -445,15 +643,21 @@ public sealed partial class ConverterViewModel : ObservableObject
         OnPropertyChanged(nameof(Presets));
         OnPropertyChanged(nameof(IsCustomSizeSelected));
         OnPropertyChanged(nameof(IsExtractAudioSelected));
+        OnPropertyChanged(nameof(IsNormalizeLufsSelected));
+        OnPropertyChanged(nameof(ShowExtractAudioFormatControls));
+        OnPropertyChanged(nameof(ShowExtractAudioVbr));
+        OnPropertyChanged(nameof(ShowExtractAudioBitrate));
         OnPropertyChanged(nameof(IsAnimatedSelected));
         OnPropertyChanged(nameof(IsResizeSelected));
         OnPropertyChanged(nameof(IsConcatSelected));
         OnPropertyChanged(nameof(ShowTrimToggle));
         OnPropertyChanged(nameof(HasPreviewItem));
+        OnPropertyChanged(nameof(ShowWaveform));
         OnPropertyChanged(nameof(PreviewItemHasVideo));
         OnPropertyChanged(nameof(CanCaptureFrame));
         OnPropertyChanged(nameof(CanStartConvert));
         OnPropertyChanged(nameof(ConvertButtonText));
+        UpdateAudioLosslessWarning();
 
         if (value == MediaCategory.Image)
         {
@@ -697,8 +901,12 @@ public sealed partial class ConverterViewModel : ObservableObject
                     {
                         PreviewDurationSeconds = item.DurationSeconds;
                         OnPropertyChanged(nameof(HasPreviewItem));
+                        OnPropertyChanged(nameof(ShowWaveform));
                         OnPropertyChanged(nameof(PreviewItemHasVideo));
                         OnPropertyChanged(nameof(CanCaptureFrame));
+                        UpdateAudioLosslessWarning();
+                        if (IsTrimPreviewOpen && WaveformPeaks is null && !IsLoadingWaveform)
+                            _ = LoadWaveformForSelectedItemAsync();
                     }
                 });
             }
@@ -969,6 +1177,15 @@ public sealed partial class ConverterViewModel : ObservableObject
                 IsOverallIndeterminate = true;
                 ConversionProgressChanged?.Invoke(this, EventArgs.Empty);
 
+                var parsedSampleRate = int.TryParse(SelectedAudioSampleRateKey, NumberStyles.Integer, CultureInfo.InvariantCulture, out var sr) ? sr : 0;
+                var parsedChannels = int.TryParse(SelectedAudioChannelsKey, NumberStyles.Integer, CultureInfo.InvariantCulture, out var ch) ? ch : 0;
+                int? parsedVbr = SelectedAudioVbrKey != "off" && int.TryParse(SelectedAudioVbrKey, NumberStyles.Integer, CultureInfo.InvariantCulture, out var vbr)
+                    ? Math.Clamp(vbr, 0, 9)
+                    : null;
+                var parsedLufs = double.TryParse(SelectedLoudnessTargetKey, NumberStyles.Float, CultureInfo.InvariantCulture, out var lufs)
+                    ? LocalMediaConverterService.NormalizeLoudnessTargetLufs(lufs)
+                    : -14.0;
+
                 var request = new LocalConversionRequest
                 {
                     InputFilePath = item.InputFilePath,
@@ -977,6 +1194,11 @@ public sealed partial class ConverterViewModel : ObservableObject
                     CustomTargetSizeMb = customMb,
                     AudioFormat = SelectedAudioFormat,
                     AudioBitrate = SelectedAudioBitrate,
+                    PreserveOriginalAudioQuality = PreserveOriginalAudioQuality,
+                    AudioSampleRate = parsedSampleRate,
+                    AudioChannels = parsedChannels,
+                    AudioVbrQuality = parsedVbr,
+                    LoudnessTargetLufs = parsedLufs,
                     TargetResizeHeight = SelectedResizeHeight,
                     TrimStartSeconds = trimStart,
                     TrimEndSeconds = trimEnd,
@@ -1336,10 +1558,14 @@ public sealed partial class ConverterViewModel : ObservableObject
         {
             TrimValidationError = LocalizationService.Instance["Preview_ClipInvalid"];
             TrimRangeBadgeText = string.Empty;
+            TrimStartSeconds = null;
+            TrimEndSeconds = null;
             return;
         }
 
         TrimValidationError = string.Empty;
+        TrimStartSeconds = start;
+        TrimEndSeconds = end;
         if (start.HasValue || end.HasValue)
         {
             var from = ByteFormatter.FormatTimestamp(start ?? 0);
@@ -1360,6 +1586,7 @@ public sealed partial class ConverterViewModel : ObservableObject
 
     public void CancelForShutdown()
     {
+        CancelAndClearWaveform();
         ReleasePreviewMediaRequested?.Invoke(this, EventArgs.Empty);
         try { _cts?.Cancel(); } catch { }
     }

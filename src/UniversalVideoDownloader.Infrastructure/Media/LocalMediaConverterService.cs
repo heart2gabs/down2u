@@ -32,7 +32,7 @@ public sealed class LocalMediaConverterService : ILocalMediaConverterService
 
     public static readonly HashSet<string> SupportedAudioExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
-        ".mp3", ".m4a", ".aac", ".wav", ".flac", ".ogg", ".opus", ".wma"
+        ".mp3", ".m4a", ".aac", ".wav", ".flac", ".ogg", ".opus", ".wma", ".aiff", ".aif", ".alac"
     };
 
     public static readonly HashSet<string> SupportedImageExtensions = new(StringComparer.OrdinalIgnoreCase)
@@ -1145,9 +1145,25 @@ public sealed class LocalMediaConverterService : ILocalMediaConverterService
             AudioFormat.Opus => c is "opus",
             AudioFormat.Ogg => c is "vorbis",
             AudioFormat.Flac => c is "flac",
-            AudioFormat.Wav => c.StartsWith("pcm_", StringComparison.Ordinal),
+            AudioFormat.Alac => c is "alac",
+            AudioFormat.Wav => c.StartsWith("pcm_", StringComparison.Ordinal) && c.EndsWith("le", StringComparison.Ordinal),
+            AudioFormat.Aiff => c.StartsWith("pcm_", StringComparison.Ordinal) && c.EndsWith("be", StringComparison.Ordinal),
+            AudioFormat.Wma => c.StartsWith("wma", StringComparison.Ordinal),
             _ => false
         };
+    }
+
+    public static double NormalizeLoudnessTargetLufs(double value)
+    {
+        if (Math.Abs(value - (-16.0)) <= 1.0) return -16.0;
+        if (Math.Abs(value - (-23.0)) <= 2.0) return -23.0;
+        return -14.0;
+    }
+
+    public static string BuildLoudnormFilter(double targetLufs)
+    {
+        var normalized = (int)Math.Round(NormalizeLoudnessTargetLufs(targetLufs));
+        return $"loudnorm=I={normalized}:TP=-1.5:LRA=11";
     }
 
     private static bool IsHardwareEncoderError(string stderr) =>
@@ -1168,7 +1184,7 @@ public sealed class LocalMediaConverterService : ILocalMediaConverterService
             LocalConversionPreset.CompressDiscord10Mb => 12L * 1024 * 1024,
             LocalConversionPreset.CompressWhatsApp25Mb => 28L * 1024 * 1024,
             LocalConversionPreset.CompressCustomTargetMb => (long)(Math.Clamp(request.CustomTargetSizeMb, 1.0, 4096.0) * 1.2 * 1024 * 1024),
-            LocalConversionPreset.ExtractAudio => request.AudioFormat is AudioFormat.Wav or AudioFormat.Flac
+            LocalConversionPreset.ExtractAudio => request.AudioFormat is AudioFormat.Wav or AudioFormat.Flac or AudioFormat.Aiff or AudioFormat.Alac
                 ? Math.Max(inputSizeBytes, 50L * 1024 * 1024)
                 : Math.Max(inputSizeBytes / 4, 10L * 1024 * 1024),
             _ => Math.Max(inputSizeBytes, 10L * 1024 * 1024)
@@ -1327,7 +1343,7 @@ public sealed class LocalMediaConverterService : ILocalMediaConverterService
             case LocalConversionPreset.NormalizeAudioLufs:
                 {
                     var outExt = Path.GetExtension(outputPath).ToLowerInvariant();
-                    args.AddRange(["-af", "loudnorm=I=-14:TP=-1.5:LRA=11"]);
+                    args.AddRange(["-af", BuildLoudnormFilter(request.LoudnessTargetLufs)]);
                     if (hasVideo)
                     {
                         args.AddRange(["-c:v", "copy"]);
@@ -1342,7 +1358,7 @@ public sealed class LocalMediaConverterService : ILocalMediaConverterService
                     else
                     {
                         args.Add("-vn");
-                        AppendAudioCodecByExtension(args, outExt);
+                        AppendAudioCodecByExtension(args, outExt, probe?.AudioCodec);
                     }
 
                     args.Add(outputPath);
@@ -1399,42 +1415,25 @@ public sealed class LocalMediaConverterService : ILocalMediaConverterService
             case LocalConversionPreset.ExtractAudio:
                 {
                     args.Add("-vn");
+                    var hasCustomAudioParams = request.AudioSampleRate is 44100 or 48000 ||
+                                               request.AudioChannels is 1 or 2 ||
+                                               request.AudioVbrQuality.HasValue;
                     var isOriginal = request.AudioBitrate == AudioBitrate.Original;
-                    if (isOriginal && IsStreamCopyCompatibleAudio(probe?.AudioCodec, request.AudioFormat))
+
+                    if ((request.PreserveOriginalAudioQuality && !hasCustomAudioParams) ||
+                        (!hasCustomAudioParams && isOriginal && IsStreamCopyCompatibleAudio(probe?.AudioCodec, request.AudioFormat)))
                     {
                         args.AddRange(["-c:a", "copy", outputPath]);
                         break;
                     }
 
-                    var bitrateArg = isOriginal ? "320k" : $"{(int)request.AudioBitrate}k";
-                    switch (request.AudioFormat)
-                    {
-                        case AudioFormat.Mp3:
-                            if (isOriginal)
-                                args.AddRange(["-c:a", "libmp3lame", "-q:a", "0"]);
-                            else
-                                args.AddRange(["-c:a", "libmp3lame", "-b:a", bitrateArg]);
-                            break;
-                        case AudioFormat.M4a:
-                        case AudioFormat.Aac:
-                            args.AddRange(["-c:a", "aac", "-b:a", isOriginal ? "256k" : bitrateArg]);
-                            break;
-                        case AudioFormat.Wav:
-                            args.AddRange(["-c:a", "pcm_s16le"]);
-                            break;
-                        case AudioFormat.Flac:
-                            args.AddRange(["-c:a", "flac"]);
-                            break;
-                        case AudioFormat.Ogg:
-                            if (isOriginal)
-                                args.AddRange(["-c:a", "libvorbis", "-q:a", "8"]);
-                            else
-                                args.AddRange(["-c:a", "libvorbis", "-b:a", bitrateArg]);
-                            break;
-                        case AudioFormat.Opus:
-                            args.AddRange(["-c:a", "libopus", "-b:a", isOriginal ? "256k" : bitrateArg]);
-                            break;
-                    }
+                    AppendAudioEncodeArguments(
+                        args,
+                        request.AudioFormat,
+                        request.AudioBitrate,
+                        request.AudioSampleRate,
+                        request.AudioChannels,
+                        request.AudioVbrQuality);
                     args.Add(outputPath);
                     break;
                 }
@@ -1505,11 +1504,22 @@ public sealed class LocalMediaConverterService : ILocalMediaConverterService
 
         if (request.Preset == LocalConversionPreset.NormalizeAudioLufs)
         {
-            var hasVideo = probe?.HasVideo ?? (rawExt is not ("mp3" or "m4a" or "aac" or "wav" or "flac" or "ogg" or "opus" or "wma"));
+            var hasVideo = probe?.HasVideo ?? (rawExt is not ("mp3" or "m4a" or "aac" or "wav" or "flac" or "ogg" or "opus" or "wma" or "aiff" or "aif" or "alac"));
             var normExt = hasVideo
                 ? (rawExt is "mp4" or "mkv" or "mov" or "webm" or "m4v" ? rawExt : "mp4")
-                : (rawExt is "mp3" or "m4a" or "wav" or "flac" or "ogg" or "opus" ? rawExt : "m4a");
-            return (normExt, "_norm14lufs");
+                : (rawExt is "mp3" or "m4a" or "wav" or "flac" or "ogg" or "opus" or "aiff" or "wma" ? rawExt : "m4a");
+            var lufsInt = Math.Abs((int)Math.Round(NormalizeLoudnessTargetLufs(request.LoudnessTargetLufs)));
+            return (normExt, $"_norm{lufsInt}lufs");
+        }
+
+        if (request.Preset == LocalConversionPreset.ExtractAudio &&
+            request.PreserveOriginalAudioQuality &&
+            request.AudioSampleRate is not (44100 or 48000) &&
+            request.AudioChannels is not (1 or 2) &&
+            !request.AudioVbrQuality.HasValue)
+        {
+            var origExt = ResolveOriginalExtractExtension(rawExt, probe?.AudioCodec);
+            return (origExt, "_audio");
         }
 
         return request.Preset switch
@@ -1521,11 +1531,133 @@ public sealed class LocalMediaConverterService : ILocalMediaConverterService
             LocalConversionPreset.ResizeResolution => ("mp4", $"_{ClampResizeHeight(request.TargetResizeHeight)}p"),
             LocalConversionPreset.ConcatenateClips => ("mp4", "_joined"),
             LocalConversionPreset.RemuxToMp4 => ("mp4", "_remux"),
-            LocalConversionPreset.ExtractAudio => (request.AudioFormat == AudioFormat.Aac ? "m4a" : request.AudioFormat.ToString().ToLowerInvariant(), "_audio"),
+            LocalConversionPreset.ExtractAudio => (FormatSelectionEngine.GetExtensionForAudioFormat(request.AudioFormat), "_audio"),
             LocalConversionPreset.ConvertToGif => ("gif", string.Empty),
             LocalConversionPreset.ConvertToWebP => ("webp", string.Empty),
             _ => ("mp4", "_converted")
         };
+    }
+
+    public static void AppendAudioEncodeArguments(
+        List<string> args,
+        AudioFormat format,
+        AudioBitrate bitrate,
+        int sampleRate = 0,
+        int channels = 0,
+        int? vbrQuality = null)
+    {
+        var isOriginal = bitrate == AudioBitrate.Original;
+        var bitrateArg = isOriginal ? "320k" : $"{(int)bitrate}k";
+
+        switch (format)
+        {
+            case AudioFormat.Mp3:
+                if (vbrQuality.HasValue)
+                    args.AddRange(["-c:a", "libmp3lame", "-q:a", Math.Clamp(vbrQuality.Value, 0, 9).ToString(CultureInfo.InvariantCulture)]);
+                else if (isOriginal)
+                    args.AddRange(["-c:a", "libmp3lame", "-q:a", "0"]);
+                else
+                    args.AddRange(["-c:a", "libmp3lame", "-b:a", bitrateArg]);
+                break;
+
+            case AudioFormat.M4a:
+            case AudioFormat.Aac:
+                if (vbrQuality.HasValue)
+                {
+                    var aacKbps = vbrQuality.Value switch
+                    {
+                        <= 1 => "256k",
+                        <= 3 => "192k",
+                        <= 5 => "160k",
+                        _ => "128k"
+                    };
+                    args.AddRange(["-c:a", "aac", "-b:a", aacKbps]);
+                }
+                else
+                {
+                    args.AddRange(["-c:a", "aac", "-b:a", isOriginal ? "256k" : bitrateArg]);
+                }
+                break;
+
+            case AudioFormat.Wav:
+                args.AddRange(["-c:a", "pcm_s16le"]);
+                break;
+
+            case AudioFormat.Flac:
+                args.AddRange(["-c:a", "flac"]);
+                break;
+
+            case AudioFormat.Ogg:
+                if (vbrQuality.HasValue)
+                {
+                    var vorbisQ = Math.Clamp(10 - vbrQuality.Value, 1, 10);
+                    args.AddRange(["-c:a", "libvorbis", "-q:a", vorbisQ.ToString(CultureInfo.InvariantCulture)]);
+                }
+                else if (isOriginal)
+                {
+                    args.AddRange(["-c:a", "libvorbis", "-q:a", "8"]);
+                }
+                else
+                {
+                    args.AddRange(["-c:a", "libvorbis", "-b:a", bitrateArg]);
+                }
+                break;
+
+            case AudioFormat.Opus:
+                if (vbrQuality.HasValue)
+                {
+                    var opusKbps = vbrQuality.Value switch
+                    {
+                        <= 1 => "256k",
+                        <= 3 => "192k",
+                        <= 5 => "128k",
+                        _ => "96k"
+                    };
+                    args.AddRange(["-c:a", "libopus", "-vbr", "on", "-b:a", opusKbps]);
+                }
+                else
+                {
+                    args.AddRange(["-c:a", "libopus", "-b:a", isOriginal ? "256k" : bitrateArg]);
+                }
+                break;
+
+            case AudioFormat.Aiff:
+                args.AddRange(["-c:a", "pcm_s16be"]);
+                break;
+
+            case AudioFormat.Wma:
+                args.AddRange(["-c:a", "wmav2", "-b:a", isOriginal ? "192k" : bitrateArg]);
+                break;
+
+            case AudioFormat.Alac:
+                args.AddRange(["-c:a", "alac"]);
+                break;
+        }
+
+        if (sampleRate is 44100 or 48000)
+        {
+            args.AddRange(["-ar", sampleRate.ToString(CultureInfo.InvariantCulture)]);
+        }
+
+        if (channels is 1 or 2)
+        {
+            args.AddRange(["-ac", channels.ToString(CultureInfo.InvariantCulture)]);
+        }
+    }
+
+    private static string ResolveOriginalExtractExtension(string rawExt, string? probeAudioCodec)
+    {
+        var c = probeAudioCodec?.Trim().ToLowerInvariant() ?? string.Empty;
+        if (c is "mp3" or "mp3float") return "mp3";
+        if (c is "aac" or "mp4a" or "alac") return "m4a";
+        if (c is "opus") return "opus";
+        if (c is "vorbis") return "ogg";
+        if (c is "flac") return "flac";
+        if (c.StartsWith("wma", StringComparison.Ordinal)) return "wma";
+        if (c.StartsWith("pcm_", StringComparison.Ordinal)) return rawExt is "aiff" or "aif" ? "aiff" : "wav";
+        if (rawExt is "mp3" or "m4a" or "wav" or "flac" or "ogg" or "opus" or "aiff" or "wma")
+            return rawExt;
+        return "m4a";
     }
 
     private static void AppendH264QualityEncoderArgs(
@@ -1554,7 +1686,7 @@ public sealed class LocalMediaConverterService : ILocalMediaConverterService
         }
     }
 
-    private static void AppendAudioCodecByExtension(List<string> args, string ext)
+    public static void AppendAudioCodecByExtension(List<string> args, string ext, string? sourceAudioCodec = null)
     {
         switch (ext)
         {
@@ -1567,11 +1699,21 @@ public sealed class LocalMediaConverterService : ILocalMediaConverterService
             case ".wav":
                 args.AddRange(["-c:a", "pcm_s16le"]);
                 break;
+            case ".aiff":
+            case ".aif":
+                args.AddRange(["-c:a", "pcm_s16be"]);
+                break;
+            case ".wma":
+                args.AddRange(["-c:a", "wmav2", "-b:a", "192k"]);
+                break;
             case ".ogg":
                 args.AddRange(["-c:a", "libvorbis", "-q:a", "8"]);
                 break;
             case ".opus":
                 args.AddRange(["-c:a", "libopus", "-b:a", "192k"]);
+                break;
+            case ".m4a" when string.Equals(sourceAudioCodec, "alac", StringComparison.OrdinalIgnoreCase):
+                args.AddRange(["-c:a", "alac"]);
                 break;
             default:
                 args.AddRange(["-c:a", "aac", "-b:a", "256k"]);

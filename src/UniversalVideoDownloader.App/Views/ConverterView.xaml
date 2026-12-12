@@ -4,6 +4,7 @@
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:svc="clr-namespace:UniversalVideoDownloader.App.Services"
+             xmlns:controls="clr-namespace:UniversalVideoDownloader.App.Controls"
              mc:Ignorable="d">
     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="36,24,36,28">
         <StackPanel>
@@ -143,9 +144,15 @@
                             </ComboBox>
                         </StackPanel>
 
-                        <!-- Audio Format & Bitrate -->
-                        <StackPanel Margin="0,0,12,6" Width="128"
-                                    Visibility="{Binding IsExtractAudioSelected, Converter={StaticResource BoolToVis}}">
+                        <!-- Audio Format, Original Quality & Advanced Params (v2.2) -->
+                        <CheckBox Margin="0,0,14,12" VerticalAlignment="Bottom"
+                                  IsChecked="{Binding PreserveOriginalAudioQuality}"
+                                  IsEnabled="{Binding IsConverting, Converter={StaticResource InverseBool}}"
+                                  Visibility="{Binding IsExtractAudioSelected, Converter={StaticResource BoolToVis}}"
+                                  Content="{DynamicResource Audio_PreserveOriginal}" />
+
+                        <StackPanel Margin="0,0,12,6" Width="134"
+                                    Visibility="{Binding ShowExtractAudioFormatControls, Converter={StaticResource BoolToVis}}">
                             <TextBlock Text="{DynamicResource Preview_Format}" Style="{StaticResource CaptionText}" Margin="0,0,0,5" />
                             <ComboBox ItemsSource="{Binding AudioFormats}" SelectedItem="{Binding SelectedAudioFormat}"
                                       IsEnabled="{Binding IsConverting, Converter={StaticResource InverseBool}}">
@@ -157,7 +164,7 @@
                             </ComboBox>
                         </StackPanel>
                         <StackPanel Margin="0,0,12,6" Width="130"
-                                    Visibility="{Binding IsExtractAudioSelected, Converter={StaticResource BoolToVis}}">
+                                    Visibility="{Binding ShowExtractAudioBitrate, Converter={StaticResource BoolToVis}}">
                             <TextBlock Text="{DynamicResource Preview_AudioQuality}" Style="{StaticResource CaptionText}" Margin="0,0,0,5" />
                             <ComboBox ItemsSource="{Binding AudioBitrates}" SelectedItem="{Binding SelectedAudioBitrate}"
                                       IsEnabled="{Binding IsConverting, Converter={StaticResource InverseBool}}">
@@ -167,6 +174,36 @@
                                     </DataTemplate>
                                 </ComboBox.ItemTemplate>
                             </ComboBox>
+                        </StackPanel>
+                        <StackPanel Margin="0,0,12,6" Width="156"
+                                    Visibility="{Binding ShowExtractAudioVbr, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="{DynamicResource Audio_VbrQuality}" Style="{StaticResource CaptionText}" Margin="0,0,0,5" />
+                            <ComboBox ItemsSource="{Binding AudioVbrOptions}" SelectedValue="{Binding SelectedAudioVbrKey}"
+                                      SelectedValuePath="Value" DisplayMemberPath="Label"
+                                      IsEnabled="{Binding IsConverting, Converter={StaticResource InverseBool}}" />
+                        </StackPanel>
+                        <StackPanel Margin="0,0,12,6" Width="130"
+                                    Visibility="{Binding ShowExtractAudioFormatControls, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="{DynamicResource Audio_SampleRate}" Style="{StaticResource CaptionText}" Margin="0,0,0,5" />
+                            <ComboBox ItemsSource="{Binding AudioSampleRateOptions}" SelectedValue="{Binding SelectedAudioSampleRateKey}"
+                                      SelectedValuePath="Value" DisplayMemberPath="Label"
+                                      IsEnabled="{Binding IsConverting, Converter={StaticResource InverseBool}}" />
+                        </StackPanel>
+                        <StackPanel Margin="0,0,12,6" Width="136"
+                                    Visibility="{Binding ShowExtractAudioFormatControls, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="{DynamicResource Audio_Channels}" Style="{StaticResource CaptionText}" Margin="0,0,0,5" />
+                            <ComboBox ItemsSource="{Binding AudioChannelOptions}" SelectedValue="{Binding SelectedAudioChannelsKey}"
+                                      SelectedValuePath="Value" DisplayMemberPath="Label"
+                                      IsEnabled="{Binding IsConverting, Converter={StaticResource InverseBool}}" />
+                        </StackPanel>
+
+                        <!-- Configurable LUFS Loudness Target (-14 / -16 / -23 LUFS) -->
+                        <StackPanel Margin="0,0,12,6" Width="236"
+                                    Visibility="{Binding IsNormalizeLufsSelected, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="{DynamicResource Audio_LoudnessTarget}" Style="{StaticResource CaptionText}" Margin="0,0,0,5" />
+                            <ComboBox ItemsSource="{Binding LoudnessTargetOptions}" SelectedValue="{Binding SelectedLoudnessTargetKey}"
+                                      SelectedValuePath="Value" DisplayMemberPath="Label"
+                                      IsEnabled="{Binding IsConverting, Converter={StaticResource InverseBool}}" />
                         </StackPanel>
 
                         <!-- GIF / WebP FPS & Max Width -->
@@ -374,6 +411,17 @@
                                   Content="{DynamicResource Image_StripExif}" />
                     </StackPanel>
 
+                    <!-- Discreet False-Lossless Informative Warning (v2.2) -->
+                    <Border Margin="0,4,0,6" Padding="10,7" CornerRadius="6"
+                            Background="{DynamicResource WarningBgBrush}"
+                            Visibility="{Binding ShowAudioLosslessFromLossyWarning, Converter={StaticResource BoolToVis}}">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE7BA;" Style="{StaticResource GlyphIcon}" FontSize="12"
+                                       Foreground="{DynamicResource WarningBrush}" Margin="0,0,8,0" />
+                            <TextBlock Text="{Binding AudioLosslessFromLossyWarningText}" FontSize="12" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
+
                     <!-- Concatenation Helper Hint -->
                     <TextBlock Margin="0,4,0,4" Text="{DynamicResource Converter_ConcatHint}" Style="{StaticResource CaptionText}"
                                TextWrapping="Wrap"
@@ -420,10 +468,23 @@
                                 Command="{Binding ToggleTrimPreviewCommand}" Content="{DynamicResource Action_Close}" />
                     </Grid>
 
-                    <!-- Native WPF MediaElement (100% offline, zero WebView) -->
-                    <Border Background="#FF0D1016" CornerRadius="8" ClipToBounds="True" Height="210" Margin="0,0,0,10"
-                            BorderBrush="{DynamicResource HairlineBorderBrush}" BorderThickness="1"
-                            Visibility="{Binding PreviewItemHasVideo, Converter={StaticResource BoolToVis}}">
+                    <!-- Native WPF MediaElement (100% offline, zero WebView; stays active for audio-only playback) -->
+                    <Border Background="#FF0D1016" CornerRadius="8" ClipToBounds="True"
+                            BorderBrush="{DynamicResource HairlineBorderBrush}">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Setter Property="Height" Value="0" />
+                                <Setter Property="BorderThickness" Value="0" />
+                                <Setter Property="Margin" Value="0" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding PreviewItemHasVideo}" Value="True">
+                                        <Setter Property="Height" Value="210" />
+                                        <Setter Property="BorderThickness" Value="1" />
+                                        <Setter Property="Margin" Value="0,0,0,10" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
                         <MediaElement x:Name="PreviewPlayer"
                                       LoadedBehavior="Manual"
                                       UnloadedBehavior="Manual"
@@ -432,6 +493,21 @@
                                       MediaOpened="PreviewPlayer_OnMediaOpened"
                                       MediaEnded="PreviewPlayer_OnMediaEnded" />
                     </Border>
+
+                    <!-- Interactive Audio Waveform Visualizer & Visual In/Out Selection (v2.2) -->
+                    <StackPanel Margin="0,0,0,10" Visibility="{Binding ShowWaveform, Converter={StaticResource BoolToVis}}">
+                        <controls:WaveformControl x:Name="AudioWaveformControl"
+                                                  Height="72"
+                                                  Peaks="{Binding WaveformPeaks}"
+                                                  DurationSeconds="{Binding PreviewDurationSeconds}"
+                                                  PositionSeconds="{Binding PreviewPositionSeconds}"
+                                                  TrimStartSeconds="{Binding TrimStartSeconds}"
+                                                  TrimEndSeconds="{Binding TrimEndSeconds}"
+                                                  IsLoading="{Binding IsLoadingWaveform}"
+                                                  SeekRequested="AudioWaveformControl_OnSeekRequested" />
+                        <TextBlock Text="{DynamicResource Converter_WaveformHint}" Style="{StaticResource CaptionText}"
+                                   FontSize="11" Margin="2,4,0,0" />
+                    </StackPanel>
 
                     <!-- Scrubbing Bar & Playback Controls -->
                     <Grid Margin="0,0,0,10" Visibility="{Binding HasPreviewItem, Converter={StaticResource BoolToVis}}">

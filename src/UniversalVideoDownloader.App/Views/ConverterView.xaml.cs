@@ -107,7 +107,12 @@ public partial class ConverterView : UserControl
         try { PreviewPlayer.Pause(); } catch { }
         if (_boundVm is not null)
             _boundVm.IsPreviewPlaying = false;
-        PlayPauseGlyph.Text = "\uE768;";
+        PlayPauseGlyph.Text = "\uE768";
+    }
+
+    private void AudioWaveformControl_OnSeekRequested(object? sender, double targetSeconds)
+    {
+        SeekToSeconds(targetSeconds);
     }
 
     private void PositionTimer_OnTick(object? sender, EventArgs e)
