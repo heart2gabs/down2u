@@ -6,7 +6,8 @@ public enum LaunchActionKind
 {
     Show,
     AnalyzeUrl,
-    ConvertFiles
+    ConvertFiles,
+    CompressFiles
 }
 
 public sealed record LaunchAction(
@@ -18,6 +19,7 @@ public static class LaunchArgumentsParser
 {
     private const string UrlPrefix = "URL|";
     private const string ConvertPrefix = "CONVERT|";
+    private const string CompressPrefix = "COMPRESS|";
 
     public static LaunchAction ParseCliArgs(string[]? args)
     {
@@ -25,7 +27,9 @@ public static class LaunchArgumentsParser
             return new LaunchAction(LaunchActionKind.Show);
 
         var convertFiles = new List<string>();
+        var compressFiles = new List<string>();
         var collectConvert = false;
+        var collectCompress = false;
 
         for (var i = 0; i < args.Length; i++)
         {
@@ -37,31 +41,64 @@ public static class LaunchArgumentsParser
                 raw.Equals("-c", StringComparison.OrdinalIgnoreCase))
             {
                 collectConvert = true;
+                collectCompress = false;
                 continue;
             }
 
             if (raw.StartsWith("--convert=", StringComparison.OrdinalIgnoreCase))
             {
+                collectConvert = false;
+                collectCompress = false;
                 var path = raw["--convert=".Length..].Trim().Trim('"');
                 if (!string.IsNullOrWhiteSpace(path))
                     convertFiles.Add(path);
                 continue;
             }
 
-            if (collectConvert)
+            if (raw.Equals("--compress", StringComparison.OrdinalIgnoreCase))
+            {
+                collectCompress = true;
+                collectConvert = false;
+                continue;
+            }
+
+            if (raw.StartsWith("--compress=", StringComparison.OrdinalIgnoreCase))
+            {
+                collectConvert = false;
+                collectCompress = false;
+                var path = raw["--compress=".Length..].Trim().Trim('"');
+                if (!string.IsNullOrWhiteSpace(path))
+                    compressFiles.Add(path);
+                continue;
+            }
+
+            if (collectConvert || collectCompress)
             {
                 if (raw.StartsWith("--", StringComparison.Ordinal))
                 {
                     collectConvert = false;
+                    collectCompress = false;
                 }
                 else
                 {
                     var cleaned = raw.Trim('"');
                     if (!string.IsNullOrWhiteSpace(cleaned))
-                        convertFiles.Add(cleaned);
+                    {
+                        if (collectCompress)
+                            compressFiles.Add(cleaned);
+                        else
+                            convertFiles.Add(cleaned);
+                    }
                     continue;
                 }
             }
+        }
+
+        if (compressFiles.Count > 0)
+        {
+            return new LaunchAction(
+                LaunchActionKind.CompressFiles,
+                FilePaths: compressFiles.Distinct(StringComparer.OrdinalIgnoreCase).ToList());
         }
 
         if (convertFiles.Count > 0)
@@ -120,12 +157,14 @@ public static class LaunchArgumentsParser
 
     public static string SerializeIpcPayload(LaunchAction action)
     {
-        if (action.Kind == LaunchActionKind.ConvertFiles && action.FilePaths is { Count: > 0 })
+        if ((action.Kind == LaunchActionKind.ConvertFiles || action.Kind == LaunchActionKind.CompressFiles) &&
+            action.FilePaths is { Count: > 0 })
         {
+            var prefix = action.Kind == LaunchActionKind.CompressFiles ? CompressPrefix : ConvertPrefix;
             var encoded = action.FilePaths
                 .Where(p => !string.IsNullOrWhiteSpace(p))
                 .Select(p => Convert.ToBase64String(Encoding.UTF8.GetBytes(p)));
-            return ConvertPrefix + string.Join("|", encoded);
+            return prefix + string.Join("|", encoded);
         }
 
         if (action.Kind == LaunchActionKind.AnalyzeUrl && !string.IsNullOrWhiteSpace(action.Url))
@@ -145,24 +184,17 @@ public static class LaunchArgumentsParser
         }
 
         var trimmed = payload.Trim();
+        if (trimmed.StartsWith(CompressPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            var paths = DecodeBase64Paths(trimmed[CompressPrefix.Length..]);
+            return paths.Count > 0
+                ? new LaunchAction(LaunchActionKind.CompressFiles, FilePaths: paths)
+                : new LaunchAction(LaunchActionKind.Show);
+        }
+
         if (trimmed.StartsWith(ConvertPrefix, StringComparison.OrdinalIgnoreCase))
         {
-            var rest = trimmed[ConvertPrefix.Length..];
-            var paths = new List<string>();
-            foreach (var token in rest.Split('|', StringSplitOptions.RemoveEmptyEntries))
-            {
-                try
-                {
-                    var decoded = Encoding.UTF8.GetString(Convert.FromBase64String(token));
-                    if (!string.IsNullOrWhiteSpace(decoded))
-                        paths.Add(decoded);
-                }
-                catch
-                {
-                    // Ignore malformed base64 segments
-                }
-            }
-
+            var paths = DecodeBase64Paths(trimmed[ConvertPrefix.Length..]);
             return paths.Count > 0
                 ? new LaunchAction(LaunchActionKind.ConvertFiles, FilePaths: paths)
                 : new LaunchAction(LaunchActionKind.Show);
@@ -183,5 +215,24 @@ public static class LaunchArgumentsParser
         }
 
         return new LaunchAction(LaunchActionKind.Show);
+    }
+
+    private static List<string> DecodeBase64Paths(string encodedList)
+    {
+        var paths = new List<string>();
+        foreach (var token in encodedList.Split('|', StringSplitOptions.RemoveEmptyEntries))
+        {
+            try
+            {
+                var decoded = Encoding.UTF8.GetString(Convert.FromBase64String(token));
+                if (!string.IsNullOrWhiteSpace(decoded))
+                    paths.Add(decoded);
+            }
+            catch
+            {
+                // Ignore malformed base64 segments
+            }
+        }
+        return paths;
     }
 }

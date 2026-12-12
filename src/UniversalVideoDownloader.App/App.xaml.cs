@@ -183,6 +183,16 @@ public partial class App : Application
                 _ = vm.Converter.AddFilesAsync(validFiles);
             }
         }
+        else if (initialAction.Kind == LaunchActionKind.CompressFiles && initialAction.FilePaths is { Count: > 0 })
+        {
+            var vm = _serviceProvider.GetRequiredService<MainViewModel>();
+            var validFiles = LocalMediaConverterService.ExpandSupportedMediaPaths(initialAction.FilePaths);
+            if (validFiles.Count > 0)
+            {
+                vm.SelectedTabIndex = 3;
+                _ = vm.Converter.OpenForCompressionAsync(validFiles);
+            }
+        }
 
 #if DEBUG
         var qaIndex = Array.FindIndex(e.Args, a => a.Equals("--render-qa", StringComparison.OrdinalIgnoreCase));
@@ -246,8 +256,12 @@ public partial class App : Application
             await SnapAsync("qa_3_converter_dark.png");
 
             vm.SelectedTabIndex = 4;
+            await Task.Delay(250);
+            await SnapAsync("qa_4_tools_dark.png");
+
+            vm.SelectedTabIndex = 5;
             await Task.Delay(450);
-            await SnapAsync("qa_4_settings_dark.png");
+            await SnapAsync("qa_5_settings_dark.png");
 
             // Narrow Snap 50/50 resolution (768x640 = 1080p @ 125% half-screen, compact sidebar active)
             window.WindowState = WindowState.Normal;
@@ -273,7 +287,7 @@ public partial class App : Application
             await Task.Delay(250);
             await SnapAsync("qa_narrow_converter.png");
 
-            vm.SelectedTabIndex = 4;
+            vm.SelectedTabIndex = 5;
             vm.Settings.SelectCategoryCommand.Execute("downloads");
             await Task.Delay(250);
             await SnapAsync("qa_narrow_settings_downloads.png");
@@ -359,6 +373,15 @@ public partial class App : Application
                                     await vm.Converter.AddFilesAsync(valid);
                                 }
                             }
+                            else if (parsed.Kind == LaunchActionKind.CompressFiles && parsed.FilePaths is { Count: > 0 })
+                            {
+                                var valid = LocalMediaConverterService.ExpandSupportedMediaPaths(parsed.FilePaths);
+                                if (valid.Count > 0)
+                                {
+                                    vm.SelectedTabIndex = 3;
+                                    await vm.Converter.OpenForCompressionAsync(valid);
+                                }
+                            }
                         }
                         catch
                         {
@@ -419,6 +442,8 @@ public partial class App : Application
                 // Cancel conversion without deadlocking UI thread awaiting a UI-bound continuation (P1-14)
                 converter?.CancelForShutdown();
 
+                _serviceProvider.GetService<ToolsViewModel>()?.CancelForShutdown();
+                _serviceProvider.GetService<MediaViewerViewModel>()?.CloseCommand.Execute(null);
                 _serviceProvider.GetService<HomeViewModel>()?.StopAudioPreview();
 
                 var dm = _serviceProvider.GetService<IDownloadManager>();
@@ -457,6 +482,8 @@ public partial class App : Application
         services.AddSingleton<IHistoryRepository, SqliteHistoryRepository>();
         services.AddSingleton<IDownloadQueueRepository, SqliteDownloadQueueRepository>();
         services.AddSingleton<IRssSubscriptionRepository, SqliteRssRepository>();
+        services.AddSingleton<IMediaProfileRepository, SqliteMediaProfileRepository>();
+        services.AddSingleton<IProfileService, ProfileService>();
         services.AddSingleton<ProcessRunner>();
 
         services.AddSingleton(_ =>
@@ -524,6 +551,10 @@ public partial class App : Application
 
         services.AddSingleton<IRssSubscriptionService, RssSubscriptionService>();
         services.AddSingleton<IAudioMetadataService, AudioMetadataService>();
+        services.AddSingleton<IVideoMetadataService, VideoMetadataService>();
+        services.AddSingleton<IBatchRenameService, BatchRenameService>();
+        services.AddSingleton<IRecycleBinService, WindowsRecycleBinService>();
+        services.AddSingleton<IDuplicateFinderService, DuplicateFinderService>();
         services.AddSingleton<IAudioWaveformService, AudioWaveformService>();
         services.AddSingleton<ILocalImageProcessingService, LocalImageProcessingService>();
         services.AddSingleton<IDownloadManager, DownloadManager>();
@@ -544,6 +575,11 @@ public partial class App : Application
         services.AddSingleton<DownloadsViewModel>();
         services.AddSingleton<HistoryViewModel>();
         services.AddSingleton<ConverterViewModel>();
+        services.AddSingleton<MetadataEditorViewModel>();
+        services.AddSingleton<BatchRenameViewModel>();
+        services.AddSingleton<DuplicateFinderViewModel>();
+        services.AddSingleton<ToolsViewModel>();
+        services.AddSingleton<MediaViewerViewModel>();
         services.AddSingleton<SettingsViewModel>();
         services.AddSingleton<MainViewModel>();
         services.AddSingleton<MainWindow>();

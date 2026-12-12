@@ -111,6 +111,29 @@ public static partial class UrlValidator
         return new UrlValidationResult(true, uri, null);
     }
 
+    /// <summary>
+    /// Strictly validates an optional HTTP(S) Referer URL for hotlink-protected public streams (e.g. HLS .m3u8).
+    /// Rejects control characters / CRLF injection, embedded credentials, non-HTTP(S) schemes, and private/local hosts.
+    /// </summary>
+    public static UrlValidationResult ValidateReferer(string? rawReferer)
+    {
+        if (string.IsNullOrWhiteSpace(rawReferer))
+            return new UrlValidationResult(false, null, "EmptyReferer");
+
+        // Reject any CR/LF or control character before trimming to prevent header/argument smuggling
+        if (rawReferer.Any(char.IsControl))
+            return new UrlValidationResult(false, null, "ControlCharactersNotAllowed");
+
+        var trimmed = rawReferer.Trim();
+        if (!trimmed.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
+            !trimmed.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+        {
+            return new UrlValidationResult(false, null, "UnsupportedScheme");
+        }
+
+        return Validate(trimmed);
+    }
+
     public static IReadOnlyList<Uri> ExtractValidUrls(string? text)
     {
         if (string.IsNullOrWhiteSpace(text))

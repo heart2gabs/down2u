@@ -186,6 +186,7 @@ public sealed partial class HomeViewModel : ObservableObject
     private readonly IHistoryRepository _historyRepo;
     private readonly IDependencyManager _dependencyManager;
     private readonly IRssSubscriptionService _rssService;
+    private readonly IProfileService _profileService;
     private readonly ISettingsService _settingsService;
     private readonly ShellService _shell;
     private readonly IDiagnosticsLogger _logger;
@@ -196,6 +197,7 @@ public sealed partial class HomeViewModel : ObservableObject
     private DateTime _lastRecentRefreshUtc = DateTime.MinValue;
     private DateTime _lastPlatformsToggleUtc = DateTime.MinValue;
     private string _lastAnalyzedUrl = string.Empty;
+    private bool _suppressDownloadProfileApply;
 
     public event EventHandler? NavigateToDownloadsRequested;
     public event EventHandler<string>? SendToConverterRequested;
@@ -312,6 +314,16 @@ public sealed partial class HomeViewModel : ObservableObject
     public ObservableCollection<FilterOption> AudioVbrOptions { get; } = [];
     public ObservableCollection<FilterOption> LoudnessTargetOptions { get; } = [];
 
+    // v2.3 HLS (.m3u8) Stream & Optional Referer + Saved Download Profiles
+    [ObservableProperty] private bool _isHlsStreamResult;
+    [ObservableProperty] private bool _isRefererPanelOpen;
+    [ObservableProperty] private string _refererUrlInput = string.Empty;
+    [ObservableProperty] private string _refererValidationError = string.Empty;
+    [ObservableProperty] private MediaProfile? _selectedDownloadProfile;
+    [ObservableProperty] private bool _isDownloadProfileEditorOpen;
+    [ObservableProperty] private string _downloadProfileNameInput = string.Empty;
+    public ObservableCollection<MediaProfile> SavedDownloadProfiles { get; } = [];
+
     // v2.0.5 Recent & Favorite Folders
     public ObservableCollection<string> RecentOutputDirectories { get; } = [];
     public ObservableCollection<string> FavoriteOutputDirectories { get; } = [];
@@ -397,6 +409,9 @@ public sealed partial class HomeViewModel : ObservableObject
         ? $"{ByteFormatter.FormatTimestamp(AudioPreviewPositionSeconds)} / {ByteFormatter.FormatTimestamp(AudioPreviewDurationSeconds)}"
         : ByteFormatter.FormatTimestamp(AudioPreviewPositionSeconds);
     public bool HasSubscribedPodcasts => SubscribedPodcasts.Count > 0;
+    public bool ShowRefererSection => HlsStreamHelper.IsHlsUrl(UrlInput) || IsHlsStreamResult || ErrorKind == DownloadErrorKind.AccessRestricted;
+    public bool HasSavedDownloadProfiles => SavedDownloadProfiles.Count > 0;
+    public bool HasSelectedDownloadProfile => SelectedDownloadProfile is not null && !SelectedDownloadProfile.IsBuiltIn;
     public string FollowPodcastButtonText => LocalizationService.Instance[IsCurrentRssSubscribed ? "Rss_FollowingPodcast" : "Rss_FollowPodcast"];
     public bool CanRecoverYtDlp => ErrorKind == DownloadErrorKind.OutdatedDependencies &&
                                    !string.Equals(_errorResourceKey, "Error_MissingGalleryDl", StringComparison.Ordinal) &&
@@ -433,6 +448,7 @@ public sealed partial class HomeViewModel : ObservableObject
         IHistoryRepository historyRepo,
         IDependencyManager dependencyManager,
         IRssSubscriptionService rssService,
+        IProfileService profileService,
         ISettingsService settingsService,
         ShellService shell,
         IDiagnosticsLogger logger)
@@ -442,10 +458,12 @@ public sealed partial class HomeViewModel : ObservableObject
         _historyRepo = historyRepo;
         _dependencyManager = dependencyManager;
         _rssService = rssService;
+        _profileService = profileService;
         _settingsService = settingsService;
         _shell = shell;
         _logger = logger;
 
+        _profileService.ProfilesChanged += (_, _) => _ = RefreshProfilesAsync();
         RebuildAudioOptionLabels();
         SyncDefaultsFromSettings(settingsService.Current);
         settingsService.SettingsChanged += (_, s) =>
@@ -781,10 +799,226 @@ public sealed partial class HomeViewModel : ObservableObject
     {
         var validation = UrlValidator.Validate(value);
         DetectedPlatformLabel = validation.IsValid && validation.NormalizedUri is not null
-            ? PlatformRegistry.Detect(validation.NormalizedUri).DisplayName
+            ? (HlsStreamHelper.IsHlsUrl(validation.NormalizedUri) ? "HLS (.m3u8)" : PlatformRegistry.Detect(validation.NormalizedUri).DisplayName)
             : string.Empty;
         OnPropertyChanged(nameof(CanAnalyze));
         OnPropertyChanged(nameof(IsCurrentUrlAnalyzed));
+        OnPropertyChanged(nameof(ShowRefererSection));
+    }
+
+    partial void OnErrorKindChanged(DownloadErrorKind value)
+    {
+        OnPropertyChanged(nameof(CanRecoverYtDlp));
+        OnPropertyChanged(nameof(ShowRefererSection));
+        if (value == DownloadErrorKind.AccessRestricted)
+            IsRefererPanelOpen = true;
+    }
+
+    partial void OnIsHlsStreamResultChanged(bool value) => OnPropertyChanged(nameof(ShowRefererSection));
+
+    partial void OnRefererUrlInputChanged(string value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            RefererValidationError = string.Empty;
+            return;
+        }
+
+        var check = UrlValidator.ValidateReferer(value);
+        RefererValidationError = check.IsValid ? string.Empty : LocalizationService.Instance["Error_InvalidReferer"];
+    }
+
+    [RelayCommand]
+    private void ToggleRefererPanel() => IsRefererPanelOpen = !IsRefererPanelOpen;
+
+    public async Task RefreshProfilesAsync()
+    {
+        try
+        {
+            var profiles = await _profileService.GetProfilesAsync(MediaProfileScope.Download);
+            var disp = Application.Current?.Dispatcher;
+            void Apply()
+            {
+                var prevId = SelectedDownloadProfile?.Id;
+                _suppressDownloadProfileApply = true;
+                try
+                {
+                    SavedDownloadProfiles.Clear();
+                    foreach (var p in profiles)
+                        SavedDownloadProfiles.Add(p);
+                    SelectedDownloadProfile = prevId is not null ? SavedDownloadProfiles.FirstOrDefault(p => p.Id == prevId) : null;
+                    OnPropertyChanged(nameof(HasSavedDownloadProfiles));
+                    OnPropertyChanged(nameof(HasSelectedDownloadProfile));
+                }
+                finally
+                {
+                    _suppressDownloadProfileApply = false;
+                }
+            }
+            if (disp is null || disp.CheckAccess()) Apply();
+            else await disp.InvokeAsync(Apply);
+        }
+        catch
+        {
+            // Non-fatal profile load error
+        }
+    }
+
+    partial void OnSelectedDownloadProfileChanged(MediaProfile? value)
+    {
+        OnPropertyChanged(nameof(HasSelectedDownloadProfile));
+        if (_suppressDownloadProfileApply || value is null)
+            return;
+
+        var cfg = ProfileService.DeserializeConfig<DownloadProfileConfig>(value.ConfigJson);
+        if (cfg is null)
+            return;
+
+        SelectedMode = cfg.Mode;
+        SelectedQuality = cfg.VideoQuality;
+        SelectedVideoContainer = cfg.VideoContainer;
+        SelectedCodec = cfg.CodecPreference;
+        SelectedAudioFormat = cfg.AudioFormat;
+        SelectedAudioBitrate = cfg.AudioBitrate;
+        PreserveOriginalAudioQuality = cfg.PreserveOriginalAudioQuality;
+        SelectedAudioSampleRateKey = cfg.AudioSampleRate.ToString(CultureInfo.InvariantCulture);
+        SelectedAudioChannelsKey = cfg.AudioChannels.ToString(CultureInfo.InvariantCulture);
+        SelectedAudioVbrKey = string.IsNullOrWhiteSpace(cfg.AudioVbrKey) ? "off" : cfg.AudioVbrKey;
+        NormalizeDownloadedAudio = cfg.NormalizeAudio;
+        SelectedLoudnessTargetKey = ((int)Math.Round(LocalMediaConverterService.NormalizeLoudnessTargetLufs(cfg.LoudnessTargetLufs))).ToString(CultureInfo.InvariantCulture);
+        EmbedAudioCoverArt = cfg.EmbedAudioCoverArt;
+        SaveLyricsWhenAvailable = cfg.SaveLyrics;
+        DownloadSubtitles = cfg.DownloadSubtitles;
+        EmbedSubtitles = cfg.EmbedSubtitles;
+        DownloadThumbnail = cfg.DownloadThumbnail;
+        PreserveMetadata = cfg.PreserveMetadata;
+        SelectedImageFormat = cfg.ImageFormat;
+        SelectedImageQuality = Math.Clamp(cfg.ImageQuality, 1, 100);
+        PreserveImageMetadata = cfg.PreserveImageMetadata;
+        ExportGalleryAsZip = cfg.ExportGalleryAsZip;
+        if (!string.IsNullOrWhiteSpace(cfg.OutputDirectory))
+            OutputDirectory = cfg.OutputDirectory;
+
+        DownloadProfileNameInput = value.Name;
+        RecalculateAssessment();
+        TransientNoticeRequested?.Invoke(this, (LocalizationService.Instance.Format("Profile_AppliedNotice", value.Name), false));
+    }
+
+    private DownloadProfileConfig CaptureCurrentDownloadProfileConfig() => new()
+    {
+        Mode = SelectedMode,
+        VideoQuality = SelectedQuality,
+        VideoContainer = SelectedVideoContainer,
+        CodecPreference = SelectedCodec,
+        AudioFormat = SelectedAudioFormat,
+        AudioBitrate = SelectedAudioBitrate,
+        PreserveOriginalAudioQuality = PreserveOriginalAudioQuality,
+        AudioSampleRate = ParseSampleRateKey(),
+        AudioChannels = ParseChannelsKey(),
+        AudioVbrKey = SelectedAudioVbrKey,
+        NormalizeAudio = NormalizeDownloadedAudio,
+        LoudnessTargetLufs = ParseLoudnessTargetKey(),
+        EmbedAudioCoverArt = EmbedAudioCoverArt,
+        SaveLyrics = SaveLyricsWhenAvailable,
+        DownloadSubtitles = DownloadSubtitles,
+        EmbedSubtitles = EmbedSubtitles,
+        DownloadThumbnail = DownloadThumbnail,
+        PreserveMetadata = PreserveMetadata,
+        ImageFormat = SelectedImageFormat,
+        ImageQuality = SelectedImageQuality,
+        PreserveImageMetadata = PreserveImageMetadata,
+        ExportGalleryAsZip = ExportGalleryAsZip,
+        OutputDirectory = string.IsNullOrWhiteSpace(OutputDirectory) ? null : OutputDirectory
+    };
+
+    [RelayCommand]
+    private void ToggleDownloadProfileEditor()
+    {
+        IsDownloadProfileEditorOpen = !IsDownloadProfileEditorOpen;
+        if (IsDownloadProfileEditorOpen && string.IsNullOrWhiteSpace(DownloadProfileNameInput) && SelectedDownloadProfile is not null)
+            DownloadProfileNameInput = SelectedDownloadProfile.Name;
+    }
+
+    [RelayCommand]
+    private async Task SaveNewDownloadProfileAsync()
+    {
+        var name = DownloadProfileNameInput?.Trim() ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(name))
+            return;
+
+        var cat = SelectedMode switch
+        {
+            DownloadMode.AudioOnly => MediaCategory.Audio,
+            DownloadMode.ImageOrCarousel => MediaCategory.Image,
+            _ => MediaCategory.Video
+        };
+
+        var saved = await _profileService.SaveProfileAsync(new MediaProfile
+        {
+            Name = name,
+            Scope = MediaProfileScope.Download,
+            MediaCategory = cat,
+            ConfigJson = ProfileService.SerializeConfig(CaptureCurrentDownloadProfileConfig()),
+            IsBuiltIn = false
+        });
+
+        await RefreshProfilesAsync();
+        _suppressDownloadProfileApply = true;
+        try { SelectedDownloadProfile = SavedDownloadProfiles.FirstOrDefault(p => p.Id == saved.Id); }
+        finally { _suppressDownloadProfileApply = false; }
+        IsDownloadProfileEditorOpen = false;
+        DownloadProfileNameInput = string.Empty;
+        TransientNoticeRequested?.Invoke(this, (LocalizationService.Instance.Format("Profile_SavedNotice", saved.Name), false));
+    }
+
+    [RelayCommand]
+    private async Task UpdateSelectedDownloadProfileAsync()
+    {
+        if (SelectedDownloadProfile is null || SelectedDownloadProfile.IsBuiltIn)
+            return;
+
+        var name = string.IsNullOrWhiteSpace(DownloadProfileNameInput) ? SelectedDownloadProfile.Name : DownloadProfileNameInput.Trim();
+        var cat = SelectedMode switch
+        {
+            DownloadMode.AudioOnly => MediaCategory.Audio,
+            DownloadMode.ImageOrCarousel => MediaCategory.Image,
+            _ => MediaCategory.Video
+        };
+
+        var saved = await _profileService.SaveProfileAsync(new MediaProfile
+        {
+            Id = SelectedDownloadProfile.Id,
+            Name = name,
+            Scope = MediaProfileScope.Download,
+            MediaCategory = cat,
+            ConfigJson = ProfileService.SerializeConfig(CaptureCurrentDownloadProfileConfig()),
+            IsBuiltIn = false,
+            CreatedAtUtc = SelectedDownloadProfile.CreatedAtUtc
+        });
+
+        await RefreshProfilesAsync();
+        _suppressDownloadProfileApply = true;
+        try { SelectedDownloadProfile = SavedDownloadProfiles.FirstOrDefault(p => p.Id == saved.Id); }
+        finally { _suppressDownloadProfileApply = false; }
+        IsDownloadProfileEditorOpen = false;
+        TransientNoticeRequested?.Invoke(this, (LocalizationService.Instance.Format("Profile_SavedNotice", saved.Name), false));
+    }
+
+    [RelayCommand]
+    private async Task DeleteSelectedDownloadProfileAsync()
+    {
+        if (SelectedDownloadProfile is null || SelectedDownloadProfile.IsBuiltIn)
+            return;
+
+        var name = SelectedDownloadProfile.Name;
+        if (await _profileService.DeleteProfileAsync(SelectedDownloadProfile.Id))
+        {
+            SelectedDownloadProfile = null;
+            DownloadProfileNameInput = string.Empty;
+            IsDownloadProfileEditorOpen = false;
+            await RefreshProfilesAsync();
+            TransientNoticeRequested?.Invoke(this, (LocalizationService.Instance.Format("Profile_DeletedNotice", name), false));
+        }
     }
 
     partial void OnIsAnalyzingChanged(bool value)
@@ -830,7 +1064,6 @@ public sealed partial class HomeViewModel : ObservableObject
 
     partial void OnCollectionSearchQueryChanged(string value) => RebuildFilteredCollectionItems();
 
-    partial void OnErrorKindChanged(DownloadErrorKind value) => OnPropertyChanged(nameof(CanRecoverYtDlp));
     partial void OnIsRecoveringYtDlpChanged(bool value) => OnPropertyChanged(nameof(CanRecoverYtDlp));
     partial void OnShowGalleryDlBannerChanged(bool value) => OnPropertyChanged(nameof(CanInstallGalleryDl));
     partial void OnIsInstallingGalleryDlChanged(bool value) => OnPropertyChanged(nameof(CanInstallGalleryDl));
@@ -1743,7 +1976,21 @@ public sealed partial class HomeViewModel : ObservableObject
 
         try
         {
-            var result = await _analysisService.AnalyzeAsync(raw, SelectedCategoryHint, CurrentGalleryLimit, localCts.Token);
+            string? refererToPass = null;
+            if (!string.IsNullOrWhiteSpace(RefererUrlInput))
+            {
+                var refCheck = UrlValidator.ValidateReferer(RefererUrlInput);
+                if (!refCheck.IsValid || refCheck.NormalizedUri is null)
+                {
+                    RefererValidationError = LocalizationService.Instance["Error_InvalidReferer"];
+                    IsRefererPanelOpen = true;
+                    return;
+                }
+                RefererValidationError = string.Empty;
+                refererToPass = refCheck.NormalizedUri.AbsoluteUri;
+            }
+
+            var result = await _analysisService.AnalyzeAsync(raw, SelectedCategoryHint, CurrentGalleryLimit, refererToPass, localCts.Token);
             if (!ReferenceEquals(_analysisCts, localCts))
                 return;
             _lastAnalyzedUrl = raw;
@@ -1824,6 +2071,9 @@ public sealed partial class HomeViewModel : ObservableObject
             ? LocalizationService.Instance.Format("Audio_AlbumBadge", result.Items.Count)
             : string.Empty;
         IsRssFeedResult = result.IsRssFeed;
+        IsHlsStreamResult = result.IsHlsStream || first.IsHlsStream;
+        if (!string.IsNullOrWhiteSpace(result.RefererUrl))
+            RefererUrlInput = result.RefererUrl;
         IsCurrentRssSubscribed = false;
         CurrentRssFeedId = null;
 
@@ -2348,6 +2598,7 @@ public sealed partial class HomeViewModel : ObservableObject
         IsAlbumResult = false;
         AlbumBadgeText = string.Empty;
         IsRssFeedResult = false;
+        IsHlsStreamResult = false;
         IsCurrentRssSubscribed = false;
         CurrentRssFeedId = null;
         PreviewAudioUrl = null;
@@ -2584,7 +2835,21 @@ public sealed partial class HomeViewModel : ObservableObject
             PreserveImageMetadata = PreserveImageMetadata,
             ExportGalleryAsZip = IsCollectionResult && ExportGalleryAsZip,
             KeepFilesAfterZip = KeepFilesAfterZip,
-            CollectionGroupId = collectionGroupId
+            CollectionGroupId = collectionGroupId,
+            IsHlsStream = IsHlsStreamResult || item.IsHlsStream || HlsStreamHelper.IsHlsUrl(item.SourceUrl),
+            RefererUrl = ResolveValidatedRefererOrNull()
         };
+    }
+
+    private string? ResolveValidatedRefererOrNull()
+    {
+        var candidate = !string.IsNullOrWhiteSpace(RefererUrlInput)
+            ? RefererUrlInput
+            : AnalysisResult?.RefererUrl;
+        if (string.IsNullOrWhiteSpace(candidate))
+            return null;
+
+        var check = UrlValidator.ValidateReferer(candidate);
+        return check.IsValid && check.NormalizedUri is not null ? check.NormalizedUri.AbsoluteUri : null;
     }
 }

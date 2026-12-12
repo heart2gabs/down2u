@@ -128,6 +128,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private bool _isCleaningCache;
     [ObservableProperty] private string _cacheStatusMessage = string.Empty;
     [ObservableProperty] private string _settingsBackupMessage = string.Empty;
+    [ObservableProperty] private bool _includeProfilesInBackup = true;
 
     public ObservableCollection<FilterOption> PreferredAudioLanguageOptions { get; } = [];
     public ObservableCollection<FilterOption> AudioSampleRateOptions { get; } = [];
@@ -989,7 +990,7 @@ public sealed partial class SettingsViewModel : ObservableObject
 
         try
         {
-            await _settingsService.ExportToFileAsync(dest);
+            await _settingsService.ExportToFileAsync(dest, IncludeProfilesInBackup);
             SettingsBackupMessage = loc.Format("Settings_ExportSuccess", Path.GetFileName(dest));
             TransientNoticeRequested?.Invoke(this, (SettingsBackupMessage, false));
         }

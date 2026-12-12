@@ -32,10 +32,19 @@ public partial class DownloadsView : UserControl
 
     private void DownloadsListBox_OnPreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (Keyboard.FocusedElement is TextBoxBase ||
+            DownloadsListBox.SelectedItem is not DownloadItemViewModel item)
+            return;
+
+        if (e.Key == Key.Space && item.CanOpenFile)
+        {
+            item.ViewInViewerCommand.Execute(null);
+            e.Handled = true;
+            return;
+        }
+
         if (e.Key == Key.C &&
             (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control &&
-            Keyboard.FocusedElement is not TextBoxBase &&
-            DownloadsListBox.SelectedItem is DownloadItemViewModel item &&
             item.CanOpenFile)
         {
             item.CopyFileCommand.Execute(null);

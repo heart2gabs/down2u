@@ -11,7 +11,8 @@ public sealed class DiagnosticsLogger : IDiagnosticsLogger
     private const long MaxDailyLogFileBytes = 10L * 1024 * 1024; // 10 MB per daily log ceiling (P3-08)
 
     private static readonly Regex UrlRegex = new(@"https?://[^\s<>""']+", RegexOptions.IgnoreCase | RegexOptions.Compiled);
-    private static readonly Regex SensitiveHeaderRegex = new(@"(?im)\b(authorization|proxy-authorization|cookie|set-cookie)\s*:\s*[^\r\n]+", RegexOptions.Compiled);
+    private static readonly Regex SensitiveHeaderRegex = new(@"(?im)\b(authorization|proxy-authorization|cookie|set-cookie|referer)\s*:\s*[^\r\n]+", RegexOptions.Compiled);
+    private static readonly Regex RefererArgRegex = new(@"(?i)--referer\s+[^\s]+", RegexOptions.Compiled);
 
     private readonly object _gate = new();
     public string LogDirectory { get; }
@@ -64,6 +65,7 @@ public sealed class DiagnosticsLogger : IDiagnosticsLogger
     private void Write(string level, string category, string message)
     {
         var clean = ErrorClassifier.SanitizeTechnicalDetails(message);
+        clean = RefererArgRegex.Replace(clean, "--referer [redacted]");
         clean = UrlRegex.Replace(clean, "[url redacted]");
         clean = SensitiveHeaderRegex.Replace(clean, "$1: [redacted]");
         clean = clean.Replace("\r\n", " ").Replace('\r', ' ').Replace('\n', ' ');

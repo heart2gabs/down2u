@@ -104,6 +104,7 @@ public sealed class MediaItemInfo
     public string? OriginalExtension { get; init; }
     public bool IsWatermarkFreeAvailable { get; init; }
     public string? UploadDate { get; init; }
+    public bool IsHlsStream { get; init; }
     public bool IsSelected { get; set; } = true;
 
     public int MaxHeight => Height ?? Formats.Where(f => f.HasVideo && f.Height.HasValue).Select(f => f.Height!.Value).DefaultIfEmpty(0).Max();
@@ -129,6 +130,8 @@ public sealed class MediaAnalysisResult
     public bool IsAlbum { get; init; }
     public bool IsRssFeed { get; init; }
     public string? RssFeedUrl { get; init; }
+    public bool IsHlsStream { get; init; }
+    public string? RefererUrl { get; init; }
 }
 
 public sealed class DownloadRequest
@@ -207,6 +210,8 @@ public sealed class DownloadRequest
     public bool ExportGalleryAsZip { get; init; }
     public bool KeepFilesAfterZip { get; init; } = true;
     public string? CollectionGroupId { get; init; }
+    public bool IsHlsStream { get; init; }
+    public string? RefererUrl { get; init; }
 }
 
 public sealed class DownloadJob
@@ -405,6 +410,15 @@ public sealed record LocalConversionRequest
     public HardwareAccelerationMode HardwareAcceleration { get; init; } = HardwareAccelerationMode.Auto;
     public string ConversionPreset { get; init; } = "medium";
     public DuplicateFilePolicy DuplicatePolicy { get; init; } = DuplicateFilePolicy.AutoRename;
+
+    // v2.3 Universal Custom Video Conversion options
+    public CustomVideoOutputFormat CustomVideoFormat { get; init; } = CustomVideoOutputFormat.Mp4;
+    public VideoCodecPreference CustomVideoCodec { get; init; } = VideoCodecPreference.Auto;
+    public int CustomVideoCrf { get; init; } = 22;
+    public int CustomVideoMaxHeight { get; init; } // 0 = original
+    public double CustomVideoFps { get; init; } // 0 = original
+    public CustomVideoAudioCodec CustomVideoAudioCodec { get; init; } = CustomVideoAudioCodec.Auto;
+    public int CustomVideoAudioBitrateKbps { get; init; } = 192;
 }
 
 public sealed record LocalConcatenationRequest
@@ -414,6 +428,15 @@ public sealed record LocalConcatenationRequest
     public HardwareAccelerationMode HardwareAcceleration { get; init; } = HardwareAccelerationMode.Auto;
     public string ConversionPreset { get; init; } = "medium";
     public DuplicateFilePolicy DuplicatePolicy { get; init; } = DuplicateFilePolicy.AutoRename;
+
+    // v2.3 Universal Custom Video Conversion options
+    public CustomVideoOutputFormat CustomVideoFormat { get; init; } = CustomVideoOutputFormat.Mp4;
+    public VideoCodecPreference CustomVideoCodec { get; init; } = VideoCodecPreference.Auto;
+    public int CustomVideoCrf { get; init; } = 22;
+    public int CustomVideoMaxHeight { get; init; } // 0 = original
+    public double CustomVideoFps { get; init; } // 0 = original
+    public CustomVideoAudioCodec CustomVideoAudioCodec { get; init; } = CustomVideoAudioCodec.Auto;
+    public int CustomVideoAudioBitrateKbps { get; init; } = 192;
 }
 
 public sealed record CacheUsageInfo(
@@ -526,3 +549,221 @@ public sealed record AudioWaveformData(
     double DurationSeconds,
     float[] Peaks,
     int SampleCount);
+
+// ==================== v2.3 UNIVERSAL CONVERTER, PROFILES & MEDIA TOOLS MODELS ====================
+
+public sealed record ConversionSizeEstimate(
+    long EstimatedBytes,
+    long MinBytes,
+    long MaxBytes,
+    bool IsApproximate,
+    string Basis);
+
+public sealed class MediaProfile
+{
+    public string Id { get; init; } = Guid.NewGuid().ToString("N");
+    public string Name { get; set; } = string.Empty;
+    public MediaProfileScope Scope { get; set; } = MediaProfileScope.Converter;
+    public MediaCategory MediaCategory { get; set; } = MediaCategory.Video;
+    public string ConfigJson { get; set; } = "{}";
+    public bool IsBuiltIn { get; set; }
+    public DateTime CreatedAtUtc { get; init; } = DateTime.UtcNow;
+    public DateTime UpdatedAtUtc { get; set; } = DateTime.UtcNow;
+}
+
+public sealed record DownloadProfileConfig
+{
+    public DownloadMode Mode { get; init; } = DownloadMode.QuickMp4;
+    public VideoQualityPreset VideoQuality { get; init; } = VideoQualityPreset.Best;
+    public VideoContainer VideoContainer { get; init; } = VideoContainer.Mp4;
+    public VideoCodecPreference CodecPreference { get; init; } = VideoCodecPreference.Auto;
+    public AudioFormat AudioFormat { get; init; } = AudioFormat.Mp3;
+    public AudioBitrate AudioBitrate { get; init; } = AudioBitrate.Kbps320;
+    public bool PreserveOriginalAudioQuality { get; init; } = true;
+    public int AudioSampleRate { get; init; }
+    public int AudioChannels { get; init; }
+    public string AudioVbrKey { get; init; } = "off";
+    public bool NormalizeAudio { get; init; }
+    public double LoudnessTargetLufs { get; init; } = -14.0;
+    public bool EmbedAudioCoverArt { get; init; }
+    public bool SaveLyrics { get; init; }
+    public bool DownloadSubtitles { get; init; }
+    public bool EmbedSubtitles { get; init; }
+    public bool DownloadThumbnail { get; init; }
+    public bool PreserveMetadata { get; init; } = true;
+    public ImageFormat ImageFormat { get; init; } = ImageFormat.Original;
+    public int ImageQuality { get; init; } = 90;
+    public bool PreserveImageMetadata { get; init; } = true;
+    public bool ExportGalleryAsZip { get; init; }
+    public string? OutputDirectory { get; init; }
+}
+
+public sealed record ConverterProfileConfig
+{
+    public MediaCategory Category { get; init; } = MediaCategory.Video;
+    public LocalConversionPreset Preset { get; init; } = LocalConversionPreset.CustomVideo;
+    public CustomVideoOutputFormat CustomVideoFormat { get; init; } = CustomVideoOutputFormat.Mp4;
+    public VideoCodecPreference CustomVideoCodec { get; init; } = VideoCodecPreference.Auto;
+    public int CustomVideoCrf { get; init; } = 22;
+    public int CustomVideoMaxHeight { get; init; }
+    public double CustomVideoFps { get; init; }
+    public CustomVideoAudioCodec CustomVideoAudioCodec { get; init; } = CustomVideoAudioCodec.Auto;
+    public int CustomVideoAudioBitrateKbps { get; init; } = 192;
+    public double CustomTargetSizeMb { get; init; } = 10.0;
+    public int ResizeHeight { get; init; } = 1080;
+    public AudioFormat AudioFormat { get; init; } = AudioFormat.Mp3;
+    public AudioBitrate AudioBitrate { get; init; } = AudioBitrate.Kbps320;
+    public bool PreserveOriginalAudioQuality { get; init; }
+    public int AudioSampleRate { get; init; }
+    public int AudioChannels { get; init; }
+    public string AudioVbrKey { get; init; } = "off";
+    public double LoudnessTargetLufs { get; init; } = -14.0;
+    public int AnimatedFps { get; init; } = 15;
+    public int AnimatedMaxWidth { get; init; } = 480;
+    public ImageConversionOperation ImageOperation { get; init; } = ImageConversionOperation.Convert;
+    public ImageFormat ImageFormat { get; init; } = ImageFormat.WebP;
+    public int ImageQuality { get; init; } = 90;
+    public bool UseImageTargetSizeKb { get; init; }
+    public long ImageTargetSizeKb { get; init; } = 500;
+    public bool StripImageMetadata { get; init; }
+    public ImageResizeMode ImageResizeMode { get; init; } = ImageResizeMode.FitWithin;
+    public int? ImageResizeWidth { get; init; } = 1920;
+    public int? ImageResizeHeight { get; init; } = 1080;
+    public double ImageResizePercent { get; init; } = 50;
+    public bool ImageResizeDoNotUpscale { get; init; } = true;
+    public bool SaveInSourceFolder { get; init; } = true;
+    public string? CustomOutputDirectory { get; init; }
+}
+
+public sealed record BatchFrameExtractionRequest
+{
+    public string InputFilePath { get; init; } = string.Empty;
+    public string? OutputDirectory { get; init; }
+    public FrameExtractionMode Mode { get; init; } = FrameExtractionMode.EveryNSeconds;
+    public double IntervalSeconds { get; init; } = 2.0;
+    public double FramesPerSecond { get; init; } = 1.0;
+    public double? StartSeconds { get; init; }
+    public double? EndSeconds { get; init; }
+    public FrameOutputImageFormat ImageFormat { get; init; } = FrameOutputImageFormat.Png;
+    public int MaxFramesLimit { get; init; } = 200;
+    public bool CreateSubfolder { get; init; } = true;
+}
+
+public sealed record BatchFrameExtractionResult(
+    bool Success,
+    string? OutputDirectory,
+    IReadOnlyList<string> ExtractedFiles,
+    int FrameCount,
+    bool ReachedSafetyLimit = false,
+    string? ErrorResourceKey = null,
+    string? TechnicalDetails = null);
+
+public sealed record ImageSequenceAnimationRequest
+{
+    public IReadOnlyList<string> InputFilePaths { get; init; } = [];
+    public string? OutputDirectory { get; init; }
+    public string OutputFileName { get; init; } = "animation";
+    public ImageFormat OutputFormat { get; init; } = ImageFormat.Gif;
+    public double Fps { get; init; } = 8.0;
+    public int? FrameDelayMs { get; init; }
+    public int MaxWidth { get; init; } = 640;
+    public int LoopCount { get; init; } // 0 = infinite loop
+    public int Quality { get; init; } = 85;
+    public bool OptimizePalette { get; init; } = true;
+    public DuplicateFilePolicy DuplicatePolicy { get; init; } = DuplicateFilePolicy.AutoRename;
+}
+
+public sealed record VideoTagMetadata
+{
+    public string? Title { get; init; }
+    public string? Artist { get; init; }
+    public string? Album { get; init; }
+    public string? Year { get; init; }
+    public string? Genre { get; init; }
+    public string? Comment { get; init; }
+}
+
+public sealed record ImageMetadataEntry(
+    string Profile,
+    string TagName,
+    string Value,
+    bool IsSensitive = false);
+
+public sealed record ImageMetadataInspectionResult(
+    string FilePath,
+    IReadOnlyList<ImageMetadataEntry> Entries,
+    bool HasExif,
+    bool HasIptc,
+    bool HasXmp,
+    bool HasSensitiveLocationOrCameraData);
+
+public sealed record BatchRenameOptions
+{
+    public string Pattern { get; init; } = "{name}";
+    public string Prefix { get; init; } = string.Empty;
+    public string Suffix { get; init; } = string.Empty;
+    public string FindText { get; init; } = string.Empty;
+    public string ReplaceText { get; init; } = string.Empty;
+    public bool UseRegex { get; init; }
+    public bool CaseSensitiveFind { get; init; }
+    public BatchRenameCaseMode CaseMode { get; init; } = BatchRenameCaseMode.KeepOriginal;
+    public int StartIndex { get; init; } = 1;
+    public int IndexPadding { get; init; } = 2;
+}
+
+public sealed record BatchRenameFileMetadata(
+    string FullPath,
+    DateTime LastWriteTime,
+    int? Width = null,
+    int? Height = null,
+    string? Artist = null,
+    string? Album = null);
+
+public sealed record BatchRenamePreviewItem(
+    string OriginalPath,
+    string OriginalFileName,
+    string ProposedPath,
+    string ProposedFileName,
+    bool HasChanged,
+    bool HasConflict,
+    string? ErrorCode = null);
+
+public sealed record BatchRenameExecutionResult(
+    bool Success,
+    int RenamedCount,
+    int SkippedCount,
+    IReadOnlyList<(string OldPath, string NewPath)> AppliedMoves,
+    string? ErrorMessage = null);
+
+public sealed record DuplicateFileItem(
+    string FilePath,
+    string FileName,
+    string DirectoryPath,
+    long FileSizeBytes,
+    DateTime LastWriteTimeUtc,
+    int? Width = null,
+    int? Height = null,
+    double SimilarityPercent = 100.0);
+
+public sealed record DuplicateGroup(
+    string GroupKey,
+    DuplicateScanMode Mode,
+    double SimilarityPercent,
+    IReadOnlyList<DuplicateFileItem> Files)
+{
+    public long ReclaimableBytes => Files.Count > 1
+        ? Files.Sum(f => f.FileSizeBytes) - Files.Max(f => f.FileSizeBytes)
+        : 0;
+}
+
+public sealed record DuplicateScanProgress(
+    string Phase,
+    int ProcessedFiles,
+    int TotalFiles,
+    int GroupsFound);
+
+public sealed record DuplicateScanResult(
+    DuplicateScanMode Mode,
+    int TotalFilesScanned,
+    IReadOnlyList<DuplicateGroup> Groups,
+    long TotalReclaimableBytes);

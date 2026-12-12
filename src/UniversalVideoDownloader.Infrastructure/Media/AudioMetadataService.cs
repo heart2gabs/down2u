@@ -208,6 +208,70 @@ public sealed class AudioMetadataService : IAudioMetadataService
         }
     }
 
+    public bool UpdateTags(string filePath, AudioTagMetadata metadata, bool removeCoverArt = false)
+    {
+        if (metadata is null || !TryValidateAudioPath(filePath, out var fullPath))
+            return false;
+
+        try
+        {
+            using var tagFile = TagLib.File.Create(fullPath);
+            var tag = tagFile.Tag;
+            if (tag is null)
+                return false;
+
+            tag.Title = NullIfEmpty(metadata.Title);
+
+            var artist = NullIfEmpty(metadata.Artist);
+            tag.Performers = artist is not null ? [artist] : [];
+            tag.AlbumArtists = artist is not null ? [artist] : [];
+
+            tag.Album = NullIfEmpty(metadata.Album);
+            tag.Year = metadata.Year is >= 1900 and <= 2199 ? (uint)metadata.Year.Value : 0;
+            tag.Track = metadata.TrackNumber is > 0 and <= 9999 ? (uint)metadata.TrackNumber.Value : 0;
+            tag.TrackCount = metadata.TrackCount is > 0 and <= 9999 ? (uint)metadata.TrackCount.Value : 0;
+
+            var genre = NullIfEmpty(metadata.Genre);
+            tag.Genres = genre is not null ? [genre] : [];
+            tag.Comment = NullIfEmpty(metadata.Comment);
+
+            if (SupportsCoverArt(fullPath))
+            {
+                if (removeCoverArt)
+                {
+                    tag.Pictures = [];
+                }
+                else if (metadata.CoverArtBytes is { Length: >= 32 })
+                {
+                    var (normalizedBytes, mime) = NormalizeCoverArtForEmbedding(metadata.CoverArtBytes, metadata.CoverArtMimeType);
+                    if (normalizedBytes is { Length: >= 32 })
+                    {
+                        var picture = new Picture(new ByteVector(normalizedBytes))
+                        {
+                            Type = PictureType.FrontCover,
+                            MimeType = mime,
+                            Description = "Cover"
+                        };
+                        tag.Pictures = [picture];
+                    }
+                }
+            }
+
+            tagFile.Save();
+            return true;
+        }
+        catch (Exception ex) when (ex is CorruptFileException or UnsupportedFormatException or IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            _logger.Warn("AudioMetadata", $"Could not update tags on '{Path.GetFileName(fullPath)}': {ex.Message}");
+            return false;
+        }
+        catch (Exception ex)
+        {
+            _logger.Warn("AudioMetadata", $"Unexpected error updating tags on '{Path.GetFileName(fullPath)}': {ex.Message}");
+            return false;
+        }
+    }
+
     public static (byte[]? Bytes, string MimeType) NormalizeCoverArtForEmbedding(byte[] rawBytes, string? hintedMime = null)
     {
         if (rawBytes is null || rawBytes.Length < 32)

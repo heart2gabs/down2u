@@ -1,0 +1,858 @@
+<UserControl x:Class="UniversalVideoDownloader.App.Views.ToolsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             mc:Ignorable="d">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="36,24,36,28">
+        <StackPanel>
+
+            <!-- ==================== CATALOG VIEW ==================== -->
+            <StackPanel Visibility="{Binding IsCatalogVisible, Converter={StaticResource BoolToVis}}">
+                <TextBlock Text="{DynamicResource Tools_Title}" Style="{StaticResource PageTitleText}" />
+                <TextBlock Text="{DynamicResource Tools_Subtitle}" Style="{StaticResource SecondaryText}"
+                           Margin="0,5,0,18" TextWrapping="Wrap" />
+
+                <!-- Search & Category Filters -->
+                <WrapPanel Margin="0,0,0,16" VerticalAlignment="Center">
+                    <TextBox x:Name="SearchBox" Width="260" MinHeight="34" Margin="0,0,12,8"
+                             Text="{Binding SearchQuery, UpdateSourceTrigger=PropertyChanged}"
+                             Tag="{DynamicResource Tools_SearchPlaceholder}"
+                             AutomationProperties.Name="{DynamicResource Tools_SearchPlaceholder}" />
+
+                    <Border Background="{DynamicResource ControlPressedBrush}" CornerRadius="8" Padding="3.5" Margin="0,0,0,8">
+                        <StackPanel Orientation="Horizontal">
+                            <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="ToolsCat" Padding="11,5"
+                                         IsChecked="{Binding IsFilterAll, Mode=OneWay}"
+                                         Command="{Binding SelectCategoryFilterCommand}" CommandParameter="all"
+                                         Content="{DynamicResource Tools_FilterAll}" />
+                            <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="ToolsCat" Padding="11,5" Margin="3,0,0,0"
+                                         IsChecked="{Binding IsFilterVideo, Mode=OneWay}"
+                                         Command="{Binding SelectCategoryFilterCommand}" CommandParameter="video"
+                                         Content="{DynamicResource Category_Video}" />
+                            <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="ToolsCat" Padding="11,5" Margin="3,0,0,0"
+                                         IsChecked="{Binding IsFilterAudio, Mode=OneWay}"
+                                         Command="{Binding SelectCategoryFilterCommand}" CommandParameter="audio"
+                                         Content="{DynamicResource Category_Audio}" />
+                            <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="ToolsCat" Padding="11,5" Margin="3,0,0,0"
+                                         IsChecked="{Binding IsFilterImage, Mode=OneWay}"
+                                         Command="{Binding SelectCategoryFilterCommand}" CommandParameter="image"
+                                         Content="{DynamicResource Category_Image}" />
+                            <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="ToolsCat" Padding="11,5" Margin="3,0,0,0"
+                                         IsChecked="{Binding IsFilterOrg, Mode=OneWay}"
+                                         Command="{Binding SelectCategoryFilterCommand}" CommandParameter="organization"
+                                         Content="{DynamicResource Tools_CategoryOrg}" />
+                        </StackPanel>
+                    </Border>
+                </WrapPanel>
+
+                <!-- Empty Search Hint -->
+                <TextBlock Text="{DynamicResource Tools_NoMatches}" Style="{StaticResource SecondaryText}"
+                           HorizontalAlignment="Center" Margin="0,40,0,0"
+                           Visibility="{Binding IsCatalogEmpty, Converter={StaticResource BoolToVis}}" />
+
+                <!-- Responsive Tool Cards Grid -->
+                <ItemsControl ItemsSource="{Binding FilteredCatalog}"
+                              Visibility="{Binding IsCatalogEmpty, Converter={StaticResource InverseBoolToVis}}">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <WrapPanel Orientation="Horizontal" />
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Button Cursor="Hand" Margin="0,0,12,12" Padding="0" BorderThickness="0" Background="Transparent"
+                                    HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
+                                    Command="{Binding DataContext.OpenToolCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                    CommandParameter="{Binding}">
+                                <Button.Template>
+                                    <ControlTemplate TargetType="Button">
+                                        <Border x:Name="CardBd" Width="282" MinHeight="128" Padding="16,14"
+                                                Style="{StaticResource SurfacePanel}">
+                                            <StackPanel>
+                                                <Grid Margin="0,0,0,10">
+                                                    <Border Width="38" Height="38" CornerRadius="9" HorizontalAlignment="Left"
+                                                            Background="{DynamicResource AccentSubtleBrush}"
+                                                            BorderBrush="{DynamicResource AccentSubtleBorderBrush}" BorderThickness="1">
+                                                        <TextBlock Text="{Binding Glyph}" Style="{StaticResource GlyphIcon}" FontSize="16"
+                                                                   Foreground="{DynamicResource AccentBrush}" />
+                                                    </Border>
+                                                    <Border HorizontalAlignment="Right" VerticalAlignment="Top" Padding="7,2" CornerRadius="4"
+                                                            Background="{DynamicResource BadgeNeutralBgBrush}">
+                                                        <TextBlock Text="{Binding CategoryBadge}" FontSize="10.5" FontWeight="SemiBold"
+                                                                   Foreground="{DynamicResource TextSecondaryBrush}" />
+                                                    </Border>
+                                                </Grid>
+                                                <TextBlock Text="{Binding Title}" FontSize="14" FontWeight="SemiBold"
+                                                           Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap" />
+                                                <TextBlock Text="{Binding Description}" Style="{StaticResource CaptionText}"
+                                                           Margin="0,4,0,0" TextWrapping="Wrap" LineHeight="16" />
+                                            </StackPanel>
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="CardBd" Property="BorderBrush" Value="{DynamicResource AccentSubtleBorderBrush}" />
+                                                <Setter TargetName="CardBd" Property="Background" Value="{DynamicResource SurfaceElevatedBrush}" />
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </Button.Template>
+                            </Button>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </StackPanel>
+
+            <!-- ==================== ACTIVE TOOL CONTEXTUAL HEADER ==================== -->
+            <StackPanel Visibility="{Binding IsCatalogVisible, Converter={StaticResource InverseBoolToVis}}">
+                <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                    <Button Style="{StaticResource GhostButton}" Padding="8,4" MinHeight="30"
+                            Command="{Binding BackToCatalogCommand}">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE72B;" Style="{StaticResource GlyphIcon}" FontSize="12" Margin="0,0,6,0" />
+                            <TextBlock Text="{DynamicResource Tools_BackToCatalog}" FontSize="12.5" FontWeight="Medium" />
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+
+                <TextBlock Text="{Binding ActiveToolTitle}" Style="{StaticResource PageTitleText}" FontSize="23" />
+                <TextBlock Text="{Binding ActiveToolSubtitle}" Style="{StaticResource SecondaryText}" Margin="0,4,0,16" TextWrapping="Wrap" />
+
+                <!-- ==================== TOOL 2.2: BATCH FRAME EXTRACTION ==================== -->
+                <StackPanel Visibility="{Binding IsFrameExtractorActive, Converter={StaticResource BoolToVis}}">
+                    <Border Style="{StaticResource SurfacePanel}" Padding="18,16" Margin="0,0,0,14">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,14">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
+                                    <TextBlock Text="{DynamicResource Tools_FramesSelectedVideo}" Style="{StaticResource CaptionText}" />
+                                    <TextBlock Text="{Binding FrameVideoName}" FontSize="13.5" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,2,0,0"
+                                               Visibility="{Binding HasFrameVideo, Converter={StaticResource BoolToVis}}" />
+                                    <TextBlock Text="{DynamicResource Tools_FramesNoVideo}" Style="{StaticResource SecondaryText}" Margin="0,2,0,0"
+                                               Visibility="{Binding HasFrameVideo, Converter={StaticResource InverseBoolToVis}}" />
+                                </StackPanel>
+                                <Button Grid.Column="1" Style="{StaticResource SecondaryButton}"
+                                        Command="{Binding PickFrameVideoCommand}"
+                                        IsEnabled="{Binding IsExtractingFrames, Converter={StaticResource InverseBool}}"
+                                        Content="{DynamicResource Tools_FramesPickVideo}" />
+                            </Grid>
+
+                            <WrapPanel VerticalAlignment="Bottom">
+                                <StackPanel Width="210" Margin="0,0,12,8">
+                                    <TextBlock Text="{DynamicResource Tools_FramesModeLabel}" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                                    <ComboBox ItemsSource="{Binding FrameExtractionModes}" SelectedItem="{Binding SelectedFrameMode}"
+                                              IsEnabled="{Binding IsExtractingFrames, Converter={StaticResource InverseBool}}">
+                                        <ComboBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding Converter={StaticResource EnumLabel}}" />
+                                            </DataTemplate>
+                                        </ComboBox.ItemTemplate>
+                                    </ComboBox>
+                                </StackPanel>
+
+                                <StackPanel Width="130" Margin="0,0,12,8" Visibility="{Binding ShowFrameIntervalField, Converter={StaticResource BoolToVis}}">
+                                    <TextBlock Text="{DynamicResource Tools_FramesIntervalSec}" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                                    <TextBox Text="{Binding FrameIntervalSecondsText, UpdateSourceTrigger=PropertyChanged}" MinHeight="34" Padding="10,4" />
+                                </StackPanel>
+
+                                <StackPanel Width="120" Margin="0,0,12,8" Visibility="{Binding ShowFrameFpsField, Converter={StaticResource BoolToVis}}">
+                                    <TextBlock Text="{DynamicResource Tools_FramesRateFps}" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                                    <TextBox Text="{Binding FrameRateFpsText, UpdateSourceTrigger=PropertyChanged}" MinHeight="34" Padding="10,4" />
+                                </StackPanel>
+
+                                <StackPanel Width="116" Margin="0,0,10,8" Visibility="{Binding ShowFrameRangeFields, Converter={StaticResource BoolToVis}}">
+                                    <TextBlock Text="{DynamicResource Preview_ClipStart}" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                                    <TextBox Text="{Binding FrameStartText, UpdateSourceTrigger=PropertyChanged}" Tag="00:00:00" MinHeight="34" Padding="10,4" />
+                                </StackPanel>
+
+                                <StackPanel Width="116" Margin="0,0,12,8" Visibility="{Binding ShowFrameRangeFields, Converter={StaticResource BoolToVis}}">
+                                    <TextBlock Text="{DynamicResource Preview_ClipEnd}" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                                    <TextBox Text="{Binding FrameEndText, UpdateSourceTrigger=PropertyChanged}" Tag="00:00:30" MinHeight="34" Padding="10,4" />
+                                </StackPanel>
+
+                                <StackPanel Width="110" Margin="0,0,12,8">
+                                    <TextBlock Text="{DynamicResource Preview_Format}" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                                    <ComboBox ItemsSource="{Binding FrameOutputFormats}" SelectedItem="{Binding SelectedFrameFormat}">
+                                        <ComboBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding Converter={StaticResource EnumLabel}}" />
+                                            </DataTemplate>
+                                        </ComboBox.ItemTemplate>
+                                    </ComboBox>
+                                </StackPanel>
+
+                                <StackPanel Width="124" Margin="0,0,12,8">
+                                    <TextBlock Text="{DynamicResource Tools_FramesMaxLimit}" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                                    <TextBox Text="{Binding FrameMaxLimitText, UpdateSourceTrigger=PropertyChanged}" MinHeight="34" Padding="10,4" />
+                                </StackPanel>
+                            </WrapPanel>
+
+                            <WrapPanel Margin="0,8,0,0" VerticalAlignment="Center">
+                                <Button Style="{StaticResource PrimaryButton}" Margin="0,0,10,4"
+                                        Command="{Binding ExtractFramesCommand}"
+                                        IsEnabled="{Binding HasFrameVideo}"
+                                        Content="{DynamicResource Tools_FramesStartBtn}" />
+                                <Button Style="{StaticResource SecondaryButton}" Margin="0,0,10,4"
+                                        Command="{Binding PickFrameOutputDirCommand}"
+                                        Content="{DynamicResource Settings_OutputDir}" />
+                                <Button Style="{StaticResource SecondaryButton}" Margin="0,0,0,4"
+                                        Visibility="{Binding IsExtractingFrames, Converter={StaticResource BoolToVis}}"
+                                        Command="{Binding CancelActiveToolWorkCommand}"
+                                        Content="{DynamicResource Action_Cancel}" />
+                            </WrapPanel>
+
+                            <ProgressBar Margin="0,12,0,0" Value="{Binding FrameExtractProgress}" Maximum="100"
+                                         Visibility="{Binding IsExtractingFrames, Converter={StaticResource BoolToVis}}" />
+
+                            <Border Margin="0,12,0,0" Padding="12,10" CornerRadius="8"
+                                    Background="{DynamicResource SuccessBgBrush}" BorderBrush="{DynamicResource SuccessBrush}" BorderThickness="1"
+                                    Visibility="{Binding HasExtractedFrames, Converter={StaticResource BoolToVis}}">
+                                <Grid>
+                                    <TextBlock Text="{Binding FrameResultSummary}" FontSize="12.5" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource SuccessBrush}" VerticalAlignment="Center" />
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                        <Button Style="{StaticResource GhostButton}" Padding="8,4" MinHeight="28"
+                                                Command="{Binding PreviewExtractedFramesCommand}" Content="{DynamicResource Viewer_OpenQuickPreview}" />
+                                        <Button Style="{StaticResource GhostButton}" Padding="8,4" MinHeight="28" Margin="4,0,0,0"
+                                                Command="{Binding OpenFramesOutputFolderCommand}" Content="{DynamicResource Action_OpenFolder}" />
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
+                <!-- ==================== TOOL 2.3: IMAGE SEQUENCE TO GIF / WEBP ==================== -->
+                <StackPanel Visibility="{Binding IsGifMakerActive, Converter={StaticResource BoolToVis}}">
+                    <Border Style="{StaticResource SurfacePanel}" Padding="18,16" Margin="0,0,0,14">
+                        <StackPanel>
+                            <WrapPanel Margin="0,0,0,12">
+                                <Button Style="{StaticResource SecondaryButton}" Margin="0,0,8,6"
+                                        Command="{Binding AddSequenceImagesCommand}" Content="{DynamicResource Tools_GifAddImages}" />
+                                <Button Style="{StaticResource GhostButton}" Margin="0,0,8,6"
+                                        Visibility="{Binding HasSequenceImages, Converter={StaticResource BoolToVis}}"
+                                        Command="{Binding ClearSequenceImagesCommand}" Content="{DynamicResource Converter_ClearList}" />
+                                <Button Style="{StaticResource PrimaryButton}" Margin="0,0,0,6"
+                                        IsEnabled="{Binding CanCreateAnimation}"
+                                        Command="{Binding CreateAnimationCommand}" Content="{DynamicResource Tools_GifCreateBtn}" />
+                            </WrapPanel>
+
+                            <WrapPanel VerticalAlignment="Bottom">
+                                <StackPanel Width="116" Margin="0,0,12,8">
+                                    <TextBlock Text="{DynamicResource Preview_Format}" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                                    <ComboBox ItemsSource="{Binding AnimationOutputFormats}" SelectedItem="{Binding SelectedAnimFormat}">
+                                        <ComboBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding Converter={StaticResource EnumLabel}}" />
+                                            </DataTemplate>
+                                        </ComboBox.ItemTemplate>
+                                    </ComboBox>
+                                </StackPanel>
+                                <StackPanel Width="90" Margin="0,0,12,8">
+                                    <TextBlock Text="{DynamicResource Converter_AnimatedFps}" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                                    <TextBox Text="{Binding AnimFpsText, UpdateSourceTrigger=PropertyChanged}" MinHeight="34" Padding="10,4" />
+                                </StackPanel>
+                                <StackPanel Width="116" Margin="0,0,12,8">
+                                    <TextBlock Text="{DynamicResource Converter_AnimatedWidth}" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                                    <TextBox Text="{Binding AnimMaxWidthText, UpdateSourceTrigger=PropertyChanged}" MinHeight="34" Padding="10,4" />
+                                </StackPanel>
+                                <StackPanel Width="116" Margin="0,0,12,8">
+                                    <TextBlock Text="{DynamicResource Tools_GifLoopCount}" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                                    <TextBox Text="{Binding AnimLoopCountText, UpdateSourceTrigger=PropertyChanged}" MinHeight="34" Padding="10,4" />
+                                </StackPanel>
+                                <StackPanel Width="180" Margin="0,0,12,8">
+                                    <TextBlock Text="{DynamicResource Tools_GifOutputName}" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                                    <TextBox Text="{Binding AnimOutputName, UpdateSourceTrigger=PropertyChanged}" MinHeight="34" Padding="10,4" />
+                                </StackPanel>
+                                <CheckBox VerticalAlignment="Bottom" Margin="0,0,0,14"
+                                          IsChecked="{Binding AnimOptimizePalette}" Content="{DynamicResource Tools_GifOptimizePalette}" />
+                            </WrapPanel>
+
+                            <ProgressBar Margin="0,8,0,0" Value="{Binding AnimProgress}" Maximum="100"
+                                         Visibility="{Binding IsCreatingAnimation, Converter={StaticResource BoolToVis}}" />
+
+                            <Border Margin="0,12,0,0" Padding="12,10" CornerRadius="8"
+                                    Background="{DynamicResource SuccessBgBrush}" BorderBrush="{DynamicResource SuccessBrush}" BorderThickness="1"
+                                    Visibility="{Binding HasCreatedAnimation, Converter={StaticResource BoolToVis}}">
+                                <Grid>
+                                    <TextBlock Text="{Binding AnimResultSummary}" FontSize="12.5" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource SuccessBrush}" VerticalAlignment="Center" />
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                        <Button Style="{StaticResource GhostButton}" Padding="8,4" MinHeight="28"
+                                                Command="{Binding PreviewCreatedAnimationCommand}" Content="{DynamicResource Viewer_OpenQuickPreview}" />
+                                        <Button Style="{StaticResource GhostButton}" Padding="8,4" MinHeight="28" Margin="4,0,0,0"
+                                                Command="{Binding OpenAnimationFolderCommand}" Content="{DynamicResource Action_OpenFolder}" />
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Reorderable Sequence Images List -->
+                    <ItemsControl ItemsSource="{Binding SequenceImages}" Visibility="{Binding HasSequenceImages, Converter={StaticResource BoolToVis}}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Style="{StaticResource SurfacePanel}" Padding="12,8" Margin="0,0,0,8">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="48" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <Border Grid.Column="0" Width="40" Height="40" CornerRadius="5" ClipToBounds="True"
+                                                Background="{DynamicResource ControlFillBrush}">
+                                            <Image Source="{Binding FilePath, Converter={StaticResource FilePathToImg}}" Stretch="UniformToFill" />
+                                        </Border>
+                                        <TextBlock Grid.Column="1" Text="{Binding FileName}" VerticalAlignment="Center" Margin="10,0,10,0"
+                                                   FontSize="13" FontWeight="Medium" TextTrimming="CharacterEllipsis" />
+                                        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Button Style="{StaticResource GhostButton}" Padding="6,4"
+                                                    Command="{Binding DataContext.MoveSequenceUpCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                    CommandParameter="{Binding}" ToolTip="{DynamicResource Converter_MoveUp}">
+                                                <TextBlock Text="&#xE74A;" Style="{StaticResource GlyphIcon}" FontSize="11" />
+                                            </Button>
+                                            <Button Style="{StaticResource GhostButton}" Padding="6,4"
+                                                    Command="{Binding DataContext.MoveSequenceDownCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                    CommandParameter="{Binding}" ToolTip="{DynamicResource Converter_MoveDown}">
+                                                <TextBlock Text="&#xE74B;" Style="{StaticResource GlyphIcon}" FontSize="11" />
+                                            </Button>
+                                            <Button Style="{StaticResource DangerGhostButton}" Padding="6,4"
+                                                    Command="{Binding DataContext.RemoveSequenceImageCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                    CommandParameter="{Binding}" ToolTip="{DynamicResource Action_Remove}">
+                                                <TextBlock Text="&#xE74D;" Style="{StaticResource GlyphIcon}" FontSize="12" />
+                                            </Button>
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+
+                <!-- ==================== TOOL 2.4: VISUAL METADATA EDITOR ==================== -->
+                <StackPanel DataContext="{Binding MetadataEditor}"
+                            Visibility="{Binding DataContext.IsMetadataEditorActive, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource BoolToVis}}">
+                    <Border Style="{StaticResource SurfacePanel}" Padding="18,16" Margin="0,0,0,14">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
+                                <TextBlock Text="{Binding LoadedFileName}" FontSize="14" FontWeight="SemiBold"
+                                           Visibility="{Binding HasLoadedFile, Converter={StaticResource BoolToVis}}" />
+                                <TextBlock Text="{Binding LoadedFilePath}" Style="{StaticResource CaptionText}" TextTrimming="CharacterEllipsis"
+                                           Visibility="{Binding HasLoadedFile, Converter={StaticResource BoolToVis}}" />
+                                <TextBlock Text="{DynamicResource Tools_MetaDropHint}" Style="{StaticResource SecondaryText}"
+                                           Visibility="{Binding HasLoadedFile, Converter={StaticResource InverseBoolToVis}}" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Button Style="{StaticResource SecondaryButton}" Command="{Binding BrowseMediaFileCommand}"
+                                        Content="{DynamicResource Tools_MetaPickFile}" />
+                                <Button Style="{StaticResource GhostButton}" Margin="6,0,0,0"
+                                        Visibility="{Binding HasLoadedFile, Converter={StaticResource BoolToVis}}"
+                                        Command="{Binding OpenLoadedFolderCommand}" Content="{DynamicResource Action_OpenFolder}" />
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <!-- Audio / Video Tag Form -->
+                    <Border Style="{StaticResource SurfacePanel}" Padding="18,16" Margin="0,0,0,14"
+                            Visibility="{Binding IsAudioOrVideoLoaded, Converter={StaticResource BoolToVis}}">
+                        <StackPanel>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+
+                                <!-- Cover Art Preview (Audio) -->
+                                <StackPanel Grid.Column="0" Margin="0,0,20,0" Width="132"
+                                            Visibility="{Binding IsAudioLoaded, Converter={StaticResource BoolToVis}}">
+                                    <Border Width="128" Height="128" CornerRadius="8" ClipToBounds="True"
+                                            Background="{DynamicResource ControlFillBrush}"
+                                            BorderBrush="{DynamicResource HairlineBorderBrush}" BorderThickness="1">
+                                        <Grid>
+                                            <TextBlock Text="&#xE8D6;" Style="{StaticResource GlyphIcon}" FontSize="28"
+                                                       Foreground="{DynamicResource TextTertiaryBrush}" />
+                                            <Image Source="{Binding CoverPreviewImage}" Stretch="UniformToFill" />
+                                        </Grid>
+                                    </Border>
+                                    <Button Style="{StaticResource SecondaryButton}" Margin="0,8,0,0" Padding="8,4" MinHeight="28" FontSize="11.5"
+                                            IsEnabled="{Binding SupportsCoverArt}"
+                                            Command="{Binding ChooseCoverArtCommand}" Content="{DynamicResource Tools_MetaPickCover}" />
+                                    <Button Style="{StaticResource GhostButton}" Margin="0,4,0,0" Padding="8,3" MinHeight="26" FontSize="11"
+                                            IsEnabled="{Binding SupportsCoverArt}"
+                                            Command="{Binding RemoveCoverArtCommand}" Content="{DynamicResource Tools_MetaRemoveCover}" />
+                                </StackPanel>
+
+                                <!-- Tag Fields -->
+                                <WrapPanel Grid.Column="1">
+                                    <StackPanel Width="240" Margin="0,0,12,10">
+                                        <TextBlock Text="{DynamicResource Tools_MetaFieldTitle}" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                                        <TextBox Text="{Binding TagTitle, UpdateSourceTrigger=PropertyChanged}" MinHeight="34" Padding="10,4" />
+                                    </StackPanel>
+                                    <StackPanel Width="240" Margin="0,0,12,10">
+                                        <TextBlock Text="{DynamicResource Tools_MetaFieldArtist}" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                                        <TextBox Text="{Binding TagArtist, UpdateSourceTrigger=PropertyChanged}" MinHeight="34" Padding="10,4" />
+                                    </StackPanel>
+                                    <StackPanel Width="240" Margin="0,0,12,10">
+                                        <TextBlock Text="{DynamicResource Tools_MetaFieldAlbum}" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                                        <TextBox Text="{Binding TagAlbum, UpdateSourceTrigger=PropertyChanged}" MinHeight="34" Padding="10,4" />
+                                    </StackPanel>
+                                    <StackPanel Width="110" Margin="0,0,12,10">
+                                        <TextBlock Text="{DynamicResource Tools_MetaFieldYear}" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                                        <TextBox Text="{Binding TagYear, UpdateSourceTrigger=PropertyChanged}" MinHeight="34" Padding="10,4" />
+                                    </StackPanel>
+                                    <StackPanel Width="90" Margin="0,0,10,10" Visibility="{Binding IsAudioLoaded, Converter={StaticResource BoolToVis}}">
+                                        <TextBlock Text="{DynamicResource Tools_MetaFieldTrack}" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                                        <TextBox Text="{Binding TagTrackNumber, UpdateSourceTrigger=PropertyChanged}" MinHeight="34" Padding="10,4" />
+                                    </StackPanel>
+                                    <StackPanel Width="90" Margin="0,0,12,10" Visibility="{Binding IsAudioLoaded, Converter={StaticResource BoolToVis}}">
+                                        <TextBlock Text="{DynamicResource Tools_MetaFieldTrackCount}" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                                        <TextBox Text="{Binding TagTrackCount, UpdateSourceTrigger=PropertyChanged}" MinHeight="34" Padding="10,4" />
+                                    </StackPanel>
+                                    <StackPanel Width="180" Margin="0,0,12,10">
+                                        <TextBlock Text="{DynamicResource Tools_MetaFieldGenre}" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                                        <TextBox Text="{Binding TagGenre, UpdateSourceTrigger=PropertyChanged}" MinHeight="34" Padding="10,4" />
+                                    </StackPanel>
+                                    <StackPanel Width="310" Margin="0,0,0,10">
+                                        <TextBlock Text="{DynamicResource Tools_MetaFieldComment}" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                                        <TextBox Text="{Binding TagComment, UpdateSourceTrigger=PropertyChanged}" MinHeight="34" Padding="10,4" />
+                                    </StackPanel>
+                                </WrapPanel>
+                            </Grid>
+
+                            <CheckBox Margin="0,6,0,10" IsChecked="{Binding OverwriteOriginalVideo}"
+                                      Visibility="{Binding IsVideoLoaded, Converter={StaticResource BoolToVis}}"
+                                      Content="{DynamicResource Tools_MetaOverwriteVideoOptIn}" />
+
+                            <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                                <Button Style="{StaticResource PrimaryButton}" Command="{Binding SaveMetadataCommand}"
+                                        IsEnabled="{Binding IsBusy, Converter={StaticResource InverseBool}}"
+                                        Content="{DynamicResource Tools_MetaSaveBtn}" />
+                                <TextBlock Text="{Binding StatusMessage}" Style="{StaticResource CaptionText}"
+                                           VerticalAlignment="Center" Margin="14,0,0,0"
+                                           Visibility="{Binding StatusMessage, Converter={StaticResource StringToVis}}" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Image EXIF / IPTC / XMP Inspector & 1-Click Privacy Strip -->
+                    <Border Style="{StaticResource SurfacePanel}" Padding="18,16"
+                            Visibility="{Binding IsImageLoaded, Converter={StaticResource BoolToVis}}">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,10">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding ImageMetadataSummary}" FontSize="13.5" FontWeight="SemiBold" />
+                                    <Border Margin="10,0,0,0" Padding="7,2" CornerRadius="4"
+                                            Background="{DynamicResource WarningBgBrush}" BorderBrush="{DynamicResource WarningBrush}" BorderThickness="1"
+                                            Visibility="{Binding ImageHasSensitiveData, Converter={StaticResource BoolToVis}}">
+                                        <TextBlock Text="{DynamicResource Tools_MetaSensitiveBadge}" FontSize="11" FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource WarningBrush}" />
+                                    </Border>
+                                </StackPanel>
+                                <WrapPanel HorizontalAlignment="Right">
+                                    <Button Style="{StaticResource SecondaryButton}" Padding="10,5" MinHeight="32" Margin="0,0,8,0"
+                                            Command="{Binding AddImagesForBatchStripCommandExecuteCommand}"
+                                            Content="{DynamicResource Tools_MetaAddImages}" />
+                                    <Button Style="{StaticResource PrimaryButton}" Padding="12,5" MinHeight="32"
+                                            Command="{Binding StripImagesMetadataCommand}"
+                                            IsEnabled="{Binding IsBusy, Converter={StaticResource InverseBool}}"
+                                            Content="{DynamicResource Tools_MetaStripPrivacyBtn}" />
+                                </WrapPanel>
+                            </Grid>
+
+                            <WrapPanel Margin="0,0,0,10" VerticalAlignment="Center">
+                                <CheckBox IsChecked="{Binding OverwriteImagesOnStrip}" Margin="0,0,16,0"
+                                          Content="{DynamicResource Tools_MetaOverwriteImagesOptIn}" />
+                                <TextBlock Style="{StaticResource CaptionText}" VerticalAlignment="Center"
+                                           Visibility="{Binding HasBatchImages, Converter={StaticResource BoolToVis}}">
+                                    <Run Text="{DynamicResource Tools_MetaBatchQueueLabel}" /><Run Text=": " /><Run Text="{Binding BatchImageCount, Mode=OneWay}" FontWeight="SemiBold" />
+                                </TextBlock>
+                                <Button Style="{StaticResource GhostButton}" Padding="6,2" MinHeight="24" Margin="8,0,0,0"
+                                        Visibility="{Binding HasBatchImages, Converter={StaticResource BoolToVis}}"
+                                        Command="{Binding ClearBatchImagesCommand}" Content="{DynamicResource Converter_ClearList}" />
+                            </WrapPanel>
+
+                            <Border Background="{DynamicResource InputFillBrush}" CornerRadius="8" Padding="10"
+                                    BorderBrush="{DynamicResource HairlineBorderBrush}" BorderThickness="1" MaxHeight="260"
+                                    Visibility="{Binding HasImageMetadataEntries, Converter={StaticResource BoolToVis}}">
+                                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                    <ItemsControl ItemsSource="{Binding ImageMetadataEntries}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Grid Margin="0,2">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="52" />
+                                                        <ColumnDefinition Width="170" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Grid.Column="0" Text="{Binding Profile}" FontSize="11" FontWeight="SemiBold"
+                                                               Foreground="{DynamicResource AccentBrush}" />
+                                                    <TextBlock Grid.Column="1" Text="{Binding TagName}" FontSize="12" TextTrimming="CharacterEllipsis">
+                                                        <TextBlock.Style>
+                                                            <Style TargetType="TextBlock">
+                                                                <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding IsSensitive}" Value="True">
+                                                                        <Setter Property="Foreground" Value="{DynamicResource WarningBrush}" />
+                                                                        <Setter Property="FontWeight" Value="SemiBold" />
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </TextBlock.Style>
+                                                    </TextBlock>
+                                                    <TextBlock Grid.Column="2" Text="{Binding Value}" FontSize="12" TextTrimming="CharacterEllipsis"
+                                                               Foreground="{DynamicResource TextPrimaryBrush}" ToolTip="{Binding Value}" />
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </ScrollViewer>
+                            </Border>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
+                <!-- ==================== TOOL 2.5: BATCH RENAMER ==================== -->
+                <StackPanel DataContext="{Binding BatchRename}"
+                            Visibility="{Binding DataContext.IsBatchRenameActive, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource BoolToVis}}">
+                    <Border Style="{StaticResource SurfacePanel}" Padding="18,16" Margin="0,0,0,14">
+                        <StackPanel>
+                            <WrapPanel Margin="0,0,0,12">
+                                <Button Style="{StaticResource SecondaryButton}" Margin="0,0,8,6"
+                                        Command="{Binding AddFilesCommand}" Content="{DynamicResource Tools_RenameAddFiles}" />
+                                <Button Style="{StaticResource SecondaryButton}" Margin="0,0,8,6"
+                                        Command="{Binding AddFolderCommand}" Content="{DynamicResource Tools_RenameAddFolder}" />
+                                <Button Style="{StaticResource GhostButton}" Margin="0,0,8,6"
+                                        Visibility="{Binding HasFiles, Converter={StaticResource BoolToVis}}"
+                                        Command="{Binding ClearFilesCommand}" Content="{DynamicResource Converter_ClearList}" />
+                                <Button Style="{StaticResource SecondaryButton}" Margin="0,0,8,6"
+                                        IsEnabled="{Binding CanUndo}"
+                                        Command="{Binding UndoLastBatchCommand}" Content="{DynamicResource Tools_RenameUndoBtn}" />
+                                <Button Style="{StaticResource PrimaryButton}" Margin="0,0,0,6"
+                                        IsEnabled="{Binding CanApplyRename}"
+                                        Command="{Binding ApplyRenameCommand}" Content="{DynamicResource Tools_RenameApplyBtn}" />
+                            </WrapPanel>
+
+                            <!-- Rule Controls -->
+                            <WrapPanel VerticalAlignment="Bottom">
+                                <StackPanel Width="240" Margin="0,0,12,8">
+                                    <TextBlock Text="{DynamicResource Tools_RenamePatternLabel}" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                                    <TextBox Text="{Binding Pattern, UpdateSourceTrigger=PropertyChanged}" MinHeight="34" Padding="10,4" />
+                                </StackPanel>
+                                <StackPanel Width="130" Margin="0,0,12,8">
+                                    <TextBlock Text="{DynamicResource Tools_RenamePrefix}" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                                    <TextBox Text="{Binding Prefix, UpdateSourceTrigger=PropertyChanged}" MinHeight="34" Padding="10,4" />
+                                </StackPanel>
+                                <StackPanel Width="130" Margin="0,0,12,8">
+                                    <TextBlock Text="{DynamicResource Tools_RenameSuffix}" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                                    <TextBox Text="{Binding Suffix, UpdateSourceTrigger=PropertyChanged}" MinHeight="34" Padding="10,4" />
+                                </StackPanel>
+                                <StackPanel Width="156" Margin="0,0,12,8">
+                                    <TextBlock Text="{DynamicResource Tools_RenameCaseLabel}" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                                    <ComboBox ItemsSource="{Binding CaseModes}" SelectedItem="{Binding SelectedCaseMode}">
+                                        <ComboBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding Converter={StaticResource EnumLabel}}" />
+                                            </DataTemplate>
+                                        </ComboBox.ItemTemplate>
+                                    </ComboBox>
+                                </StackPanel>
+                                <StackPanel Width="80" Margin="0,0,10,8">
+                                    <TextBlock Text="{DynamicResource Tools_RenameStartIdx}" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                                    <TextBox Text="{Binding StartIndex, UpdateSourceTrigger=PropertyChanged}" MinHeight="34" Padding="10,4" />
+                                </StackPanel>
+                                <StackPanel Width="80" Margin="0,0,0,8">
+                                    <TextBlock Text="{DynamicResource Tools_RenamePadding}" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                                    <TextBox Text="{Binding IndexPadding, UpdateSourceTrigger=PropertyChanged}" MinHeight="34" Padding="10,4" />
+                                </StackPanel>
+                            </WrapPanel>
+
+                            <!-- Quick Token Chips -->
+                            <ItemsControl ItemsSource="{Binding AvailableTokens}" Margin="0,2,0,10">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <WrapPanel Orientation="Horizontal" />
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Button Style="{StaticResource GhostButton}" Padding="8,3" MinHeight="24" Margin="0,0,6,4" FontSize="11.5"
+                                                Command="{Binding DataContext.InsertTokenCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                CommandParameter="{Binding}" Content="{Binding}" />
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+
+                            <!-- Find & Replace (Text or Safe Regex) -->
+                            <WrapPanel VerticalAlignment="Bottom">
+                                <StackPanel Width="200" Margin="0,0,10,6">
+                                    <TextBlock Text="{DynamicResource Tools_RenameFind}" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                                    <TextBox Text="{Binding FindText, UpdateSourceTrigger=PropertyChanged}" MinHeight="34" Padding="10,4" />
+                                </StackPanel>
+                                <StackPanel Width="200" Margin="0,0,12,6">
+                                    <TextBlock Text="{DynamicResource Tools_RenameReplace}" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                                    <TextBox Text="{Binding ReplaceText, UpdateSourceTrigger=PropertyChanged}" MinHeight="34" Padding="10,4" />
+                                </StackPanel>
+                                <CheckBox IsChecked="{Binding UseRegex}" VerticalAlignment="Bottom" Margin="0,0,12,12" Content="Regex" />
+                                <CheckBox IsChecked="{Binding CaseSensitiveFind}" VerticalAlignment="Bottom" Margin="0,0,0,12" Content="{DynamicResource Tools_RenameCaseSensitive}" />
+                            </WrapPanel>
+
+                            <TextBlock Text="{Binding RegexValidationError}" FontSize="11.5" Foreground="{DynamicResource ErrorBrush}" Margin="0,4,0,0"
+                                       Visibility="{Binding RegexValidationError, Converter={StaticResource StringToVis}}" />
+                            <TextBlock Text="{Binding SummaryText}" Style="{StaticResource CaptionText}" Margin="0,6,0,0"
+                                       Visibility="{Binding SummaryText, Converter={StaticResource StringToVis}}" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Live Before -> After Preview Table -->
+                    <Border Style="{StaticResource SurfacePanel}" Padding="14,12"
+                            Visibility="{Binding HasFiles, Converter={StaticResource BoolToVis}}">
+                        <StackPanel>
+                            <Grid Margin="4,0,4,8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="26" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="110" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="{DynamicResource Tools_RenameColBefore}" Style="{StaticResource CaptionText}" FontWeight="SemiBold" />
+                                <TextBlock Grid.Column="2" Text="{DynamicResource Tools_RenameColAfter}" Style="{StaticResource CaptionText}" FontWeight="SemiBold" />
+                                <TextBlock Grid.Column="3" Text="{DynamicResource Tools_RenameColStatus}" Style="{StaticResource CaptionText}" FontWeight="SemiBold" HorizontalAlignment="Right" />
+                            </Grid>
+                            <ItemsControl ItemsSource="{Binding PreviewRows}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Padding="6,6" Margin="0,0,0,4" CornerRadius="6" Background="{DynamicResource InputFillBrush}">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="26" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="110" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0" Text="{Binding OriginalFileName}" FontSize="12.5" TextTrimming="CharacterEllipsis"
+                                                           Foreground="{DynamicResource TextSecondaryBrush}" ToolTip="{Binding OriginalFileName}" />
+                                                <TextBlock Grid.Column="1" Text="→" HorizontalAlignment="Center" Foreground="{DynamicResource TextTertiaryBrush}" />
+                                                <TextBlock Grid.Column="2" Text="{Binding ProposedFileName}" FontSize="12.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
+                                                           ToolTip="{Binding ProposedFileName}">
+                                                    <TextBlock.Style>
+                                                        <Style TargetType="TextBlock">
+                                                            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding HasChanged}" Value="True">
+                                                                    <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+                                                                </DataTrigger>
+                                                                <DataTrigger Binding="{Binding HasConflict}" Value="True">
+                                                                    <Setter Property="Foreground" Value="{DynamicResource ErrorBrush}" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </TextBlock.Style>
+                                                </TextBlock>
+                                                <TextBlock Grid.Column="3" Text="{Binding StatusLabel}" FontSize="11" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                                    <TextBlock.Style>
+                                                        <Style TargetType="TextBlock">
+                                                            <Setter Property="Foreground" Value="{DynamicResource TextTertiaryBrush}" />
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding HasChanged}" Value="True">
+                                                                    <Setter Property="Foreground" Value="{DynamicResource SuccessBrush}" />
+                                                                </DataTrigger>
+                                                                <DataTrigger Binding="{Binding HasConflict}" Value="True">
+                                                                    <Setter Property="Foreground" Value="{DynamicResource ErrorBrush}" />
+                                                                    <Setter Property="FontWeight" Value="SemiBold" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </TextBlock.Style>
+                                                </TextBlock>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
+                <!-- ==================== TOOL 2.6: DUPLICATE FINDER ==================== -->
+                <StackPanel DataContext="{Binding DuplicateFinder}"
+                            Visibility="{Binding DataContext.IsDuplicateFinderActive, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource BoolToVis}}">
+                    <Border Style="{StaticResource SurfacePanel}" Padding="18,16" Margin="0,0,0,14">
+                        <StackPanel>
+                            <WrapPanel VerticalAlignment="Bottom" Margin="0,0,0,10">
+                                <StackPanel Width="240" Margin="0,0,12,8">
+                                    <TextBlock Text="{DynamicResource Tools_DupModeLabel}" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                                    <ComboBox ItemsSource="{Binding ScanModes}" SelectedItem="{Binding SelectedMode}"
+                                              IsEnabled="{Binding IsScanning, Converter={StaticResource InverseBool}}">
+                                        <ComboBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding Converter={StaticResource EnumLabel}}" />
+                                            </DataTemplate>
+                                        </ComboBox.ItemTemplate>
+                                    </ComboBox>
+                                </StackPanel>
+
+                                <StackPanel Width="200" Margin="0,0,14,8" VerticalAlignment="Center"
+                                            Visibility="{Binding IsSimilarImagesMode, Converter={StaticResource BoolToVis}}">
+                                    <Grid Margin="0,0,0,4">
+                                        <TextBlock Text="{DynamicResource Tools_DupSimilarity}" Style="{StaticResource CaptionText}" />
+                                        <TextBlock HorizontalAlignment="Right" FontSize="11.5" FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource AccentBrush}" Text="{Binding SimilarityLabel}" />
+                                    </Grid>
+                                    <Slider Minimum="80" Maximum="100" TickFrequency="1" IsSnapToTickEnabled="True"
+                                            Value="{Binding SimilarityThreshold, Mode=TwoWay}"
+                                            IsEnabled="{Binding IsScanning, Converter={StaticResource InverseBool}}" />
+                                </StackPanel>
+
+                                <CheckBox IsChecked="{Binding IncludeSubfolders}" VerticalAlignment="Bottom" Margin="0,0,14,14"
+                                          IsEnabled="{Binding IsScanning, Converter={StaticResource InverseBool}}"
+                                          Content="{DynamicResource Tools_DupIncludeSubfolders}" />
+                            </WrapPanel>
+
+                            <!-- Selected Folders Chips -->
+                            <WrapPanel Margin="0,0,0,10" VerticalAlignment="Center">
+                                <Button Style="{StaticResource SecondaryButton}" Margin="0,0,8,6"
+                                        Command="{Binding AddFolderCommand}"
+                                        IsEnabled="{Binding IsScanning, Converter={StaticResource InverseBool}}"
+                                        Content="{DynamicResource Tools_DupAddFolder}" />
+                                <Button Style="{StaticResource PrimaryButton}" Margin="0,0,8,6"
+                                        IsEnabled="{Binding CanStartScan}"
+                                        Command="{Binding StartScanCommand}"
+                                        Content="{DynamicResource Tools_DupScanBtn}" />
+                                <Button Style="{StaticResource SecondaryButton}" Margin="0,0,0,6"
+                                        Visibility="{Binding IsScanning, Converter={StaticResource BoolToVis}}"
+                                        Command="{Binding CancelScanCommand}"
+                                        Content="{DynamicResource Action_Cancel}" />
+                            </WrapPanel>
+
+                            <ItemsControl ItemsSource="{Binding SelectedFolders}" Visibility="{Binding HasFolders, Converter={StaticResource BoolToVis}}">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <WrapPanel Orientation="Horizontal" />
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Padding="9,4" Margin="0,0,6,6" CornerRadius="6"
+                                                Background="{DynamicResource InputFillBrush}" BorderBrush="{DynamicResource HairlineBorderBrush}" BorderThickness="1">
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock Text="{Binding}" FontSize="11.5" MaxWidth="260" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                                <Button Style="{StaticResource GhostButton}" Padding="4,1" MinHeight="20" Margin="6,0,0,0"
+                                                        Command="{Binding DataContext.RemoveFolderCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                        CommandParameter="{Binding}">
+                                                    <TextBlock Text="&#xE711;" Style="{StaticResource GlyphIcon}" FontSize="9" />
+                                                </Button>
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+
+                            <StackPanel Margin="0,8,0,0" Visibility="{Binding IsScanning, Converter={StaticResource BoolToVis}}">
+                                <ProgressBar Value="{Binding ScanProgressPercent}" Maximum="100" IsIndeterminate="{Binding IsScanIndeterminate}" />
+                                <TextBlock Text="{Binding ScanStatusText}" Style="{StaticResource CaptionText}" Margin="0,4,0,0" />
+                            </StackPanel>
+
+                            <TextBlock Text="{Binding ResultSummaryText}" FontSize="12.5" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource AccentBrush}" Margin="0,8,0,0"
+                                       Visibility="{Binding ResultSummaryText, Converter={StaticResource StringToVis}}" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Assisted Selection & Safe Recycle Bin Action Bar -->
+                    <Border Style="{StaticResource SurfacePanel}" Padding="14,10" Margin="0,0,0,12"
+                            Visibility="{Binding HasResults, Converter={StaticResource BoolToVis}}">
+                        <WrapPanel VerticalAlignment="Center">
+                            <Button Style="{StaticResource SecondaryButton}" Padding="10,5" MinHeight="32" Margin="0,0,8,4"
+                                    Command="{Binding KeepHighestResolutionCommand}" Content="{DynamicResource Tools_DupKeepBestRes}" />
+                            <Button Style="{StaticResource SecondaryButton}" Padding="10,5" MinHeight="32" Margin="0,0,8,4"
+                                    Command="{Binding KeepNewestCommand}" Content="{DynamicResource Tools_DupKeepNewest}" />
+                            <Button Style="{StaticResource GhostButton}" Padding="10,5" MinHeight="32" Margin="0,0,12,4"
+                                    Command="{Binding ClearSelectionsCommand}" Content="{DynamicResource Preview_SelectNone}" />
+                            <Button Style="{StaticResource PrimaryButton}" Padding="12,5" MinHeight="32" Margin="0,0,0,4"
+                                    IsEnabled="{Binding CanDeleteSelected}"
+                                    Command="{Binding DeleteSelectedToRecycleBinCommand}"
+                                    Content="{Binding DeleteSelectedButtonText}" />
+                        </WrapPanel>
+                    </Border>
+
+                    <!-- Duplicate Groups (Side-by-Side Review Cards) -->
+                    <ItemsControl ItemsSource="{Binding Groups}" Visibility="{Binding HasResults, Converter={StaticResource BoolToVis}}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Style="{StaticResource SurfacePanel}" Padding="14,12" Margin="0,0,0,12">
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding HeaderText}" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,10" />
+                                        <ItemsControl ItemsSource="{Binding Files}">
+                                            <ItemsControl.ItemsPanel>
+                                                <ItemsPanelTemplate>
+                                                    <WrapPanel Orientation="Horizontal" />
+                                                </ItemsPanelTemplate>
+                                            </ItemsControl.ItemsPanel>
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Border Width="244" Padding="10" Margin="0,0,10,10" CornerRadius="8"
+                                                            Background="{DynamicResource InputFillBrush}" BorderThickness="1">
+                                                        <Border.Style>
+                                                            <Style TargetType="Border">
+                                                                <Setter Property="BorderBrush" Value="{DynamicResource HairlineBorderBrush}" />
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding IsSelectedForRemoval}" Value="True">
+                                                                        <Setter Property="BorderBrush" Value="{DynamicResource ErrorBrush}" />
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </Border.Style>
+                                                        <StackPanel>
+                                                            <!-- Image preview when available -->
+                                                            <Border Height="110" CornerRadius="6" ClipToBounds="True" Margin="0,0,0,8"
+                                                                    Background="{DynamicResource ControlFillBrush}"
+                                                                    Visibility="{Binding IsImage, Converter={StaticResource BoolToVis}}">
+                                                                <Image Source="{Binding ThumbnailPath, Converter={StaticResource FilePathToImg}}" Stretch="Uniform" />
+                                                            </Border>
+
+                                                            <CheckBox IsChecked="{Binding IsSelectedForRemoval}" Margin="0,0,0,4">
+                                                                <TextBlock Text="{Binding FileName}" FontSize="12.5" FontWeight="SemiBold"
+                                                                           TextTrimming="CharacterEllipsis" MaxWidth="188" ToolTip="{Binding FilePath}" />
+                                                            </CheckBox>
+
+                                                            <WrapPanel Margin="0,0,0,6">
+                                                                <TextBlock Text="{Binding ResolutionText}" Style="{StaticResource CaptionText}" Margin="0,0,8,0"
+                                                                           Visibility="{Binding ResolutionText, Converter={StaticResource StringToVis}}" />
+                                                                <TextBlock Text="{Binding SizeText}" Style="{StaticResource CaptionText}" Margin="0,0,8,0" />
+                                                                <TextBlock Text="{Binding DateText}" Style="{StaticResource CaptionText}" />
+                                                            </WrapPanel>
+
+                                                            <TextBlock Text="{Binding DirectoryPath}" Style="{StaticResource CaptionText}" FontSize="10.5"
+                                                                       TextTrimming="CharacterEllipsis" ToolTip="{Binding DirectoryPath}" Margin="0,0,0,6" />
+
+                                                            <StackPanel Orientation="Horizontal">
+                                                                <Button Style="{StaticResource GhostButton}" Padding="7,3" MinHeight="26" FontSize="11.5"
+                                                                        Command="{Binding DataContext.DuplicateFinder.PreviewDuplicateCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                                        CommandParameter="{Binding}" Content="{DynamicResource Viewer_OpenQuickPreview}" />
+                                                                <Button Style="{StaticResource GhostButton}" Padding="7,3" MinHeight="26" FontSize="11.5" Margin="4,0,0,0"
+                                                                        Command="{Binding DataContext.DuplicateFinder.OpenDuplicateFolderCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                                        CommandParameter="{Binding}" Content="{DynamicResource Action_OpenFolder}" />
+                                                            </StackPanel>
+                                                        </StackPanel>
+                                                    </Border>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </StackPanel>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

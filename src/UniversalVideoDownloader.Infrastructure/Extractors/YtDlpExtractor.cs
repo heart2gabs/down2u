@@ -31,9 +31,18 @@ public sealed class YtDlpExtractor : IMediaExtractor
         return platform.Id is not ("threads" or "kwai" or "pixiv" or "flickr" or "deviantart");
     }
 
+    public Task<MediaAnalysisResult?> ExtractAsync(
+        Uri uri,
+        PlatformDescriptor platform,
+        CancellationToken cancellationToken = default) =>
+        ExtractAsync(uri, platform, MediaCategory.Auto, maxItems: null, refererUrl: null, cancellationToken);
+
     public async Task<MediaAnalysisResult?> ExtractAsync(
         Uri uri,
         PlatformDescriptor platform,
+        MediaCategory hint,
+        int? maxItems,
+        string? refererUrl,
         CancellationToken cancellationToken = default)
     {
         var ytDlpPath = _dependencies.ResolveToolPath("yt-dlp.exe");
@@ -45,7 +54,21 @@ public sealed class YtDlpExtractor : IMediaExtractor
                 "yt-dlp executable was not found in tools directory.");
         }
 
-        var result = await RunDumpJsonAsync(ytDlpPath, uri.AbsoluteUri, cancellationToken).ConfigureAwait(false);
+        string? validatedReferer = null;
+        if (!string.IsNullOrWhiteSpace(refererUrl))
+        {
+            var refCheck = UrlValidator.ValidateReferer(refererUrl);
+            if (!refCheck.IsValid || refCheck.NormalizedUri is null)
+            {
+                throw new MediaExtractionException(
+                    DownloadErrorKind.InvalidUrl,
+                    "Error_InvalidReferer",
+                    $"Referer validation failed: {refCheck.ErrorReason}");
+            }
+            validatedReferer = refCheck.NormalizedUri.AbsoluteUri;
+        }
+
+        var result = await RunDumpJsonAsync(ytDlpPath, uri.AbsoluteUri, validatedReferer, cancellationToken).ConfigureAwait(false);
 
         // Public Vimeo pages often prompt for web-client cookies in yt-dlp while the official
         // public player endpoint (player.vimeo.com/video/<id>) serves public embeddable videos directly.
@@ -54,7 +77,7 @@ public sealed class YtDlpExtractor : IMediaExtractor
             TryBuildVimeoPlayerUrl(uri, out var vimeoPlayerUrl))
         {
             _logger.Info("YtDlpExtractor", $"Retrying public Vimeo video via official player endpoint: {vimeoPlayerUrl}");
-            var playerResult = await RunDumpJsonAsync(ytDlpPath, vimeoPlayerUrl, cancellationToken).ConfigureAwait(false);
+            var playerResult = await RunDumpJsonAsync(ytDlpPath, vimeoPlayerUrl, validatedReferer, cancellationToken).ConfigureAwait(false);
             if (playerResult.ExitCode == 0 && !string.IsNullOrWhiteSpace(playerResult.StandardOutput))
             {
                 result = playerResult;
@@ -64,6 +87,13 @@ public sealed class YtDlpExtractor : IMediaExtractor
         if (result.ExitCode != 0 || string.IsNullOrWhiteSpace(result.StandardOutput))
         {
             _logger.Warn("YtDlpExtractor", $"Extraction failed ({result.ExitCode}) for {uri.Host}: {result.StandardError}");
+            if (HlsStreamHelper.ContainsDrmMarker(result.StandardError))
+            {
+                throw new MediaExtractionException(
+                    DownloadErrorKind.PrivateOrProtected,
+                    "Error_DrmProtected",
+                    ErrorClassifier.SanitizeTechnicalDetails(result.StandardError));
+            }
             var classified = ErrorClassifier.Classify(result.StandardError);
             throw new MediaExtractionException(classified);
         }
@@ -79,7 +109,7 @@ public sealed class YtDlpExtractor : IMediaExtractor
 
             using var doc = JsonDocument.Parse(jsonLine);
             var root = doc.RootElement;
-            return ParseRootElement(root, uri, platform);
+            return ParseRootElement(root, uri, platform, validatedReferer);
         }
         catch (MediaExtractionException)
         {
@@ -92,7 +122,7 @@ public sealed class YtDlpExtractor : IMediaExtractor
         }
     }
 
-    private Task<ProcessExecutionResult> RunDumpJsonAsync(string ytDlpPath, string targetUrl, CancellationToken cancellationToken)
+    public static IReadOnlyList<string> BuildDumpJsonArguments(string targetUrl, string? validatedReferer = null)
     {
         var args = new List<string>
         {
@@ -101,11 +131,31 @@ public sealed class YtDlpExtractor : IMediaExtractor
             "--flat-playlist",
             "--playlist-end", "100",
             "--no-check-formats",
-            "--socket-timeout", "20",
-            "--",
-            targetUrl
+            "--socket-timeout", "20"
         };
 
+        if (!string.IsNullOrWhiteSpace(validatedReferer))
+        {
+            var check = UrlValidator.ValidateReferer(validatedReferer);
+            if (check.IsValid && check.NormalizedUri is not null)
+            {
+                args.Add("--referer");
+                args.Add(check.NormalizedUri.AbsoluteUri);
+            }
+        }
+
+        args.Add("--");
+        args.Add(targetUrl);
+        return args;
+    }
+
+    private Task<ProcessExecutionResult> RunDumpJsonAsync(
+        string ytDlpPath,
+        string targetUrl,
+        string? validatedReferer,
+        CancellationToken cancellationToken)
+    {
+        var args = BuildDumpJsonArguments(targetUrl, validatedReferer);
         return _runner.RunBufferedAsync(
             ytDlpPath,
             args,
@@ -128,10 +178,15 @@ public sealed class YtDlpExtractor : IMediaExtractor
         return true;
     }
 
-    private static MediaAnalysisResult ParseRootElement(JsonElement root, Uri originalUri, PlatformDescriptor platform)
+    private static MediaAnalysisResult ParseRootElement(
+        JsonElement root,
+        Uri originalUri,
+        PlatformDescriptor platform,
+        string? validatedReferer = null)
     {
         var type = GetString(root, "_type") ?? "video";
         var extractorName = GetString(root, "extractor_key") ?? GetString(root, "extractor") ?? "yt-dlp";
+        var isHls = DetectHlsFromJsonOrUri(root, originalUri);
 
         if ((type.Equals("playlist", StringComparison.OrdinalIgnoreCase) ||
              type.Equals("multi_video", StringComparison.OrdinalIgnoreCase)) &&
@@ -157,7 +212,7 @@ public sealed class YtDlpExtractor : IMediaExtractor
             if (rawItems.Count == 1 && rawItems[0].Formats.Count > 0)
             {
                 var single = rawItems[0];
-                return BuildResult(originalUri, platform, extractorName, false, single.MediaKind, single.Title, single.Author, single.ThumbnailUrl, rawItems, isAlbum: false);
+                return BuildResult(originalUri, platform, extractorName, false, single.MediaKind, single.Title, single.Author, single.ThumbnailUrl, rawItems, isAlbum: false, isHlsStream: isHls || single.IsHlsStream, refererUrl: validatedReferer);
             }
 
             if (rawItems.Count > 0)
@@ -174,7 +229,7 @@ public sealed class YtDlpExtractor : IMediaExtractor
                     ? MediaKind.Carousel
                     : MediaKind.Playlist;
 
-                return BuildResult(originalUri, platform, extractorName, true, colKind, finalColTitle, finalColAuthor, finalColThumb, items, isAlbum: isAlbum);
+                return BuildResult(originalUri, platform, extractorName, true, colKind, finalColTitle, finalColAuthor, finalColThumb, items, isAlbum: isAlbum, isHlsStream: isHls, refererUrl: validatedReferer);
             }
         }
 
@@ -194,7 +249,47 @@ public sealed class YtDlpExtractor : IMediaExtractor
             singleItem.Author,
             singleItem.ThumbnailUrl,
             [singleItem],
-            isAlbum: false);
+            isAlbum: false,
+            isHlsStream: isHls || singleItem.IsHlsStream,
+            refererUrl: validatedReferer);
+    }
+
+    private static bool DetectHlsFromJsonOrUri(JsonElement root, Uri originalUri)
+    {
+        if (HlsStreamHelper.IsHlsUrl(originalUri))
+            return true;
+
+        var protocol = GetString(root, "protocol") ?? string.Empty;
+        if (protocol.Contains("m3u8", StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        var manifestUrl = GetString(root, "manifest_url") ?? GetString(root, "url") ?? string.Empty;
+        if (manifestUrl.Contains(".m3u8", StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        if (root.TryGetProperty("formats", out var fmts) && fmts.ValueKind == JsonValueKind.Array)
+        {
+            var hasAny = false;
+            var allHls = true;
+            foreach (var f in fmts.EnumerateArray())
+            {
+                if (f.ValueKind != JsonValueKind.Object) continue;
+                var p = GetString(f, "protocol") ?? string.Empty;
+                var u = GetString(f, "manifest_url") ?? GetString(f, "url") ?? string.Empty;
+                if (string.IsNullOrWhiteSpace(p) && string.IsNullOrWhiteSpace(u)) continue;
+                hasAny = true;
+                if (!p.Contains("m3u8", StringComparison.OrdinalIgnoreCase) &&
+                    !u.Contains(".m3u8", StringComparison.OrdinalIgnoreCase))
+                {
+                    allHls = false;
+                    break;
+                }
+            }
+            if (hasAny && allHls)
+                return true;
+        }
+
+        return false;
     }
 
     private static bool IsAudioPlatformOrMusicHost(Uri uri, PlatformDescriptor platform) =>
@@ -271,7 +366,9 @@ public sealed class YtDlpExtractor : IMediaExtractor
         string author,
         string? thumbnail,
         List<MediaItemInfo> items,
-        bool isAlbum = false)
+        bool isAlbum = false,
+        bool isHlsStream = false,
+        string? refererUrl = null)
     {
         var allFormats = items.SelectMany(i => i.Formats).ToList();
         var resolutions = allFormats
@@ -295,7 +392,9 @@ public sealed class YtDlpExtractor : IMediaExtractor
             ExtractorUsed = $"yt-dlp ({extractorName})",
             SupportsWatermarkFreeStream = items.Any(i => i.IsWatermarkFreeAvailable),
             AvailableResolutions = resolutions,
-            IsAlbum = isAlbum
+            IsAlbum = isAlbum,
+            IsHlsStream = isHlsStream,
+            RefererUrl = refererUrl
         };
     }
 
@@ -398,6 +497,7 @@ public sealed class YtDlpExtractor : IMediaExtractor
                 : null,
             IsWatermarkFreeAvailable = hasWatermarkFree,
             UploadDate = uploadDate,
+            IsHlsStream = DetectHlsFromJsonOrUri(el, fallbackUri),
             IsSelected = true
         };
     }

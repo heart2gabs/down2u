@@ -21,6 +21,7 @@ public static class YtDlpArgumentBuilder
         // Escape literal '%' in user/video path so yt-dlp does not expand %(id)s / %(title)s templates (P0-05)
         var escapedOutputBase = outputTemplateWithoutExt.Replace("%", "%%", StringComparison.Ordinal);
 
+        var isHls = request.IsHlsStream || HlsStreamHelper.IsHlsUrl(request.Url);
         var args = new List<string>
         {
             "--newline",
@@ -31,7 +32,7 @@ public static class YtDlpArgumentBuilder
             "--continue",
             "--windows-filenames",
             "--retries", "5",
-            "--fragment-retries", "5",
+            "--fragment-retries", isHls ? "8" : "5",
             "--socket-timeout", "25",
             "--progress-delta", "0.25",
             "--progress-template", $"download:{ProgressPrefix}%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s|%(progress._percent_str)s",
@@ -39,6 +40,22 @@ public static class YtDlpArgumentBuilder
             "--print", $"after_move:{FinalFilePrefix}%(filepath)s",
             "-o", $"{escapedOutputBase}.%(ext)s"
         };
+
+        if (isHls)
+        {
+            args.Add("--concurrent-fragments");
+            args.Add("4");
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.RefererUrl))
+        {
+            var refCheck = UrlValidator.ValidateReferer(request.RefererUrl);
+            if (refCheck.IsValid && refCheck.NormalizedUri is not null)
+            {
+                args.Add("--referer");
+                args.Add(refCheck.NormalizedUri.AbsoluteUri);
+            }
+        }
 
         if (!string.IsNullOrWhiteSpace(ffmpegDirectory) && Directory.Exists(ffmpegDirectory))
         {

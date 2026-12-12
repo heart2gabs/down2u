@@ -420,8 +420,8 @@
     <sys:String x:Key="Folder_BrowseOther">Choose another folder...</sys:String>
     <sys:String x:Key="Storage_FreeSpaceShort">{0} free ({1})</sys:String>
 
-    <sys:String x:Key="Settings_ExplorerContextMenu">Add 'Convert with down2u' to Windows context menu</sys:String>
-    <sys:String x:Key="Settings_ExplorerContextMenuDesc">Registers a per-user (HKCU, no admin required) File Explorer right-click shortcut for video, audio, and image files.</sys:String>
+    <sys:String x:Key="Settings_ExplorerContextMenu">Add 'Convert' &amp; 'Compress with down2u' to Windows context menu</sys:String>
+    <sys:String x:Key="Settings_ExplorerContextMenuDesc">Registers per-user (HKCU, no admin required) File Explorer right-click shortcuts for video, audio, and image files.</sys:String>
     <sys:String x:Key="Settings_PreferredAudioLang">Preferred audio language</sys:String>
     <sys:String x:Key="Settings_PreferredAudioLangDesc">Prevents auto-dubbed tracks by preferring the original audio or your chosen language.</sys:String>
     <sys:String x:Key="Settings_AudioLangOriginal">Prefer original language</sys:String>
@@ -574,4 +574,183 @@
     <sys:String x:Key="Settings_RssInterval12h">Every 12 hours</sys:String>
     <sys:String x:Key="Settings_RssInterval24h">Every 24 hours</sys:String>
     <sys:String x:Key="Inspector_AudioTags">Audio tags</sys:String>
+
+    <!-- v2.3 Media Tools Update & Universal Converter -->
+    <sys:String x:Key="Nav_Tools">Tools</sys:String>
+    <sys:String x:Key="Shell_CompressWithDown2u">Compress with down2u</sys:String>
+    <sys:String x:Key="Settings_IncludeProfilesInBackup">Include custom profiles in backup</sys:String>
+
+    <!-- Universal Converter & Output Size Estimation -->
+    <sys:String x:Key="Converter_PresetCustomVideo">Universal video (Format / Codec / CRF)</sys:String>
+    <sys:String x:Key="Converter_OutputFormat">Output format</sys:String>
+    <sys:String x:Key="Converter_QualityCrf">Quality (CRF)</sys:String>
+    <sys:String x:Key="Converter_QualityMax">Maximum</sys:String>
+    <sys:String x:Key="Converter_QualityHigh">High</sys:String>
+    <sys:String x:Key="Converter_QualityBalanced">Balanced</sys:String>
+    <sys:String x:Key="Converter_QualityCompact">Compact</sys:String>
+    <sys:String x:Key="Converter_TargetFps">Frame rate (FPS)</sys:String>
+    <sys:String x:Key="Converter_KeepOriginal">Keep original</sys:String>
+    <sys:String x:Key="Converter_AudioCodec">Audio</sys:String>
+    <sys:String x:Key="Converter_AudioCodecAuto">Auto</sys:String>
+    <sys:String x:Key="Converter_AudioCodecCopy">Copy original (lossless)</sys:String>
+    <sys:String x:Key="Converter_AudioCodecNone">No audio (mute)</sys:String>
+    <sys:String x:Key="Converter_EstimatedSizeApprox">Estimated size: ~{0}</sys:String>
+
+    <!-- Custom Profiles -->
+    <sys:String x:Key="Profile_Button">Profiles</sys:String>
+    <sys:String x:Key="Profile_SelectTooltip">Apply a saved profile in 1 click</sys:String>
+    <sys:String x:Key="Profile_ManageTooltip">Save, update, or delete custom profiles</sys:String>
+    <sys:String x:Key="Profile_NamePlaceholder">Profile name (e.g. Reels 1080p, Podcast MP3)...</sys:String>
+    <sys:String x:Key="Profile_SaveNew">Save profile</sys:String>
+    <sys:String x:Key="Profile_UpdateSelected">Update</sys:String>
+    <sys:String x:Key="Profile_AppliedNotice">Profile "{0}" applied.</sys:String>
+    <sys:String x:Key="Profile_SavedNotice">Profile "{0}" saved.</sys:String>
+    <sys:String x:Key="Profile_DeletedNotice">Profile "{0}" deleted.</sys:String>
+
+    <!-- HLS (.m3u8) & Referer -->
+    <sys:String x:Key="Hls_RefererToggleTitle">Source page (Referer) — optional</sys:String>
+    <sys:String x:Key="Hls_RefererExpand">Configure</sys:String>
+    <sys:String x:Key="Hls_RefererHint">Some HLS (.m3u8) streams require the URL of the page hosting the player to authorize media segments (avoids 403 errors).</sys:String>
+    <sys:String x:Key="Hls_RefererPlaceholder">https://source-website.com/video-page</sys:String>
+    <sys:String x:Key="Hls_RefererReanalyze">Analyze with Referer</sys:String>
+    <sys:String x:Key="Error_InvalidReferer">Invalid Referer. Enter a public http:// or https:// URL without embedded credentials.</sys:String>
+
+    <!-- Tools Hub -->
+    <sys:String x:Key="Tools_Title">Media Tools</sys:String>
+    <sys:String x:Key="Tools_Subtitle">100% offline local utilities for video, audio, images, and file organization.</sys:String>
+    <sys:String x:Key="Tools_SearchPlaceholder">Search tools (e.g. frames, GIF, EXIF, rename, duplicates)...</sys:String>
+    <sys:String x:Key="Tools_FilterAll">All</sys:String>
+    <sys:String x:Key="Tools_CategoryOrg">Organization</sys:String>
+    <sys:String x:Key="Tools_BackToCatalog">Back to tools</sys:String>
+    <sys:String x:Key="Tools_NoMatches">No tools match this filter.</sys:String>
+    <sys:String x:Key="Tools_ShortcutCustomVideoTitle">Universal Video Converter</sys:String>
+    <sys:String x:Key="Tools_ShortcutCustomVideoDesc">Convert between MP4, MKV, MOV, WebM, AVI, TS, M4V, WMV, and GIF with codec, CRF, resolution, and FPS controls.</sys:String>
+    <sys:String x:Key="Tools_ShortcutCompressTitle">Compress to Target Size (MB)</sys:String>
+    <sys:String x:Key="Tools_ShortcutCompressDesc">Shrink videos to fit WhatsApp, Discord, or Telegram with automatic 2-pass bitrate calculation.</sys:String>
+    <sys:String x:Key="Tools_ShortcutLufsTitle">Normalize Audio (LUFS)</sys:String>
+    <sys:String x:Key="Tools_ShortcutLufsDesc">Level audio loudness to -14 LUFS (YouTube/Streaming), -16 LUFS (Podcasts), or -23 LUFS (Broadcast).</sys:String>
+    <sys:String x:Key="Tools_ShortcutImagesTitle">Image Converter &amp; Compressor</sys:String>
+    <sys:String x:Key="Tools_ShortcutImagesDesc">Batch convert to JPG, PNG, WebP, AVIF, ICO, or PDF, resize, and remove backgrounds offline.</sys:String>
+
+    <!-- Batch Frame Extraction -->
+    <sys:String x:Key="Tools_FramesTitle">Batch Frame Extractor</sys:String>
+    <sys:String x:Key="Tools_FramesDesc">Export video frames by time interval, fixed FPS, or In/Out time range as PNG, JPG, or WebP.</sys:String>
+    <sys:String x:Key="Tools_FramesPickVideo">Choose video</sys:String>
+    <sys:String x:Key="Tools_FramesSelectedVideo">Selected video</sys:String>
+    <sys:String x:Key="Tools_FramesNoVideo">No video selected (drag and drop a video onto this window)</sys:String>
+    <sys:String x:Key="Tools_FramesModeLabel">Extraction mode</sys:String>
+    <sys:String x:Key="Tools_FramesModeInterval">Every N seconds</sys:String>
+    <sys:String x:Key="Tools_FramesModeFps">Fixed frame rate (FPS)</sys:String>
+    <sys:String x:Key="Tools_FramesModeRange">Time range (In/Out)</sys:String>
+    <sys:String x:Key="Tools_FramesIntervalSec">Interval (sec)</sys:String>
+    <sys:String x:Key="Tools_FramesRateFps">Frames per sec (FPS)</sys:String>
+    <sys:String x:Key="Tools_FramesMaxLimit">Max frame cap</sys:String>
+    <sys:String x:Key="Tools_FramesStartBtn">Extract frames</sys:String>
+    <sys:String x:Key="Tools_FramesDone">Successfully extracted {0} frame(s) into the output subfolder.</sys:String>
+    <sys:String x:Key="Tools_FramesDoneCap">Extracted {0} frame(s) (safety frame cap reached).</sys:String>
+
+    <!-- Animated GIF / WebP Maker -->
+    <sys:String x:Key="Tools_GifMakerTitle">Animated GIF / WebP from Images</sys:String>
+    <sys:String x:Key="Tools_GifMakerDesc">Build smooth animations from an image sequence with custom order, FPS, max width, and palette optimization.</sys:String>
+    <sys:String x:Key="Tools_GifAddImages">Add images</sys:String>
+    <sys:String x:Key="Tools_GifLoopCount">Loops (0 = ∞)</sys:String>
+    <sys:String x:Key="Tools_GifOutputName">Output filename</sys:String>
+    <sys:String x:Key="Tools_GifOptimizePalette">Optimize color palette (smaller file)</sys:String>
+    <sys:String x:Key="Tools_GifCreateBtn">Create animation</sys:String>
+    <sys:String x:Key="Tools_GifCreatedNotice">Animation created: {0}</sys:String>
+
+    <!-- Visual Metadata & Privacy Editor -->
+    <sys:String x:Key="Tools_MetaTitle">Metadata &amp; Privacy Editor</sys:String>
+    <sys:String x:Key="Tools_MetaDesc">Edit audio tags &amp; cover art, update video metadata losslessly, or strip EXIF/GPS data from images in batch.</sys:String>
+    <sys:String x:Key="Tools_MetaPickFile">Open file</sys:String>
+    <sys:String x:Key="Tools_MetaAddImages">Add images (batch)</sys:String>
+    <sys:String x:Key="Tools_MetaDropHint">Open or drop an audio, video, or image file to inspect and edit its metadata.</sys:String>
+    <sys:String x:Key="Tools_MetaFieldTitle">Title</sys:String>
+    <sys:String x:Key="Tools_MetaFieldArtist">Artist / Author</sys:String>
+    <sys:String x:Key="Tools_MetaFieldAlbum">Album</sys:String>
+    <sys:String x:Key="Tools_MetaFieldYear">Year</sys:String>
+    <sys:String x:Key="Tools_MetaFieldGenre">Genre</sys:String>
+    <sys:String x:Key="Tools_MetaFieldTrack">Track</sys:String>
+    <sys:String x:Key="Tools_MetaFieldTrackCount">Track count</sys:String>
+    <sys:String x:Key="Tools_MetaFieldComment">Comment / Description</sys:String>
+    <sys:String x:Key="Tools_MetaPickCover">Change cover</sys:String>
+    <sys:String x:Key="Tools_MetaRemoveCover">Remove cover</sys:String>
+    <sys:String x:Key="Tools_MetaSaveBtn">Save metadata</sys:String>
+    <sys:String x:Key="Tools_MetaSavedSuccess">Metadata saved successfully.</sys:String>
+    <sys:String x:Key="Tools_MetaSavedFailed">Could not save metadata to this file.</sys:String>
+    <sys:String x:Key="Tools_MetaVideoSaved">Video metadata saved to: {0}</sys:String>
+    <sys:String x:Key="Tools_MetaOverwriteVideoOptIn">Overwrite original video file (default: saves _meta copy)</sys:String>
+    <sys:String x:Key="Tools_MetaOverwriteImagesOptIn">Overwrite original images when stripping metadata (default: saves _clean copy)</sys:String>
+    <sys:String x:Key="Tools_MetaOverwriteConfirm">Are you sure you want to overwrite the original file "{0}" with the updated metadata?</sys:String>
+    <sys:String x:Key="Tools_MetaStripOverwriteConfirm">Permanently strip EXIF/GPS/IPTC/XMP metadata directly inside the {0} original image file(s)?</sys:String>
+    <sys:String x:Key="Tools_MetaStripPrivacyBtn">Strip all metadata (Privacy)</sys:String>
+    <sys:String x:Key="Tools_MetaStripDone">Stripped metadata from {0} of {1} image(s).</sys:String>
+    <sys:String x:Key="Tools_MetaImageFoundTags">{0} metadata tag(s) detected in this image.</sys:String>
+    <sys:String x:Key="Tools_MetaImageClean">No EXIF/IPTC/XMP metadata found in this image.</sys:String>
+    <sys:String x:Key="Tools_MetaSensitiveBadge">Sensitive</sys:String>
+    <sys:String x:Key="Tools_MetaBatchQueueLabel">Images queued for batch metadata stripping:</sys:String>
+
+    <!-- Batch Renamer -->
+    <sys:String x:Key="Tools_RenameTitle">Batch Renamer</sys:String>
+    <sys:String x:Key="Tools_RenameDesc">Rename multiple files using dynamic tokens, text or Regex find/replace, live Before/After preview, and Undo.</sys:String>
+    <sys:String x:Key="Tools_RenameAddFiles">Add files</sys:String>
+    <sys:String x:Key="Tools_RenameAddFolder">Add folder</sys:String>
+    <sys:String x:Key="Tools_RenamePatternLabel">Naming pattern (click tokens to insert)</sys:String>
+    <sys:String x:Key="Tools_RenamePrefix">Prefix</sys:String>
+    <sys:String x:Key="Tools_RenameSuffix">Suffix</sys:String>
+    <sys:String x:Key="Tools_RenameFind">Find</sys:String>
+    <sys:String x:Key="Tools_RenameReplace">Replace with</sys:String>
+    <sys:String x:Key="Tools_RenameStartIdx">Start {index}</sys:String>
+    <sys:String x:Key="Tools_RenamePadding">Digits</sys:String>
+    <sys:String x:Key="Tools_RenameCaseLabel">Case</sys:String>
+    <sys:String x:Key="Tools_RenameCaseKeep">Keep original</sys:String>
+    <sys:String x:Key="Tools_RenameCaseLower">lowercase</sys:String>
+    <sys:String x:Key="Tools_RenameCaseUpper">UPPERCASE</sys:String>
+    <sys:String x:Key="Tools_RenameCaseTitle">Title Case</sys:String>
+    <sys:String x:Key="Tools_RenameCaseSensitive">Match case</sys:String>
+    <sys:String x:Key="Tools_RenameColBefore">Current name</sys:String>
+    <sys:String x:Key="Tools_RenameColAfter">New name</sys:String>
+    <sys:String x:Key="Tools_RenameColStatus">Status</sys:String>
+    <sys:String x:Key="Tools_RenameStatusReady">Ready</sys:String>
+    <sys:String x:Key="Tools_RenameStatusUnchanged">Unchanged</sys:String>
+    <sys:String x:Key="Tools_RenameErrConflict">Name collision</sys:String>
+    <sys:String x:Key="Tools_RenameErrRegex">Invalid regular expression</sys:String>
+    <sys:String x:Key="Tools_RenameErrTimeout">Regex timed out</sys:String>
+    <sys:String x:Key="Tools_RenameSummary">{0} file(s) · {1} will be renamed</sys:String>
+    <sys:String x:Key="Tools_RenameSummaryConflict">{0} file(s) · {1} change(s) · {2} collision(s) blocking</sys:String>
+    <sys:String x:Key="Tools_RenameApplyBtn">Apply rename</sys:String>
+    <sys:String x:Key="Tools_RenameUndoBtn">Undo last batch</sys:String>
+    <sys:String x:Key="Tools_RenameDone">Successfully renamed {0} file(s).</sys:String>
+    <sys:String x:Key="Tools_RenameUndoDone">Undone: restored {0} file(s) to previous names.</sys:String>
+
+    <!-- Duplicate Finder -->
+    <sys:String x:Key="Tools_DupTitle">Duplicate Finder</sys:String>
+    <sys:String x:Key="Tools_DupDesc">Find exact duplicates via SHA-256 or visually similar images via dHash, and safely reclaim space using the Recycle Bin.</sys:String>
+    <sys:String x:Key="Tools_DupAddFolder">Add folder</sys:String>
+    <sys:String x:Key="Tools_DupModeLabel">Scan mode</sys:String>
+    <sys:String x:Key="Tools_DupModeExact">Exact files (SHA-256)</sys:String>
+    <sys:String x:Key="Tools_DupModeSimilar">Similar images (visual dHash)</sys:String>
+    <sys:String x:Key="Tools_DupIncludeSubfolders">Include subfolders</sys:String>
+    <sys:String x:Key="Tools_DupSimilarity">Min. similarity</sys:String>
+    <sys:String x:Key="Tools_DupScanBtn">Scan folders</sys:String>
+    <sys:String x:Key="Tools_DupScanning">Starting scan...</sys:String>
+    <sys:String x:Key="Tools_DupProgressFormat">Scanning {0} of {1} file(s)...</sys:String>
+    <sys:String x:Key="Tools_DupResultSummary">{0} file(s) scanned · {1} group(s) · {2} reclaimable</sys:String>
+    <sys:String x:Key="Tools_DupNoDuplicates">No duplicates found across {0} scanned file(s).</sys:String>
+    <sys:String x:Key="Tools_DupKeepNewest">Keep newest</sys:String>
+    <sys:String x:Key="Tools_DupKeepBestRes">Keep highest resolution</sys:String>
+    <sys:String x:Key="Tools_DupGroupExactHeader">{0} identical copies · {1} reclaimable</sys:String>
+    <sys:String x:Key="Tools_DupGroupSimilarHeader">{0} similar images ({1}) · {2} reclaimable</sys:String>
+    <sys:String x:Key="Tools_DupRecycleSelected">Send {0} to Recycle Bin ({1})</sys:String>
+    <sys:String x:Key="Tools_DupRecycleEmpty">Select duplicates to send to Recycle Bin</sys:String>
+    <sys:String x:Key="Tools_DupRecycleConfirmTitle">Send duplicates to Recycle Bin</sys:String>
+    <sys:String x:Key="Tools_DupRecycleConfirmMsg">Move {0} file(s) ({1}) to the Windows Recycle Bin?&#x0a;&#x0a;Files are not permanently deleted and can be restored from the Recycle Bin.</sys:String>
+    <sys:String x:Key="Tools_DupRecycledNotice">Safely moved {0} file(s) to the Windows Recycle Bin.</sys:String>
+
+    <!-- Native Media Viewer -->
+    <sys:String x:Key="Viewer_OpenQuickPreview">Preview media (Space)</sys:String>
+    <sys:String x:Key="Viewer_Fit">Fit</sys:String>
+    <sys:String x:Key="Viewer_FitToScreen">Fit to screen</sys:String>
+    <sys:String x:Key="Viewer_Previous">Previous (←)</sys:String>
+    <sys:String x:Key="Viewer_Next">Next (→)</sys:String>
 </ResourceDictionary>

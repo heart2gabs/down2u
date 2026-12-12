@@ -420,8 +420,8 @@
     <sys:String x:Key="Folder_BrowseOther">Elegir otra carpeta...</sys:String>
     <sys:String x:Key="Storage_FreeSpaceShort">{0} libres ({1})</sys:String>
 
-    <sys:String x:Key="Settings_ExplorerContextMenu">Agregar 'Convertir con down2u' al menú contextual de Windows</sys:String>
-    <sys:String x:Key="Settings_ExplorerContextMenuDesc">Registra un acceso directo por usuario (HKCU, sin permisos de administrador) en el Explorador para archivos de video, audio e imagen.</sys:String>
+    <sys:String x:Key="Settings_ExplorerContextMenu">Agregar 'Convertir' y 'Comprimir con down2u' al menú contextual de Windows</sys:String>
+    <sys:String x:Key="Settings_ExplorerContextMenuDesc">Registra accesos directos por usuario (HKCU, sin permisos de administrador) en el Explorador para archivos de video, audio e imagen.</sys:String>
     <sys:String x:Key="Settings_PreferredAudioLang">Idioma de audio preferido</sys:String>
     <sys:String x:Key="Settings_PreferredAudioLangDesc">Evita pistas autodobladas dando prioridad al audio original o al idioma elegido.</sys:String>
     <sys:String x:Key="Settings_AudioLangOriginal">Preferir idioma original</sys:String>
@@ -574,4 +574,183 @@
     <sys:String x:Key="Settings_RssInterval12h">Cada 12 horas</sys:String>
     <sys:String x:Key="Settings_RssInterval24h">Cada 24 horas</sys:String>
     <sys:String x:Key="Inspector_AudioTags">Etiquetas de audio</sys:String>
+
+    <!-- v2.3 Media Tools Update & Conversor Universal -->
+    <sys:String x:Key="Nav_Tools">Herramientas</sys:String>
+    <sys:String x:Key="Shell_CompressWithDown2u">Comprimir con down2u</sys:String>
+    <sys:String x:Key="Settings_IncludeProfilesInBackup">Incluir perfiles personalizados en la copia de seguridad</sys:String>
+
+    <!-- Conversor Universal & Estimación de Tamaño -->
+    <sys:String x:Key="Converter_PresetCustomVideo">Conversión libre (Formato / Códec / CRF)</sys:String>
+    <sys:String x:Key="Converter_OutputFormat">Formato de salida</sys:String>
+    <sys:String x:Key="Converter_QualityCrf">Calidad (CRF)</sys:String>
+    <sys:String x:Key="Converter_QualityMax">Máxima</sys:String>
+    <sys:String x:Key="Converter_QualityHigh">Alta</sys:String>
+    <sys:String x:Key="Converter_QualityBalanced">Equilibrada</sys:String>
+    <sys:String x:Key="Converter_QualityCompact">Compacta</sys:String>
+    <sys:String x:Key="Converter_TargetFps">Fotogramas (FPS)</sys:String>
+    <sys:String x:Key="Converter_KeepOriginal">Mantener original</sys:String>
+    <sys:String x:Key="Converter_AudioCodec">Audio</sys:String>
+    <sys:String x:Key="Converter_AudioCodecAuto">Automático</sys:String>
+    <sys:String x:Key="Converter_AudioCodecCopy">Copiar original (sin pérdida)</sys:String>
+    <sys:String x:Key="Converter_AudioCodecNone">Sin audio (silenciar)</sys:String>
+    <sys:String x:Key="Converter_EstimatedSizeApprox">Tamaño estimado: ~{0}</sys:String>
+
+    <!-- Perfiles Personalizados -->
+    <sys:String x:Key="Profile_Button">Perfiles</sys:String>
+    <sys:String x:Key="Profile_SelectTooltip">Aplicar un perfil guardado con 1 clic</sys:String>
+    <sys:String x:Key="Profile_ManageTooltip">Guardar, actualizar o eliminar perfiles personalizados</sys:String>
+    <sys:String x:Key="Profile_NamePlaceholder">Nombre del perfil (ej.: Reels 1080p, Podcast MP3)...</sys:String>
+    <sys:String x:Key="Profile_SaveNew">Guardar perfil</sys:String>
+    <sys:String x:Key="Profile_UpdateSelected">Actualizar</sys:String>
+    <sys:String x:Key="Profile_AppliedNotice">Perfil "{0}" aplicado.</sys:String>
+    <sys:String x:Key="Profile_SavedNotice">Perfil "{0}" guardado.</sys:String>
+    <sys:String x:Key="Profile_DeletedNotice">Perfil "{0}" eliminado.</sys:String>
+
+    <!-- HLS (.m3u8) & Referer -->
+    <sys:String x:Key="Hls_RefererToggleTitle">Página de origen (Referer) — opcional</sys:String>
+    <sys:String x:Key="Hls_RefererExpand">Configurar</sys:String>
+    <sys:String x:Key="Hls_RefererHint">Algunos streams HLS (.m3u8) requieren la URL de la página donde está incrustado el reproductor para autorizar segmentos (evita error 403).</sys:String>
+    <sys:String x:Key="Hls_RefererPlaceholder">https://sitio-de-origen.com/pagina-del-video</sys:String>
+    <sys:String x:Key="Hls_RefererReanalyze">Analizar con Referer</sys:String>
+    <sys:String x:Key="Error_InvalidReferer">Referer inválido. Ingresa una URL pública http:// o https:// sin credenciales.</sys:String>
+
+    <!-- Centro de Herramientas -->
+    <sys:String x:Key="Tools_Title">Herramientas Multimedia</sys:String>
+    <sys:String x:Key="Tools_Subtitle">Utilidades locales 100% sin conexión para video, audio, imagen y organización de archivos.</sys:String>
+    <sys:String x:Key="Tools_SearchPlaceholder">Buscar herramienta (ej.: frames, GIF, EXIF, renombrar, duplicados)...</sys:String>
+    <sys:String x:Key="Tools_FilterAll">Todas</sys:String>
+    <sys:String x:Key="Tools_CategoryOrg">Organización</sys:String>
+    <sys:String x:Key="Tools_BackToCatalog">Volver a herramientas</sys:String>
+    <sys:String x:Key="Tools_NoMatches">No se encontraron herramientas para este filtro.</sys:String>
+    <sys:String x:Key="Tools_ShortcutCustomVideoTitle">Conversor Universal de Video</sys:String>
+    <sys:String x:Key="Tools_ShortcutCustomVideoDesc">Convierte entre MP4, MKV, MOV, WebM, AVI, TS, M4V, WMV y GIF con control de códec, CRF, resolución y FPS.</sys:String>
+    <sys:String x:Key="Tools_ShortcutCompressTitle">Comprimir a Tamaño Objetivo (MB)</sys:String>
+    <sys:String x:Key="Tools_ShortcutCompressDesc">Reduce videos para WhatsApp, Discord o Telegram con cálculo automático de bitrate en 2 pasadas.</sys:String>
+    <sys:String x:Key="Tools_ShortcutLufsTitle">Normalizar Audio (LUFS)</sys:String>
+    <sys:String x:Key="Tools_ShortcutLufsDesc">Nivela el volumen a -14 LUFS (YouTube/Streaming), -16 LUFS (Podcasts) o -23 LUFS (Broadcast).</sys:String>
+    <sys:String x:Key="Tools_ShortcutImagesTitle">Conversor y Compresor de Imágenes</sys:String>
+    <sys:String x:Key="Tools_ShortcutImagesDesc">Convierte por lotes a JPG, PNG, WebP, AVIF, ICO o PDF, redimensiona y quita fondos sin conexión.</sys:String>
+
+    <!-- Extracción de Fotogramas en Lote -->
+    <sys:String x:Key="Tools_FramesTitle">Extraer Fotogramas en Lote</sys:String>
+    <sys:String x:Key="Tools_FramesDesc">Exporta cuadros de un video por intervalo en segundos, FPS fijo o rango de tiempo en PNG, JPG o WebP.</sys:String>
+    <sys:String x:Key="Tools_FramesPickVideo">Elegir video</sys:String>
+    <sys:String x:Key="Tools_FramesSelectedVideo">Video seleccionado</sys:String>
+    <sys:String x:Key="Tools_FramesNoVideo">Ningún video seleccionado (arrastra un video a esta ventana)</sys:String>
+    <sys:String x:Key="Tools_FramesModeLabel">Modo de extracción</sys:String>
+    <sys:String x:Key="Tools_FramesModeInterval">Cada N segundos</sys:String>
+    <sys:String x:Key="Tools_FramesModeFps">Tasa fija (FPS)</sys:String>
+    <sys:String x:Key="Tools_FramesModeRange">Rango de tiempo (In/Out)</sys:String>
+    <sys:String x:Key="Tools_FramesIntervalSec">Intervalo (seg)</sys:String>
+    <sys:String x:Key="Tools_FramesRateFps">Cuadros por seg (FPS)</sys:String>
+    <sys:String x:Key="Tools_FramesMaxLimit">Límite máx. cuadros</sys:String>
+    <sys:String x:Key="Tools_FramesStartBtn">Extraer fotogramas</sys:String>
+    <sys:String x:Key="Tools_FramesDone">{0} fotograma(s) extraído(s) correctamente en la subcarpeta de salida.</sys:String>
+    <sys:String x:Key="Tools_FramesDoneCap">{0} fotograma(s) extraído(s) (se alcanzó el límite de seguridad).</sys:String>
+
+    <!-- Creador de GIF / WebP Animado -->
+    <sys:String x:Key="Tools_GifMakerTitle">GIF / WebP Animado desde Imágenes</sys:String>
+    <sys:String x:Key="Tools_GifMakerDesc">Crea animaciones desde una secuencia de imágenes con orden personalizable, FPS, ancho máximo y paleta optimizada.</sys:String>
+    <sys:String x:Key="Tools_GifAddImages">Agregar imágenes</sys:String>
+    <sys:String x:Key="Tools_GifLoopCount">Bucles (0 = ∞)</sys:String>
+    <sys:String x:Key="Tools_GifOutputName">Nombre de archivo</sys:String>
+    <sys:String x:Key="Tools_GifOptimizePalette">Optimizar paleta de colores (menor tamaño)</sys:String>
+    <sys:String x:Key="Tools_GifCreateBtn">Crear animación</sys:String>
+    <sys:String x:Key="Tools_GifCreatedNotice">Animación creada correctamente: {0}</sys:String>
+
+    <!-- Editor Visual de Metadatos y Privacidad -->
+    <sys:String x:Key="Tools_MetaTitle">Editor de Metadatos y Privacidad</sys:String>
+    <sys:String x:Key="Tools_MetaDesc">Edita etiquetas de audio y portada, actualiza metadatos de video sin recodificar o limpia EXIF/GPS de imágenes por lotes.</sys:String>
+    <sys:String x:Key="Tools_MetaPickFile">Abrir archivo</sys:String>
+    <sys:String x:Key="Tools_MetaAddImages">Agregar imágenes (lote)</sys:String>
+    <sys:String x:Key="Tools_MetaDropHint">Abre o arrastra un archivo de audio, video o imagen para inspeccionar y editar sus metadatos.</sys:String>
+    <sys:String x:Key="Tools_MetaFieldTitle">Título</sys:String>
+    <sys:String x:Key="Tools_MetaFieldArtist">Artista / Autor</sys:String>
+    <sys:String x:Key="Tools_MetaFieldAlbum">Álbum</sys:String>
+    <sys:String x:Key="Tools_MetaFieldYear">Año</sys:String>
+    <sys:String x:Key="Tools_MetaFieldGenre">Género</sys:String>
+    <sys:String x:Key="Tools_MetaFieldTrack">Pista</sys:String>
+    <sys:String x:Key="Tools_MetaFieldTrackCount">Total de pistas</sys:String>
+    <sys:String x:Key="Tools_MetaFieldComment">Comentario / Descripción</sys:String>
+    <sys:String x:Key="Tools_MetaPickCover">Cambiar portada</sys:String>
+    <sys:String x:Key="Tools_MetaRemoveCover">Quitar portada</sys:String>
+    <sys:String x:Key="Tools_MetaSaveBtn">Guardar metadatos</sys:String>
+    <sys:String x:Key="Tools_MetaSavedSuccess">Metadatos guardados correctamente.</sys:String>
+    <sys:String x:Key="Tools_MetaSavedFailed">No se pudieron guardar los metadatos en este archivo.</sys:String>
+    <sys:String x:Key="Tools_MetaVideoSaved">Metadatos de video guardados en: {0}</sys:String>
+    <sys:String x:Key="Tools_MetaOverwriteVideoOptIn">Sobrescribir el archivo de video original (por defecto: guarda copia _meta)</sys:String>
+    <sys:String x:Key="Tools_MetaOverwriteImagesOptIn">Sobrescribir imágenes originales al limpiar metadatos (por defecto: guarda copia _clean)</sys:String>
+    <sys:String x:Key="Tools_MetaOverwriteConfirm">¿Seguro que deseas sobrescribir el archivo original "{0}" con los nuevos metadatos?</sys:String>
+    <sys:String x:Key="Tools_MetaStripOverwriteConfirm">¿Eliminar permanentemente los metadatos EXIF/GPS/IPTC/XMP directamente en los {0} archivo(s) original(es)?</sys:String>
+    <sys:String x:Key="Tools_MetaStripPrivacyBtn">Limpiar todos los metadatos (Privacidad)</sys:String>
+    <sys:String x:Key="Tools_MetaStripDone">Metadatos eliminados en {0} de {1} imagen(es).</sys:String>
+    <sys:String x:Key="Tools_MetaImageFoundTags">{0} metadato(s) detectado(s) en esta imagen.</sys:String>
+    <sys:String x:Key="Tools_MetaImageClean">No se encontraron metadatos EXIF/IPTC/XMP en esta imagen.</sys:String>
+    <sys:String x:Key="Tools_MetaSensitiveBadge">Sensible</sys:String>
+    <sys:String x:Key="Tools_MetaBatchQueueLabel">Imágenes en cola para limpieza por lotes:</sys:String>
+
+    <!-- Renombrador por Lotes -->
+    <sys:String x:Key="Tools_RenameTitle">Renombrador por Lotes</sys:String>
+    <sys:String x:Key="Tools_RenameDesc">Renombra múltiples archivos con tokens dinámicos, buscar/reemplazar (texto o Regex), vista previa Antes/Después y Deshacer.</sys:String>
+    <sys:String x:Key="Tools_RenameAddFiles">Agregar archivos</sys:String>
+    <sys:String x:Key="Tools_RenameAddFolder">Agregar carpeta</sys:String>
+    <sys:String x:Key="Tools_RenamePatternLabel">Patrón de nombre (haz clic en los tokens para insertar)</sys:String>
+    <sys:String x:Key="Tools_RenamePrefix">Prefijo</sys:String>
+    <sys:String x:Key="Tools_RenameSuffix">Sufijo</sys:String>
+    <sys:String x:Key="Tools_RenameFind">Buscar</sys:String>
+    <sys:String x:Key="Tools_RenameReplace">Reemplazar por</sys:String>
+    <sys:String x:Key="Tools_RenameStartIdx">Inicio {index}</sys:String>
+    <sys:String x:Key="Tools_RenamePadding">Dígitos</sys:String>
+    <sys:String x:Key="Tools_RenameCaseLabel">Mayúsculas</sys:String>
+    <sys:String x:Key="Tools_RenameCaseKeep">Mantener original</sys:String>
+    <sys:String x:Key="Tools_RenameCaseLower">minúsculas</sys:String>
+    <sys:String x:Key="Tools_RenameCaseUpper">MAYÚSCULAS</sys:String>
+    <sys:String x:Key="Tools_RenameCaseTitle">Tipo Título</sys:String>
+    <sys:String x:Key="Tools_RenameCaseSensitive">Distinguir mayúsculas</sys:String>
+    <sys:String x:Key="Tools_RenameColBefore">Nombre actual</sys:String>
+    <sys:String x:Key="Tools_RenameColAfter">Nuevo nombre</sys:String>
+    <sys:String x:Key="Tools_RenameColStatus">Estado</sys:String>
+    <sys:String x:Key="Tools_RenameStatusReady">Listo</sys:String>
+    <sys:String x:Key="Tools_RenameStatusUnchanged">Sin cambios</sys:String>
+    <sys:String x:Key="Tools_RenameErrConflict">Conflicto de nombre</sys:String>
+    <sys:String x:Key="Tools_RenameErrRegex">Expresión regular inválida</sys:String>
+    <sys:String x:Key="Tools_RenameErrTimeout">Tiempo agotado en Regex</sys:String>
+    <sys:String x:Key="Tools_RenameSummary">{0} archivo(s) · {1} se renombrará(n)</sys:String>
+    <sys:String x:Key="Tools_RenameSummaryConflict">{0} archivo(s) · {1} cambio(s) · {2} conflicto(s) bloqueando</sys:String>
+    <sys:String x:Key="Tools_RenameApplyBtn">Aplicar renombrado</sys:String>
+    <sys:String x:Key="Tools_RenameUndoBtn">Deshacer último lote</sys:String>
+    <sys:String x:Key="Tools_RenameDone">{0} archivo(s) renombrado(s) correctamente.</sys:String>
+    <sys:String x:Key="Tools_RenameUndoDone">Deshecho: {0} archivo(s) restaurado(s) al nombre anterior.</sys:String>
+
+    <!-- Buscador de Duplicados -->
+    <sys:String x:Key="Tools_DupTitle">Buscador de Duplicados</sys:String>
+    <sys:String x:Key="Tools_DupDesc">Encuentra archivos idénticos mediante SHA-256 o imágenes visualmente similares con dHash y libera espacio enviando a la Papelera.</sys:String>
+    <sys:String x:Key="Tools_DupAddFolder">Agregar carpeta</sys:String>
+    <sys:String x:Key="Tools_DupModeLabel">Modo de análisis</sys:String>
+    <sys:String x:Key="Tools_DupModeExact">Archivos idénticos (SHA-256)</sys:String>
+    <sys:String x:Key="Tools_DupModeSimilar">Imágenes similares (dHash visual)</sys:String>
+    <sys:String x:Key="Tools_DupIncludeSubfolders">Incluir subcarpetas</sys:String>
+    <sys:String x:Key="Tools_DupSimilarity">Similitud mínima</sys:String>
+    <sys:String x:Key="Tools_DupScanBtn">Analizar carpetas</sys:String>
+    <sys:String x:Key="Tools_DupScanning">Iniciando análisis...</sys:String>
+    <sys:String x:Key="Tools_DupProgressFormat">Analizando {0} de {1} archivo(s)...</sys:String>
+    <sys:String x:Key="Tools_DupResultSummary">{0} archivo(s) analizado(s) · {1} grupo(s) · {2} recuperables</sys:String>
+    <sys:String x:Key="Tools_DupNoDuplicates">No se encontraron duplicados en {0} archivo(s) analizado(s).</sys:String>
+    <sys:String x:Key="Tools_DupKeepNewest">Conservar más reciente</sys:String>
+    <sys:String x:Key="Tools_DupKeepBestRes">Conservar mayor resolución</sys:String>
+    <sys:String x:Key="Tools_DupGroupExactHeader">{0} copias idénticas · {1} recuperables</sys:String>
+    <sys:String x:Key="Tools_DupGroupSimilarHeader">{0} imágenes similares ({1}) · {2} recuperables</sys:String>
+    <sys:String x:Key="Tools_DupRecycleSelected">Enviar {0} a la Papelera ({1})</sys:String>
+    <sys:String x:Key="Tools_DupRecycleEmpty">Selecciona duplicados para enviar a la Papelera</sys:String>
+    <sys:String x:Key="Tools_DupRecycleConfirmTitle">Enviar duplicados a la Papelera</sys:String>
+    <sys:String x:Key="Tools_DupRecycleConfirmMsg">¿Enviar {0} archivo(s) ({1}) a la Papelera de reciclaje de Windows?&#x0a;&#x0a;Los archivos no se eliminan permanentemente y pueden restaurarse desde la Papelera.</sys:String>
+    <sys:String x:Key="Tools_DupRecycledNotice">{0} archivo(s) enviado(s) de forma segura a la Papelera de Windows.</sys:String>
+
+    <!-- Visor Nativo Integrado -->
+    <sys:String x:Key="Viewer_OpenQuickPreview">Vista previa rápida (Espacio)</sys:String>
+    <sys:String x:Key="Viewer_Fit">Ajustar</sys:String>
+    <sys:String x:Key="Viewer_FitToScreen">Ajustar a pantalla</sys:String>
+    <sys:String x:Key="Viewer_Previous">Anterior (←)</sys:String>
+    <sys:String x:Key="Viewer_Next">Siguiente (→)</sys:String>
 </ResourceDictionary>

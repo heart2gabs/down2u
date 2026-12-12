@@ -789,7 +789,9 @@
                     <Border Style="{StaticResource SurfacePanel}" Padding="20,18" Margin="0,0,0,12">
                         <StackPanel>
                             <TextBlock Text="{DynamicResource Settings_BackupTitle}" Style="{StaticResource SectionHeadingText}" />
-                            <TextBlock Text="{DynamicResource Settings_BackupDesc}" Style="{StaticResource SecondaryText}" Margin="0,3,0,12" TextWrapping="Wrap" />
+                            <TextBlock Text="{DynamicResource Settings_BackupDesc}" Style="{StaticResource SecondaryText}" Margin="0,3,0,10" TextWrapping="Wrap" />
+                            <CheckBox IsChecked="{Binding IncludeProfilesInBackup}" Margin="0,0,0,10"
+                                      Content="{DynamicResource Settings_IncludeProfilesInBackup}" />
                             <WrapPanel>
                                 <Button Style="{StaticResource SecondaryButton}" Margin="0,0,10,6"
                                         Command="{Binding ExportSettingsCommand}"

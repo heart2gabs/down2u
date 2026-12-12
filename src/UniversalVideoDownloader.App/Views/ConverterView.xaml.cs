@@ -241,9 +241,20 @@ public partial class ConverterView : UserControl
 
     private void ConverterListBox_OnPreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (Keyboard.FocusedElement is TextBoxBase)
+            return;
+
+        if (e.Key == Key.Space &&
+            DataContext is ConverterViewModel vmSpace &&
+            vmSpace.SelectedItem is not null)
+        {
+            vmSpace.ViewItemInViewerCommand.Execute(vmSpace.SelectedItem);
+            e.Handled = true;
+            return;
+        }
+
         if (e.Key == Key.C &&
             (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control &&
-            Keyboard.FocusedElement is not TextBoxBase &&
             DataContext is ConverterViewModel vm &&
             vm.SelectedItem is not null)
         {

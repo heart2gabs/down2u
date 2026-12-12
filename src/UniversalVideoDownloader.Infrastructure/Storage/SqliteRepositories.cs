@@ -1033,3 +1033,150 @@ public sealed class SqliteRssRepository : IRssSubscriptionRepository
             ? dt
             : null;
 }
+
+public sealed class SqliteMediaProfileRepository : IMediaProfileRepository
+{
+    private readonly SqliteConnectionFactory _factory;
+
+    public SqliteMediaProfileRepository(SqliteConnectionFactory factory)
+    {
+        _factory = factory;
+    }
+
+    public async Task InitializeAsync(CancellationToken cancellationToken = default)
+    {
+        await using var conn = await _factory.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            CREATE TABLE IF NOT EXISTS MediaProfiles (
+                Id TEXT PRIMARY KEY,
+                Name TEXT NOT NULL,
+                Scope TEXT NOT NULL,
+                MediaCategory TEXT NOT NULL DEFAULT 'Auto',
+                ConfigJson TEXT NOT NULL,
+                IsBuiltIn INTEGER NOT NULL DEFAULT 0,
+                CreatedAtUtc TEXT NOT NULL,
+                UpdatedAtUtc TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS IX_MediaProfiles_Scope ON MediaProfiles(Scope, Name COLLATE NOCASE);
+            """;
+        await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<IReadOnlyList<MediaProfile>> GetAllAsync(
+        MediaProfileScope? scope = null,
+        CancellationToken cancellationToken = default)
+    {
+        await using var conn = await _factory.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        if (scope.HasValue)
+        {
+            cmd.CommandText = """
+                SELECT Id, Name, Scope, MediaCategory, ConfigJson, IsBuiltIn, CreatedAtUtc, UpdatedAtUtc
+                FROM MediaProfiles
+                WHERE Scope = $scope
+                ORDER BY IsBuiltIn DESC, Name COLLATE NOCASE ASC;
+                """;
+            cmd.Parameters.AddWithValue("$scope", scope.Value.ToString());
+        }
+        else
+        {
+            cmd.CommandText = """
+                SELECT Id, Name, Scope, MediaCategory, ConfigJson, IsBuiltIn, CreatedAtUtc, UpdatedAtUtc
+                FROM MediaProfiles
+                ORDER BY Scope ASC, IsBuiltIn DESC, Name COLLATE NOCASE ASC;
+                """;
+        }
+
+        var list = new List<MediaProfile>();
+        await using var reader = await cmd.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            list.Add(ReadProfile(reader));
+        }
+        return list;
+    }
+
+    public async Task<MediaProfile?> GetByIdAsync(string id, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(id))
+            return null;
+
+        await using var conn = await _factory.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT Id, Name, Scope, MediaCategory, ConfigJson, IsBuiltIn, CreatedAtUtc, UpdatedAtUtc
+            FROM MediaProfiles
+            WHERE Id = $id
+            LIMIT 1;
+            """;
+        cmd.Parameters.AddWithValue("$id", id);
+
+        await using var reader = await cmd.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        return await reader.ReadAsync(cancellationToken).ConfigureAwait(false)
+            ? ReadProfile(reader)
+            : null;
+    }
+
+    public async Task UpsertAsync(MediaProfile profile, CancellationToken cancellationToken = default)
+    {
+        await using var conn = await _factory.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO MediaProfiles (Id, Name, Scope, MediaCategory, ConfigJson, IsBuiltIn, CreatedAtUtc, UpdatedAtUtc)
+            VALUES ($id, $name, $scope, $cat, $cfg, $builtIn, $created, $updated)
+            ON CONFLICT(Id) DO UPDATE SET
+                Name = excluded.Name,
+                Scope = excluded.Scope,
+                MediaCategory = excluded.MediaCategory,
+                ConfigJson = excluded.ConfigJson,
+                IsBuiltIn = excluded.IsBuiltIn,
+                UpdatedAtUtc = excluded.UpdatedAtUtc;
+            """;
+        cmd.Parameters.AddWithValue("$id", profile.Id);
+        cmd.Parameters.AddWithValue("$name", profile.Name.Trim());
+        cmd.Parameters.AddWithValue("$scope", profile.Scope.ToString());
+        cmd.Parameters.AddWithValue("$cat", profile.MediaCategory.ToString());
+        cmd.Parameters.AddWithValue("$cfg", string.IsNullOrWhiteSpace(profile.ConfigJson) ? "{}" : profile.ConfigJson);
+        cmd.Parameters.AddWithValue("$builtIn", profile.IsBuiltIn ? 1 : 0);
+        cmd.Parameters.AddWithValue("$created", profile.CreatedAtUtc.ToString("O", CultureInfo.InvariantCulture));
+        cmd.Parameters.AddWithValue("$updated", profile.UpdatedAtUtc.ToString("O", CultureInfo.InvariantCulture));
+        await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task DeleteAsync(string id, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(id))
+            return;
+
+        await using var conn = await _factory.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "DELETE FROM MediaProfiles WHERE Id = $id AND IsBuiltIn = 0;";
+        cmd.Parameters.AddWithValue("$id", id);
+        await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private static MediaProfile ReadProfile(SqliteDataReader reader)
+    {
+        _ = Enum.TryParse<MediaProfileScope>(reader.GetString(2), ignoreCase: true, out var scope);
+        _ = Enum.TryParse<MediaCategory>(reader.GetString(3), ignoreCase: true, out var cat);
+        var created = DateTime.TryParse(reader.GetString(6), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var cdt)
+            ? cdt
+            : DateTime.UtcNow;
+        var updated = DateTime.TryParse(reader.GetString(7), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var udt)
+            ? udt
+            : created;
+
+        return new MediaProfile
+        {
+            Id = reader.GetString(0),
+            Name = reader.GetString(1),
+            Scope = scope,
+            MediaCategory = cat,
+            ConfigJson = reader.GetString(4),
+            IsBuiltIn = reader.GetInt32(5) == 1,
+            CreatedAtUtc = created,
+            UpdatedAtUtc = updated
+        };
+    }
+}

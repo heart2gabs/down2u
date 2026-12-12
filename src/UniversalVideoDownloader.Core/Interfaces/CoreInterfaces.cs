@@ -11,6 +11,8 @@ public interface IMediaExtractor
     Task<MediaAnalysisResult?> ExtractAsync(Uri uri, PlatformDescriptor platform, CancellationToken cancellationToken = default);
     Task<MediaAnalysisResult?> ExtractAsync(Uri uri, PlatformDescriptor platform, MediaCategory hint, int? maxItems = null, CancellationToken cancellationToken = default) =>
         ExtractAsync(uri, platform, cancellationToken);
+    Task<MediaAnalysisResult?> ExtractAsync(Uri uri, PlatformDescriptor platform, MediaCategory hint, int? maxItems, string? refererUrl, CancellationToken cancellationToken = default) =>
+        ExtractAsync(uri, platform, hint, maxItems, cancellationToken);
 }
 
 public interface IMediaAnalysisService
@@ -18,6 +20,8 @@ public interface IMediaAnalysisService
     Task<MediaAnalysisResult> AnalyzeAsync(string rawUrl, CancellationToken cancellationToken = default);
     Task<MediaAnalysisResult> AnalyzeAsync(string rawUrl, MediaCategory hint, int? maxItems = null, CancellationToken cancellationToken = default) =>
         AnalyzeAsync(rawUrl, cancellationToken);
+    Task<MediaAnalysisResult> AnalyzeAsync(string rawUrl, MediaCategory hint, int? maxItems, string? refererUrl, CancellationToken cancellationToken = default) =>
+        AnalyzeAsync(rawUrl, hint, maxItems, cancellationToken);
 }
 
 public interface IDownloadManager
@@ -98,6 +102,8 @@ public interface ISettingsService
     Task SaveSilentAsync(AppSettings settings, CancellationToken cancellationToken = default) => SaveAsync(settings, cancellationToken);
     Task<AppSettings> ResetToDefaultsAsync(CancellationToken cancellationToken = default);
     Task ExportToFileAsync(string destinationPath, CancellationToken cancellationToken = default);
+    Task ExportToFileAsync(string destinationPath, bool includeProfiles, CancellationToken cancellationToken = default) =>
+        ExportToFileAsync(destinationPath, cancellationToken);
     Task<AppSettings> ImportFromFileAsync(string sourcePath, CancellationToken cancellationToken = default);
 }
 
@@ -164,6 +170,10 @@ public interface ILocalMediaConverterService
         string? outputDirectory = null,
         DuplicateFilePolicy duplicatePolicy = DuplicateFilePolicy.AutoRename,
         CancellationToken cancellationToken = default);
+    Task<BatchFrameExtractionResult> ExtractFramesBatchAsync(
+        BatchFrameExtractionRequest request,
+        IProgress<(double Percent, string Status)>? progress = null,
+        CancellationToken cancellationToken = default);
 }
 
 public interface ILocalImageProcessingService
@@ -180,6 +190,19 @@ public interface ILocalImageProcessingService
     Task<LocalConversionResult> ResizeImageAsync(
         LocalImageResizeRequest request,
         IProgress<(double Percent, string Status)>? progress = null,
+        CancellationToken cancellationToken = default);
+    Task<LocalConversionResult> CreateAnimationFromImagesAsync(
+        ImageSequenceAnimationRequest request,
+        IProgress<(double Percent, string Status)>? progress = null,
+        CancellationToken cancellationToken = default);
+    Task<ImageMetadataInspectionResult?> InspectImageMetadataAsync(
+        string filePath,
+        CancellationToken cancellationToken = default);
+    Task<LocalConversionResult> StripImageMetadataAsync(
+        string inputFilePath,
+        string? outputDirectory = null,
+        bool overwriteOriginal = false,
+        DuplicateFilePolicy duplicatePolicy = DuplicateFilePolicy.AutoRename,
         CancellationToken cancellationToken = default);
 }
 
@@ -217,6 +240,8 @@ public interface IAudioMetadataService
     bool SupportsCoverArt(string filePath);
     AudioTagMetadata? ReadTags(string filePath);
     bool WriteTags(string filePath, AudioTagMetadata metadata, bool preserveExisting = true);
+    bool UpdateTags(string filePath, AudioTagMetadata metadata, bool removeCoverArt = false) =>
+        WriteTags(filePath, metadata, preserveExisting: false);
 }
 
 public interface IAudioWaveformService
@@ -227,4 +252,66 @@ public interface IAudioWaveformService
         double? knownDurationSeconds = null,
         CancellationToken cancellationToken = default);
     void ClearCache();
+}
+
+public interface IMediaProfileRepository
+{
+    Task InitializeAsync(CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<MediaProfile>> GetAllAsync(MediaProfileScope? scope = null, CancellationToken cancellationToken = default);
+    Task<MediaProfile?> GetByIdAsync(string id, CancellationToken cancellationToken = default);
+    Task UpsertAsync(MediaProfile profile, CancellationToken cancellationToken = default);
+    Task DeleteAsync(string id, CancellationToken cancellationToken = default);
+}
+
+public interface IProfileService
+{
+    event EventHandler? ProfilesChanged;
+    Task InitializeAsync(CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<MediaProfile>> GetProfilesAsync(MediaProfileScope? scope = null, CancellationToken cancellationToken = default);
+    Task<MediaProfile?> GetByIdAsync(string id, CancellationToken cancellationToken = default);
+    Task<MediaProfile> SaveProfileAsync(MediaProfile profile, CancellationToken cancellationToken = default);
+    Task<bool> RenameProfileAsync(string id, string newName, CancellationToken cancellationToken = default);
+    Task<bool> DeleteProfileAsync(string id, CancellationToken cancellationToken = default);
+    Task<int> ImportProfilesAsync(IEnumerable<MediaProfile> profiles, CancellationToken cancellationToken = default);
+}
+
+public interface IVideoMetadataService
+{
+    Task<VideoTagMetadata?> ReadTagsAsync(string filePath, CancellationToken cancellationToken = default);
+    Task<LocalConversionResult> WriteTagsAsync(
+        string filePath,
+        VideoTagMetadata metadata,
+        bool overwriteOriginal = false,
+        string? outputDirectory = null,
+        DuplicateFilePolicy duplicatePolicy = DuplicateFilePolicy.AutoRename,
+        CancellationToken cancellationToken = default);
+}
+
+public interface IBatchRenameService
+{
+    Task<IReadOnlyList<BatchRenamePreviewItem>> BuildPreviewAsync(
+        IReadOnlyList<string> filePaths,
+        BatchRenameOptions options,
+        CancellationToken cancellationToken = default);
+    Task<BatchRenameExecutionResult> ExecuteAsync(
+        IReadOnlyList<BatchRenamePreviewItem> previewItems,
+        CancellationToken cancellationToken = default);
+    Task<BatchRenameExecutionResult> UndoLastBatchAsync(CancellationToken cancellationToken = default);
+    bool CanUndo { get; }
+}
+
+public interface IRecycleBinService
+{
+    bool MoveToRecycleBin(string filePath);
+}
+
+public interface IDuplicateFinderService
+{
+    Task<DuplicateScanResult> ScanAsync(
+        IReadOnlyList<string> folders,
+        DuplicateScanMode mode,
+        bool includeSubfolders = true,
+        double similarityThresholdPercent = 90.0,
+        IProgress<DuplicateScanProgress>? progress = null,
+        CancellationToken cancellationToken = default);
 }

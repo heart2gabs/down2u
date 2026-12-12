@@ -45,6 +45,13 @@ public partial class HistoryView : UserControl
         if (Keyboard.FocusedElement is TextBoxBase || DataContext is not HistoryViewModel vm)
             return;
 
+        if (e.Key == Key.Space && vm.HasSelection)
+        {
+            vm.ViewInViewerCommand.Execute(null);
+            e.Handled = true;
+            return;
+        }
+
         if (e.Key == Key.C && (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control && vm.HasSelection)
         {
             vm.CopyFileCommand.Execute(null);

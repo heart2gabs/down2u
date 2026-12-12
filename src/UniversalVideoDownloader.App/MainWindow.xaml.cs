@@ -463,6 +463,7 @@ public partial class MainWindow : Window
         if (_viewModel.IsAppUpdatePromptVisible ||
             _viewModel.IsPowerCountdownVisible ||
             _viewModel.IsMediaInspectorVisible ||
+            _viewModel.MediaViewer.IsVisible ||
             _viewModel.Home.IsPlatformsDialogOpen)
         {
             return false;
@@ -645,6 +646,13 @@ public partial class MainWindow : Window
                 return;
             }
 
+            if (_viewModel.MediaViewer.IsVisible)
+            {
+                _viewModel.MediaViewer.CloseCommand.Execute(null);
+                e.Handled = true;
+                return;
+            }
+
             if (_viewModel.IsMediaInspectorVisible)
             {
                 _viewModel.CloseMediaInspectorCommand.Execute(null);
@@ -702,6 +710,36 @@ public partial class MainWindow : Window
                     return;
                 }
             }
+            else if (_viewModel.SelectedTabIndex == 4 && !_viewModel.Tools.IsCatalogVisible)
+            {
+                _viewModel.Tools.BackToCatalogCommand.Execute(null);
+                e.Handled = true;
+                return;
+            }
+            return;
+        }
+
+        // Media Viewer lightbox keyboard navigation (Left / Right / Space)
+        if (_viewModel.MediaViewer.IsVisible)
+        {
+            if (e.Key == Key.Left)
+            {
+                _viewModel.MediaViewer.PreviousCommand.Execute(null);
+                e.Handled = true;
+                return;
+            }
+            if (e.Key == Key.Right)
+            {
+                _viewModel.MediaViewer.NextCommand.Execute(null);
+                e.Handled = true;
+                return;
+            }
+            if (e.Key == Key.Space && _viewModel.MediaViewer.IsPlayableMedia)
+            {
+                _viewModel.MediaViewer.RequestTogglePlayback();
+                e.Handled = true;
+                return;
+            }
             return;
         }
 
@@ -735,8 +773,13 @@ public partial class MainWindow : Window
                 e.Handled = true;
                 break;
 
-            case Key.OemComma:
+            case Key.T:
                 _viewModel.SelectedTabIndex = 4;
+                e.Handled = true;
+                break;
+
+            case Key.OemComma:
+                _viewModel.SelectedTabIndex = 5;
                 e.Handled = true;
                 break;
 
@@ -745,6 +788,8 @@ public partial class MainWindow : Window
                     DownloadsViewControl.FocusSearch();
                 else if (_viewModel.SelectedTabIndex == 2)
                     HistoryViewControl.FocusSearch();
+                else if (_viewModel.SelectedTabIndex == 4 && _viewModel.Tools.IsCatalogVisible)
+                    ToolsViewControl.FocusSearch();
                 else
                 {
                     _viewModel.SelectedTabIndex = 0;
@@ -765,14 +810,17 @@ public partial class MainWindow : Window
         }
     }
 
-    private enum DropPayloadKind { None, MediaFiles, LinkFiles, Text }
+    private enum DropPayloadKind { None, MediaFiles, ToolsFiles, LinkFiles, Text }
 
-    private static DropPayloadKind ClassifyDropData(IDataObject data)
+    private DropPayloadKind ClassifyDropData(IDataObject data)
     {
         if (data.GetDataPresent(DataFormats.FileDrop) &&
             data.GetData(DataFormats.FileDrop) is string[] files &&
             files.Length > 0)
         {
+            if (_viewModel.SelectedTabIndex == 4 && !_viewModel.Tools.IsCatalogVisible)
+                return DropPayloadKind.ToolsFiles;
+
             if (LocalMediaConverterService.ExpandSupportedMediaPaths(files, maxFiles: 1).Count > 0)
                 return DropPayloadKind.MediaFiles;
 
@@ -810,7 +858,7 @@ public partial class MainWindow : Window
         }
 
         var kind = _cachedDragKind.Value;
-        if (kind == DropPayloadKind.MediaFiles)
+        if (kind is DropPayloadKind.MediaFiles or DropPayloadKind.ToolsFiles)
         {
             e.Effects = DragDropEffects.Copy;
             DropOverlayText.Text = LocalizationService.Instance["Home_DropMediaHint"];
@@ -862,6 +910,12 @@ public partial class MainWindow : Window
             e.Data.GetData(DataFormats.FileDrop) is string[] droppedFiles)
         {
             e.Handled = true;
+            if (_viewModel.SelectedTabIndex == 4 && !_viewModel.Tools.IsCatalogVisible)
+            {
+                await _viewModel.Tools.HandleDroppedPathsAsync(droppedFiles);
+                return;
+            }
+
             var localMedia = LocalMediaConverterService.ExpandSupportedMediaPaths(droppedFiles);
             if (localMedia.Count > 0)
             {

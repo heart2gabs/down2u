@@ -7,6 +7,7 @@ public sealed class WindowsStartupService
     private const string RunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string AppValueName = "down2u";
     private const string ExplorerVerbKeyName = "down2uConvert";
+    private const string ExplorerCompressVerbKeyName = "down2uCompress";
 
     public static readonly string[] ExplorerMediaExtensions =
     [
@@ -14,6 +15,12 @@ public sealed class WindowsStartupService
         ".mp3", ".m4a", ".aac", ".wav", ".flac", ".ogg", ".opus", ".wma", ".aiff", ".aif", ".alac",
         ".jpg", ".jpeg", ".png", ".webp", ".avif", ".heic", ".bmp", ".tiff", ".ico", ".gif"
     ];
+
+    public static readonly HashSet<string> ExplorerCompressibleExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".mp4", ".mkv", ".mov", ".webm", ".avi", ".flv", ".wmv", ".m4v", ".ts", ".mts", ".3gp", ".ogv",
+        ".jpg", ".jpeg", ".png", ".webp", ".avif", ".heic", ".bmp", ".tiff", ".gif"
+    };
 
     public bool IsEnabled()
     {
@@ -98,19 +105,23 @@ public sealed class WindowsStartupService
     }
 
     /// <summary>
-    /// Opt-in per-user Windows Explorer context menu ("Convert with down2u") registered strictly under
-    /// HKCU\Software\Classes\SystemFileAssociations (zero administrator privileges required).
+    /// Opt-in per-user Windows Explorer context menu ("Convert with down2u" and "Compress with down2u")
+    /// registered strictly under HKCU\Software\Classes\SystemFileAssociations (zero admin privileges required).
     /// </summary>
-    public void SetExplorerContextMenuEnabled(bool enabled, string? menuLabel = null)
+    public void SetExplorerContextMenuEnabled(bool enabled, string? menuLabel = null, string? compressLabel = null)
     {
-        var label = string.IsNullOrWhiteSpace(menuLabel)
+        var convertText = string.IsNullOrWhiteSpace(menuLabel)
             ? LocalizationService.Instance["Shell_ConvertWithDown2u"]
             : menuLabel;
+        var compressText = string.IsNullOrWhiteSpace(compressLabel)
+            ? LocalizationService.Instance["Shell_CompressWithDown2u"]
+            : compressLabel;
 
         var exePath = Environment.ProcessPath;
         foreach (var ext in ExplorerMediaExtensions)
         {
-            var verbPath = $@"Software\Classes\SystemFileAssociations\{ext}\shell\{ExplorerVerbKeyName}";
+            var convertVerbPath = $@"Software\Classes\SystemFileAssociations\{ext}\shell\{ExplorerVerbKeyName}";
+            var compressVerbPath = $@"Software\Classes\SystemFileAssociations\{ext}\shell\{ExplorerCompressVerbKeyName}";
             try
             {
                 if (enabled)
@@ -118,16 +129,29 @@ public sealed class WindowsStartupService
                     if (string.IsNullOrWhiteSpace(exePath))
                         continue;
 
-                    using var verbKey = Registry.CurrentUser.CreateSubKey(verbPath);
-                    verbKey.SetValue(string.Empty, label);
-                    verbKey.SetValue("Icon", $"\"{exePath}\",0");
+                    using (var verbKey = Registry.CurrentUser.CreateSubKey(convertVerbPath))
+                    {
+                        verbKey.SetValue(string.Empty, convertText);
+                        verbKey.SetValue("Icon", $"\"{exePath}\",0");
 
-                    using var cmdKey = verbKey.CreateSubKey("command");
-                    cmdKey.SetValue(string.Empty, $"\"{exePath}\" --convert \"%1\"");
+                        using var cmdKey = verbKey.CreateSubKey("command");
+                        cmdKey.SetValue(string.Empty, $"\"{exePath}\" --convert \"%1\"");
+                    }
+
+                    if (ExplorerCompressibleExtensions.Contains(ext))
+                    {
+                        using var compKey = Registry.CurrentUser.CreateSubKey(compressVerbPath);
+                        compKey.SetValue(string.Empty, compressText);
+                        compKey.SetValue("Icon", $"\"{exePath}\",0");
+
+                        using var cmdKey = compKey.CreateSubKey("command");
+                        cmdKey.SetValue(string.Empty, $"\"{exePath}\" --compress \"%1\"");
+                    }
                 }
                 else
                 {
-                    Registry.CurrentUser.DeleteSubKeyTree(verbPath, throwOnMissingSubKey: false);
+                    Registry.CurrentUser.DeleteSubKeyTree(convertVerbPath, throwOnMissingSubKey: false);
+                    Registry.CurrentUser.DeleteSubKeyTree(compressVerbPath, throwOnMissingSubKey: false);
                 }
             }
             catch

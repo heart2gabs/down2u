@@ -25,6 +25,7 @@ public sealed partial class DownloadItemViewModel : ObservableObject, IDraggable
     private readonly ShellService _shell;
     private readonly Action<string>? _onSendToConverter;
     private readonly Action<string>? _onInspectMedia;
+    private readonly Action<string>? _onPreviewInViewer;
     private readonly Action<string, bool>? _onNotice;
     private string? _errorResourceKey;
 
@@ -76,6 +77,7 @@ public sealed partial class DownloadItemViewModel : ObservableObject, IDraggable
         ShellService shell,
         Action<string>? onSendToConverter = null,
         Action<string>? onInspectMedia = null,
+        Action<string>? onPreviewInViewer = null,
         Action<string, bool>? onNotice = null)
     {
         Id = job.Id;
@@ -85,6 +87,7 @@ public sealed partial class DownloadItemViewModel : ObservableObject, IDraggable
         _shell = shell;
         _onSendToConverter = onSendToConverter;
         _onInspectMedia = onInspectMedia;
+        _onPreviewInViewer = onPreviewInViewer;
         _onNotice = onNotice;
         UpdateFromModel(job);
     }
@@ -269,6 +272,12 @@ public sealed partial class DownloadItemViewModel : ObservableObject, IDraggable
         if (CanOpenFile && !string.IsNullOrWhiteSpace(OutputFilePath))
             _onInspectMedia?.Invoke(OutputFilePath);
     }
+    [RelayCommand]
+    private void ViewInViewer()
+    {
+        if (CanOpenFile && !string.IsNullOrWhiteSpace(OutputFilePath))
+            _onPreviewInViewer?.Invoke(OutputFilePath);
+    }
     [RelayCommand] private Task RemoveAsync() => _manager.RemoveAsync(Id);
     [RelayCommand] private void ToggleTechnicalDetails() => ShowTechnicalDetails = !ShowTechnicalDetails;
 }
@@ -288,6 +297,7 @@ public sealed partial class DownloadsViewModel : ObservableObject
     public event EventHandler<(PostQueueAction Action, string? LastOutputPath)>? PostQueueActionTriggered;
     public event EventHandler<string>? SendToConverterRequested;
     public event EventHandler<string>? InspectMediaRequested;
+    public event EventHandler<(IReadOnlyList<string> Paths, int StartIndex)>? OpenMediaViewerRequested;
     public event EventHandler<(string Message, bool IsError)>? TransientNoticeRequested;
 
     public ObservableCollection<DownloadItemViewModel> AllItems { get; } = [];
@@ -414,6 +424,16 @@ public sealed partial class DownloadsViewModel : ObservableObject
             _shell,
             onSendToConverter: path => SendToConverterRequested?.Invoke(this, path),
             onInspectMedia: path => InspectMediaRequested?.Invoke(this, path),
+            onPreviewInViewer: path =>
+            {
+                var paths = FilteredItems
+                    .Where(i => i.CanOpenFile && !string.IsNullOrWhiteSpace(i.OutputFilePath))
+                    .Select(i => i.OutputFilePath!)
+                    .ToList();
+                var idx = paths.FindIndex(p => string.Equals(p, path, StringComparison.OrdinalIgnoreCase));
+                if (idx < 0) { paths = [path]; idx = 0; }
+                OpenMediaViewerRequested?.Invoke(this, (paths, idx));
+            },
             onNotice: (msg, err) => TransientNoticeRequested?.Invoke(this, (msg, err)));
 
     partial void OnActiveFilterChanged(string value) => RebuildFilterAndMetrics();

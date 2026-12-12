@@ -253,6 +253,21 @@ public sealed class ProcessRunner : IDisposable
 
     private static async Task ValidateTrailingMediaUrlsAsync(List<string> argList, CancellationToken cancellationToken)
     {
+        // Also validate any optional --referer argument strictly against SSRF & header injection (v2.3 HLS)
+        for (var i = 0; i < argList.Count - 1; i++)
+        {
+            if (argList[i].Equals("--referer", StringComparison.OrdinalIgnoreCase))
+            {
+                var refValidation = UrlValidator.ValidateReferer(argList[i + 1]);
+                if (!refValidation.IsValid || refValidation.NormalizedUri is null)
+                    throw new InvalidOperationException("Invalid referer URL.");
+
+                var refAddresses = await Dns.GetHostAddressesAsync(refValidation.NormalizedUri.IdnHost, cancellationToken).ConfigureAwait(false);
+                if (refAddresses.Length == 0 || !refAddresses.All(PublicNetworkAddress.IsAllowed))
+                    throw new InvalidOperationException("Non-public referer host blocked.");
+            }
+        }
+
         var separatorIndex = argList.LastIndexOf("--");
         if (separatorIndex < 0 || separatorIndex + 1 >= argList.Count)
             return;

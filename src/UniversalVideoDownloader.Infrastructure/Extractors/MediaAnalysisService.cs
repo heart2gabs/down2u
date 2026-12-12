@@ -15,26 +15,37 @@ public sealed class MediaAnalysisService : IMediaAnalysisService
     private readonly IThumbnailCache _thumbnailCache;
     private readonly IDiagnosticsLogger _logger;
     private readonly DependencyManager? _dependencyManager;
+    private readonly HttpClient? _httpClient;
 
     public MediaAnalysisService(
         IEnumerable<IMediaExtractor> extractors,
         IThumbnailCache thumbnailCache,
         IDiagnosticsLogger logger,
-        DependencyManager? dependencyManager = null)
+        DependencyManager? dependencyManager = null,
+        HttpClient? httpClient = null)
     {
         _extractors = extractors.OrderBy(e => e.Priority).ToList();
         _thumbnailCache = thumbnailCache;
         _logger = logger;
         _dependencyManager = dependencyManager;
+        _httpClient = httpClient;
     }
 
     public Task<MediaAnalysisResult> AnalyzeAsync(string rawUrl, CancellationToken cancellationToken = default) =>
-        AnalyzeAsync(rawUrl, MediaCategory.Auto, maxItems: null, cancellationToken);
+        AnalyzeAsync(rawUrl, MediaCategory.Auto, maxItems: null, refererUrl: null, cancellationToken);
+
+    public Task<MediaAnalysisResult> AnalyzeAsync(
+        string rawUrl,
+        MediaCategory hint,
+        int? maxItems = null,
+        CancellationToken cancellationToken = default) =>
+        AnalyzeAsync(rawUrl, hint, maxItems, refererUrl: null, cancellationToken);
 
     public async Task<MediaAnalysisResult> AnalyzeAsync(
         string rawUrl,
         MediaCategory hint,
-        int? maxItems = null,
+        int? maxItems,
+        string? refererUrl,
         CancellationToken cancellationToken = default)
     {
         var validation = UrlValidator.Validate(rawUrl);
@@ -46,24 +57,40 @@ public sealed class MediaAnalysisService : IMediaAnalysisService
                 $"URL validation failed: {validation.ErrorReason}");
         }
 
+        string? validatedReferer = null;
+        if (!string.IsNullOrWhiteSpace(refererUrl))
+        {
+            var refValidation = UrlValidator.ValidateReferer(refererUrl);
+            if (!refValidation.IsValid || refValidation.NormalizedUri is null)
+            {
+                throw new MediaExtractionException(
+                    DownloadErrorKind.InvalidUrl,
+                    "Error_InvalidReferer",
+                    $"Referer validation failed: {refValidation.ErrorReason}");
+            }
+            validatedReferer = refValidation.NormalizedUri.AbsoluteUri;
+        }
+
         var uri = validation.NormalizedUri;
         var platform = PlatformRegistry.Detect(uri);
-        _logger.Info("Analysis", $"Analyzing {platform.DisplayName} URL ({uri.Host}) [hint={hint}]");
+        var detectedHls = HlsStreamHelper.IsHlsUrl(uri) ||
+                          (platform.Id == "generic" && await ProbeIsHlsContentTypeAsync(uri, validatedReferer, cancellationToken).ConfigureAwait(false));
+        _logger.Info("Analysis", $"Analyzing {platform.DisplayName} URL ({uri.Host}) [hint={hint}, hls={detectedHls}]");
 
         var isGalleryDlAvailable = IsGalleryDlAvailable();
-        var orderedExtractors = OrderExtractorsForHint(hint);
+        var orderedExtractors = OrderExtractorsForHint(detectedHls ? MediaCategory.Video : hint);
         MediaExtractionException? primaryFailure = null;
 
         foreach (var extractor in orderedExtractors)
         {
             var canHandle = extractor.CanHandle(uri, platform) ||
-                            (hint == MediaCategory.Image && extractor is DirectImageExtractor or GalleryDlExtractor);
+                            (hint == MediaCategory.Image && !detectedHls && extractor is DirectImageExtractor or GalleryDlExtractor);
             if (!canHandle)
                 continue;
 
             try
             {
-                var result = await extractor.ExtractAsync(uri, platform, hint, maxItems, cancellationToken).ConfigureAwait(false);
+                var result = await extractor.ExtractAsync(uri, platform, hint, maxItems, validatedReferer, cancellationToken).ConfigureAwait(false);
                 if (result is not null && result.Items.Count > 0)
                 {
                     // Recommend optional gallery-dl when a gallery-capable platform fell back to limited metadata
@@ -74,9 +101,15 @@ public sealed class MediaAnalysisService : IMediaAnalysisService
                         !string.Equals(extractor.Name, "gallery-dl", StringComparison.OrdinalIgnoreCase) &&
                         (hint == MediaCategory.Image || result.Items.All(i => i.MediaKind is MediaKind.Image or MediaKind.Gif));
 
-                    if (recommendGalleryDl && !result.GalleryDlRecommended)
+                    if ((recommendGalleryDl && !result.GalleryDlRecommended) ||
+                        (detectedHls && !result.IsHlsStream) ||
+                        (!string.IsNullOrWhiteSpace(validatedReferer) && string.IsNullOrWhiteSpace(result.RefererUrl)))
                     {
-                        result = CloneWithGalleryDlRecommended(result, recommended: true);
+                        result = CloneWithMetadata(
+                            result,
+                            recommended: result.GalleryDlRecommended || recommendGalleryDl,
+                            isHls: result.IsHlsStream || detectedHls,
+                            refererUrl: result.RefererUrl ?? validatedReferer);
                     }
 
                     await PopulateThumbnailsAsync(result, cancellationToken).ConfigureAwait(false);
@@ -163,7 +196,34 @@ public sealed class MediaAnalysisService : IMediaAnalysisService
         return _extractors;
     }
 
-    private static MediaAnalysisResult CloneWithGalleryDlRecommended(MediaAnalysisResult source, bool recommended) => new()
+    private async Task<bool> ProbeIsHlsContentTypeAsync(Uri uri, string? refererUrl, CancellationToken cancellationToken)
+    {
+        if (_httpClient is null)
+            return false;
+
+        try
+        {
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            cts.CancelAfter(TimeSpan.FromSeconds(4));
+            using var req = new HttpRequestMessage(HttpMethod.Head, uri);
+            if (!string.IsNullOrWhiteSpace(refererUrl) && Uri.TryCreate(refererUrl, UriKind.Absolute, out var refUri))
+                req.Headers.Referrer = refUri;
+
+            using var resp = await _httpClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token).ConfigureAwait(false);
+            var ct = resp.Content.Headers.ContentType?.MediaType;
+            return HlsStreamHelper.IsHlsContentType(ct);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static MediaAnalysisResult CloneWithMetadata(
+        MediaAnalysisResult source,
+        bool recommended,
+        bool isHls,
+        string? refererUrl) => new()
     {
         SourceUrl = source.SourceUrl,
         Platform = source.Platform,
@@ -181,7 +241,9 @@ public sealed class MediaAnalysisService : IMediaAnalysisService
         GalleryDlRecommended = recommended,
         IsAlbum = source.IsAlbum,
         IsRssFeed = source.IsRssFeed,
-        RssFeedUrl = source.RssFeedUrl
+        RssFeedUrl = source.RssFeedUrl,
+        IsHlsStream = isHls,
+        RefererUrl = refererUrl
     };
 
     private async Task PopulateThumbnailsAsync(MediaAnalysisResult result, CancellationToken cancellationToken)

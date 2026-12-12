@@ -2,7 +2,7 @@
 ; Per-user installation (no admin privileges required), multi-language (pt-BR, en-US, es-ES)
 
 #define MyAppName "down2u"
-#define MyAppVersion "2.2.0"
+#define MyAppVersion "2.3.0"
 #define MyAppPublisher "down2u"
 #define MyAppExeName "down2u.exe"
 
@@ -81,6 +81,28 @@ Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bmp\shell\down2uCo
 Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tiff\shell\down2uConvert"; Flags: uninsdeletekey dontcreatekey
 Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ico\shell\down2uConvert"; Flags: uninsdeletekey dontcreatekey
 Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.gif\shell\down2uConvert"; Flags: uninsdeletekey dontcreatekey
+; Clean up optional per-user Explorer context menu ("Compress with down2u") on uninstall if enabled by the user (v2.3)
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp4\shell\down2uCompress"; Flags: uninsdeletekey dontcreatekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mkv\shell\down2uCompress"; Flags: uninsdeletekey dontcreatekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mov\shell\down2uCompress"; Flags: uninsdeletekey dontcreatekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webm\shell\down2uCompress"; Flags: uninsdeletekey dontcreatekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avi\shell\down2uCompress"; Flags: uninsdeletekey dontcreatekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flv\shell\down2uCompress"; Flags: uninsdeletekey dontcreatekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wmv\shell\down2uCompress"; Flags: uninsdeletekey dontcreatekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m4v\shell\down2uCompress"; Flags: uninsdeletekey dontcreatekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ts\shell\down2uCompress"; Flags: uninsdeletekey dontcreatekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mts\shell\down2uCompress"; Flags: uninsdeletekey dontcreatekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.3gp\shell\down2uCompress"; Flags: uninsdeletekey dontcreatekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ogv\shell\down2uCompress"; Flags: uninsdeletekey dontcreatekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpg\shell\down2uCompress"; Flags: uninsdeletekey dontcreatekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpeg\shell\down2uCompress"; Flags: uninsdeletekey dontcreatekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.png\shell\down2uCompress"; Flags: uninsdeletekey dontcreatekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webp\shell\down2uCompress"; Flags: uninsdeletekey dontcreatekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avif\shell\down2uCompress"; Flags: uninsdeletekey dontcreatekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heic\shell\down2uCompress"; Flags: uninsdeletekey dontcreatekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bmp\shell\down2uCompress"; Flags: uninsdeletekey dontcreatekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tiff\shell\down2uCompress"; Flags: uninsdeletekey dontcreatekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.gif\shell\down2uCompress"; Flags: uninsdeletekey dontcreatekey
 
 [Icons]
 Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\{#MyAppExeName}"

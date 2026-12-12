@@ -61,6 +61,7 @@ public sealed partial class HistoryViewModel : ObservableObject
     public event EventHandler<string>? RedownloadRequested;
     public event EventHandler<IReadOnlyList<string>>? SendToConverterRequested;
     public event EventHandler<string>? InspectMediaRequested;
+    public event EventHandler<(IReadOnlyList<string> Paths, int StartIndex)>? OpenMediaViewerRequested;
     public event EventHandler<(string Message, bool IsError)>? TransientNoticeRequested;
 
     public ObservableCollection<HistoryItemViewModel> Entries { get; } = [];
@@ -329,6 +330,19 @@ public sealed partial class HistoryViewModel : ObservableObject
         {
             InspectMediaRequested?.Invoke(this, target.FilePath);
         }
+    }
+
+    [RelayCommand]
+    private void ViewInViewer(HistoryItemViewModel? item)
+    {
+        var target = item ?? _selectedItems.FirstOrDefault();
+        if (target?.FileExists != true)
+            return;
+
+        var paths = Entries.Where(e => e.FileExists).Select(e => e.FilePath).ToList();
+        var idx = paths.FindIndex(p => string.Equals(p, target.FilePath, StringComparison.OrdinalIgnoreCase));
+        if (idx < 0) { paths = [target.FilePath]; idx = 0; }
+        OpenMediaViewerRequested?.Invoke(this, (paths, idx));
     }
 
     [RelayCommand]

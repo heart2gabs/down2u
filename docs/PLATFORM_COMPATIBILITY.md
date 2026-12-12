@@ -2,7 +2,7 @@
 
 > **Princípio de Transparência e Legalidade**: Este software trabalha exclusivamente com **conteúdos públicos ou autorizados**, respeitando direitos autorais, termos de acesso e controles das plataformas. **Não** contorna DRM (Widevine/PlayReady/FairPlay), paywalls, CAPTCHAs ou conteúdos privados.
 
-Verificado com `yt-dlp 2026.12.06`, `FFmpeg` (GPL win64/winarm64), `gallery-dl` (opcional sob demanda), `DirectImageExtractor`, `RssPodcastExtractor` e extratores públicos dedicados em **12/12/2026** (down2u `v2.2.0`).
+Verificado com `yt-dlp 2026.12.06`, `FFmpeg` (GPL win64/winarm64), `gallery-dl` (opcional sob demanda), `DirectImageExtractor`, `RssPodcastExtractor` e extratores públicos dedicados em **12/12/2026** (down2u `v2.3.0`).
 
 | # | Plataforma | Domínios suportados | Motor | Status real verificado | Observações técnicas |
 |---|---|---|---|---|---|
@@ -40,6 +40,7 @@ Verificado com `yt-dlp 2026.12.06`, `FFmpeg` (GPL win64/winarm64), `gallery-dl` 
 | 32 | **Mixcloud** | `mixcloud.com`, `www.mixcloud.com` | `yt-dlp` (`mixcloud`, `mixcloud:playlist`, `mixcloud:user`) | **Verificado com limites** | Mixes e programas de rádio públicos via streams HLS públicos com preservação de metadados. Conteúdos exclusivos de assinantes (**Mixcloud Select**) e restrições regionais são respeitados. |
 | + | **Podcasts RSS / Atom** | Qualquer feed público RSS 2.0 / Atom 1.0 (`.rss`, `.xml`, `.atom`, `application/rss+xml`, `application/atom+xml`) | `RssPodcastExtractor` | **Verificado (Direto + Assinaturas)** | Parser XML endurecido (`DtdProcessing.Prohibit`, `XmlResolver = null`, teto de 10 MB, validação SSRF em cada `<enclosure>` e capa). Extrai episódios com duração/data/capa, prévia de áudio na Home, gravação de tags via `TagLibSharp` e assinatura local SQLite com verificação sob demanda (auto-check desligado por padrão). |
 | + | **Links diretos de imagem/GIF** | Qualquer URL HTTP(S) pública de imagem (`.jpg`, `.png`, `.webp`, `.avif`, `.gif`, `.bmp`, `.tiff`, `.heic`) | `DirectImageExtractor` | **Verificado (Direto)** | Inspeção segura via HTTP `HEAD` (`Content-Type` + `Content-Length`) com suporte a conversão de formato e remoção opcional de EXIF após o download. |
+| + | **Streams HLS (`.m3u8`)** | Qualquer manifest público `.m3u8` / `.m3u` (inclusive com *query strings*/tokens ou `Content-Type: application/vnd.apple.mpegurl`) | `YtDlpExtractor` + `HlsStreamHelper` | **Verificado (HLS → MP4)** | Detecção automática com badge `HLS (.m3u8)`, fragmentos concorrentes (`--concurrent-fragments 4`, `--fragment-retries 8`), remux/transcodificação direta para `.mp4` e campo colapsável opcional **Página de origem (`Referer`)** validado contra SSRF/CRLF. Streams protegidos por DRM (Widevine/FairPlay/PlayReady/SAMPLE-AES) são recusados de forma transparente. |
 | + | **Outros 1.700+ sites** | Qualquer URL suportada pelo `yt-dlp` ou `gallery-dl` | `yt-dlp` / `gallery-dl` | **Genérico (`yt-dlp` / `gallery-dl`)** | Compatibilidade automática com os 1.750+ extratores do `yt-dlp` para vídeo/áudio e centenas de galerias públicas suportadas pelo `gallery-dl` quando instalado. |
 
 ## Limitações Técnicas Documentadas

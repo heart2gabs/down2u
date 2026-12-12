@@ -24,6 +24,7 @@ public sealed partial class MainViewModel : ObservableObject
     private readonly ILocalImageProcessingService _imageService;
     private readonly IAudioMetadataService _audioMetadataService;
     private readonly IRssSubscriptionService _rssService;
+    private readonly IProfileService _profileService;
     private readonly CompanionBridgeServer _companionBridge;
     private readonly NotificationService _notifications;
     private readonly ShellService _shell;
@@ -37,7 +38,9 @@ public sealed partial class MainViewModel : ObservableObject
     public DownloadsViewModel Downloads { get; }
     public HistoryViewModel History { get; }
     public ConverterViewModel Converter { get; }
+    public ToolsViewModel Tools { get; }
     public SettingsViewModel Settings { get; }
+    public MediaViewerViewModel MediaViewer { get; }
 
     public string AppVersionLabel => $"v{_appUpdateService.CurrentVersion}";
     public bool SuppressStartupUpdateCheck { get; set; }
@@ -99,8 +102,9 @@ public sealed partial class MainViewModel : ObservableObject
     public bool IsDownloadsSelected => SelectedTabIndex == 1;
     public bool IsHistorySelected => SelectedTabIndex == 2;
     public bool IsConverterSelected => SelectedTabIndex == 3;
-    public bool IsSettingsSelected => SelectedTabIndex == 4;
-    public bool HasAnyModalOpen => IsAppUpdatePromptVisible || IsPowerCountdownVisible || IsMediaInspectorVisible || Home.IsPlatformsDialogOpen;
+    public bool IsToolsSelected => SelectedTabIndex == 4;
+    public bool IsSettingsSelected => SelectedTabIndex == 5;
+    public bool HasAnyModalOpen => IsAppUpdatePromptVisible || IsPowerCountdownVisible || IsMediaInspectorVisible || MediaViewer.IsVisible || Home.IsPlatformsDialogOpen;
     public bool IsBackgroundInteractionEnabled => !HasAnyModalOpen;
     public int ActiveOperationsCount => Downloads.ActiveCount + (Converter.IsConverting ? Math.Max(1, Converter.ActiveProcessingCount) : 0);
     public bool HasActiveOperations => ActiveOperationsCount > 0;
@@ -110,7 +114,9 @@ public sealed partial class MainViewModel : ObservableObject
         DownloadsViewModel downloads,
         HistoryViewModel history,
         ConverterViewModel converter,
+        ToolsViewModel tools,
         SettingsViewModel settings,
+        MediaViewerViewModel mediaViewer,
         ISettingsService settingsService,
         IDownloadManager downloadManager,
         IDependencyManager dependencyManager,
@@ -119,6 +125,7 @@ public sealed partial class MainViewModel : ObservableObject
         ILocalImageProcessingService imageService,
         IAudioMetadataService audioMetadataService,
         IRssSubscriptionService rssService,
+        IProfileService profileService,
         CompanionBridgeServer companionBridge,
         NotificationService notifications,
         ShellService shell)
@@ -127,7 +134,9 @@ public sealed partial class MainViewModel : ObservableObject
         Downloads = downloads;
         History = history;
         Converter = converter;
+        Tools = tools;
         Settings = settings;
+        MediaViewer = mediaViewer;
         _settingsService = settingsService;
         _downloadManager = downloadManager;
         _dependencyManager = dependencyManager;
@@ -136,6 +145,7 @@ public sealed partial class MainViewModel : ObservableObject
         _imageService = imageService;
         _audioMetadataService = audioMetadataService;
         _rssService = rssService;
+        _profileService = profileService;
         _companionBridge = companionBridge;
         _notifications = notifications;
         _shell = shell;
@@ -157,6 +167,7 @@ public sealed partial class MainViewModel : ObservableObject
 
         Downloads.SendToConverterRequested += async (_, path) => await SendFilesToConverterAsync([path]);
         Downloads.InspectMediaRequested += async (_, path) => await OpenMediaInspectorAsync(path);
+        Downloads.OpenMediaViewerRequested += (_, args) => MediaViewer.Open(args.Paths, args.StartIndex);
         Downloads.TransientNoticeRequested += (_, n) => ShowTransientNotice(n.Message, n.IsError);
 
         History.RedownloadRequested += async (_, url) =>
@@ -166,11 +177,33 @@ public sealed partial class MainViewModel : ObservableObject
         };
         History.SendToConverterRequested += async (_, paths) => await SendFilesToConverterAsync(paths);
         History.InspectMediaRequested += async (_, path) => await OpenMediaInspectorAsync(path);
+        History.OpenMediaViewerRequested += (_, args) => MediaViewer.Open(args.Paths, args.StartIndex);
         History.TransientNoticeRequested += (_, n) => ShowTransientNotice(n.Message, n.IsError);
 
         Converter.InspectMediaRequested += async (_, path) => await OpenMediaInspectorAsync(path);
+        Converter.OpenMediaViewerRequested += (_, args) => MediaViewer.Open(args.Paths, args.StartIndex);
         Converter.TransientNoticeRequested += (_, n) => ShowTransientNotice(n.Message, n.IsError);
         Converter.ConversionHistoryRecorded += (_, _) => _ = History.RefreshAsync();
+
+        Tools.RouteToConverterRequested += (_, route) =>
+        {
+            SelectedTabIndex = 3;
+            Converter.OpenPresetShortcut(route.Category, route.Preset, route.ImageOp);
+        };
+        Tools.OpenMediaViewerRequested += (_, args) => MediaViewer.Open(args.Paths, args.StartIndex);
+        Tools.TransientNoticeRequested += (_, n) => ShowTransientNotice(n.Message, n.IsError);
+
+        MediaViewer.SendToConverterRequested += async (_, path) => await SendFilesToConverterAsync([path]);
+        MediaViewer.InspectMediaRequested += async (_, path) => await OpenMediaInspectorAsync(path);
+        MediaViewer.TransientNoticeRequested += (_, n) => ShowTransientNotice(n.Message, n.IsError);
+        MediaViewer.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(MediaViewerViewModel.IsVisible))
+            {
+                OnPropertyChanged(nameof(HasAnyModalOpen));
+                OnPropertyChanged(nameof(IsBackgroundInteractionEnabled));
+            }
+        };
 
         Settings.TransientNoticeRequested += (_, n) => ShowTransientNotice(n.Message, n.IsError);
 
@@ -243,6 +276,7 @@ public sealed partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(IsDownloadsSelected));
         OnPropertyChanged(nameof(IsHistorySelected));
         OnPropertyChanged(nameof(IsConverterSelected));
+        OnPropertyChanged(nameof(IsToolsSelected));
         OnPropertyChanged(nameof(IsSettingsSelected));
 
         if (value != 0)
@@ -250,7 +284,7 @@ public sealed partial class MainViewModel : ObservableObject
 
         if (value == 2)
             _ = History.RefreshAsync();
-        else if (value == 4)
+        else if (value == 5)
             _ = Settings.InitializeDiagnosticsAsync();
     }
 
@@ -258,10 +292,13 @@ public sealed partial class MainViewModel : ObservableObject
     {
         await _downloadManager.InitializeAndRestoreQueueAsync();
         await _rssService.InitializeAsync();
+        await _profileService.InitializeAsync();
         Downloads.LoadInitialSnapshot();
         await History.RefreshAsync();
         await Home.RefreshRecentDownloadsAsync();
         await Home.RefreshPodcastsAsync();
+        await Home.RefreshProfilesAsync();
+        await Converter.RefreshProfilesAsync();
         ConfigureRssAutoCheckTimer(_settingsService.Current.RssAutoCheckIntervalMinutes);
 
         // 1. Check GitHub app releases immediately in parallel (never blocked by FFmpeg/GPU diagnostics)
@@ -788,5 +825,6 @@ public sealed partial class MainViewModel : ObservableObject
     [RelayCommand] private void NavigateDownloads() => SelectedTabIndex = 1;
     [RelayCommand] private void NavigateHistory() => SelectedTabIndex = 2;
     [RelayCommand] private void NavigateConverter() => SelectedTabIndex = 3;
-    [RelayCommand] private void NavigateSettings() => SelectedTabIndex = 4;
+    [RelayCommand] private void NavigateTools() => SelectedTabIndex = 4;
+    [RelayCommand] private void NavigateSettings() => SelectedTabIndex = 5;
 }

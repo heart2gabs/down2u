@@ -296,6 +296,7 @@ public sealed class EnumFriendlyNameConverter : IValueConverter
             },
             LocalConversionPreset lcp => lcp switch
             {
+                LocalConversionPreset.CustomVideo => loc["Converter_PresetCustomVideo"],
                 LocalConversionPreset.CompressDiscord10Mb => loc["Converter_PresetDiscord"],
                 LocalConversionPreset.CompressWhatsApp25Mb => loc["Converter_PresetWhatsApp"],
                 LocalConversionPreset.CompressCustomTargetMb => loc["Converter_PresetCustom"],
@@ -310,6 +311,48 @@ public sealed class EnumFriendlyNameConverter : IValueConverter
                 LocalConversionPreset.ConvertToGif => loc["Converter_PresetGif"],
                 LocalConversionPreset.ConvertToWebP => loc["Converter_PresetWebP"],
                 _ => lcp.ToString()
+            },
+            CustomVideoOutputFormat cvf => cvf switch
+            {
+                CustomVideoOutputFormat.WebM => "WebM",
+                _ => cvf.ToString().ToUpperInvariant()
+            },
+            CustomVideoAudioCodec cvac => cvac switch
+            {
+                CustomVideoAudioCodec.Auto => loc["Converter_AudioCodecAuto"],
+                CustomVideoAudioCodec.Copy => loc["Converter_AudioCodecCopy"],
+                CustomVideoAudioCodec.Aac => "AAC",
+                CustomVideoAudioCodec.Opus => "Opus",
+                CustomVideoAudioCodec.Mp3 => "MP3",
+                CustomVideoAudioCodec.Flac => "FLAC",
+                CustomVideoAudioCodec.None => loc["Converter_AudioCodecNone"],
+                _ => cvac.ToString()
+            },
+            FrameExtractionMode fem => fem switch
+            {
+                FrameExtractionMode.EveryNSeconds => loc["Tools_FramesModeInterval"],
+                FrameExtractionMode.FramesPerSecond => loc["Tools_FramesModeFps"],
+                FrameExtractionMode.TimeRange => loc["Tools_FramesModeRange"],
+                _ => fem.ToString()
+            },
+            FrameOutputImageFormat foif => foif switch
+            {
+                FrameOutputImageFormat.WebP => "WebP",
+                _ => foif.ToString().ToUpperInvariant()
+            },
+            BatchRenameCaseMode brcm => brcm switch
+            {
+                BatchRenameCaseMode.KeepOriginal => loc["Tools_RenameCaseKeep"],
+                BatchRenameCaseMode.Lowercase => loc["Tools_RenameCaseLower"],
+                BatchRenameCaseMode.Uppercase => loc["Tools_RenameCaseUpper"],
+                BatchRenameCaseMode.TitleCase => loc["Tools_RenameCaseTitle"],
+                _ => brcm.ToString()
+            },
+            DuplicateScanMode dsm => dsm switch
+            {
+                DuplicateScanMode.ExactHash => loc["Tools_DupModeExact"],
+                DuplicateScanMode.SimilarImages => loc["Tools_DupModeSimilar"],
+                _ => dsm.ToString()
             },
             AppThemeMode tm => tm switch
             {

@@ -917,7 +917,12 @@ public sealed class DownloadManager : IDownloadManager
         }
         await PersistAndNotifyAsync(job).ConfigureAwait(false);
 
-        var analysis = await _analysisService!.AnalyzeAsync(request.Url, cancellationToken).ConfigureAwait(false);
+        var analysis = await _analysisService!.AnalyzeAsync(
+            request.Url,
+            MediaCategory.Auto,
+            maxItems: null,
+            refererUrl: request.RefererUrl,
+            cancellationToken).ConfigureAwait(false);
         var item = analysis.Items.FirstOrDefault();
         if (item is null)
             return request;
@@ -1026,7 +1031,9 @@ public sealed class DownloadManager : IDownloadManager
             PreserveImageMetadata = request.PreserveImageMetadata,
             ExportGalleryAsZip = request.ExportGalleryAsZip,
             KeepFilesAfterZip = request.KeepFilesAfterZip,
-            CollectionGroupId = request.CollectionGroupId
+            CollectionGroupId = request.CollectionGroupId,
+            IsHlsStream = analysis.IsHlsStream || item.IsHlsStream || request.IsHlsStream,
+            RefererUrl = analysis.RefererUrl ?? request.RefererUrl
         };
 
         var ext = ResolveExpectedExtension(enriched);
@@ -1212,7 +1219,9 @@ public sealed class DownloadManager : IDownloadManager
                 PreserveImageMetadata = request.PreserveImageMetadata,
                 ExportGalleryAsZip = request.ExportGalleryAsZip,
                 KeepFilesAfterZip = request.KeepFilesAfterZip,
-                CollectionGroupId = request.CollectionGroupId
+                CollectionGroupId = request.CollectionGroupId,
+                IsHlsStream = request.IsHlsStream,
+                RefererUrl = request.RefererUrl
             }
             : request;
 
@@ -1350,8 +1359,14 @@ public sealed class DownloadManager : IDownloadManager
         }
 
         // Verify actual output codecs when RequiresConversion == true (covers single-stream same-container sources
-        // like progressive MP4 or MKV->MKV where yt-dlp's FFmpegVideoConvertorPP skips recoding - P1-02).
-        if (request.RequiresConversion &&
+        // like progressive MP4 or MKV->MKV where yt-dlp's FFmpegVideoConvertorPP skips recoding - P1-02),
+        // or when an HLS stream (.m3u8) targeting MP4 produced a non-MP4 container (e.g. .ts) needing safe remux/transcode.
+        var hlsNeedsMp4Verification =
+            (request.IsHlsStream || HlsStreamHelper.IsHlsUrl(request.Url)) &&
+            (request.Mode == DownloadMode.QuickMp4 || (request.Mode == DownloadMode.Video && request.VideoContainer == VideoContainer.Mp4)) &&
+            !Path.GetExtension(resolvedOutput).Equals(".mp4", StringComparison.OrdinalIgnoreCase);
+
+        if ((request.RequiresConversion || hlsNeedsMp4Verification) &&
             request.Mode is DownloadMode.QuickMp4 or DownloadMode.Video &&
             File.Exists(resolvedOutput) &&
             ffmpegDir is not null)

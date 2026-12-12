@@ -592,6 +592,365 @@ public sealed class LocalImageProcessingService : ILocalImageProcessingService
         return (targetW, targetH);
     }
 
+    public static ConversionSizeEstimate? EstimateImageOutputSize(
+        LocalMediaProbeResult? probe,
+        ImageConversionOperation operation,
+        ImageFormat targetFormat,
+        int quality,
+        long? targetSizeKb = null,
+        LocalImageResizeRequest? resizeReq = null)
+    {
+        if (probe is null || !probe.IsValid)
+            return null;
+
+        if (operation == ImageConversionOperation.Compress && targetSizeKb is > 0)
+        {
+            var targetBytes = targetSizeKb.Value * 1024L;
+            var est = probe.FileSizeBytes > 0 ? Math.Min(probe.FileSizeBytes, targetBytes) : targetBytes;
+            return new ConversionSizeEstimate(est, (long)(est * 0.80), targetBytes, IsApproximate: true, "TargetSize");
+        }
+
+        var srcW = probe.Width is > 0 ? probe.Width.Value : 1920;
+        var srcH = probe.Height is > 0 ? probe.Height.Value : 1080;
+        var (outW, outH) = operation == ImageConversionOperation.Resize && resizeReq is not null
+            ? ComputeTargetDimensions(srcW, srcH, resizeReq)
+            : (srcW, srcH);
+
+        var areaRatio = srcW > 0 && srcH > 0 ? (outW * (double)outH) / (srcW * (double)srcH) : 1.0;
+        var effectiveFmt = targetFormat == ImageFormat.Original
+            ? ParseImageFormatFromExtension(probe.FilePath)
+            : targetFormat;
+
+        var qFactor = Math.Clamp(quality, 1, 100) / 100.0;
+        var bpp = effectiveFmt switch
+        {
+            ImageFormat.Bmp => 24.0,
+            ImageFormat.Tiff => 16.0,
+            ImageFormat.Png => 5.5,
+            ImageFormat.Gif => 2.2,
+            ImageFormat.Ico => 4.0,
+            ImageFormat.Jpg => 0.45 + (qFactor * qFactor * 2.8),
+            ImageFormat.WebP => 0.30 + (qFactor * qFactor * 1.9),
+            ImageFormat.Avif => 0.18 + (qFactor * qFactor * 1.2),
+            ImageFormat.Heic => 0.24 + (qFactor * qFactor * 1.5),
+            _ => 1.8
+        };
+
+        var pixelEstimate = (long)(outW * (double)outH * bpp / 8.0);
+        var sizeBased = probe.FileSizeBytes > 0 ? (long)(probe.FileSizeBytes * areaRatio) : pixelEstimate;
+        var blended = effectiveFmt is ImageFormat.Bmp or ImageFormat.Tiff
+            ? pixelEstimate
+            : (long)((pixelEstimate * 0.65) + (sizeBased * 0.35));
+
+        var finalEst = Math.Max(2048L, blended);
+        return new ConversionSizeEstimate(finalEst, (long)(finalEst * 0.65), (long)(finalEst * 1.45), IsApproximate: true, "ImageEstimate");
+    }
+
+    private static ImageFormat ParseImageFormatFromExtension(string? path) =>
+        Path.GetExtension(path ?? string.Empty).TrimStart('.').ToLowerInvariant() switch
+        {
+            "jpg" or "jpeg" => ImageFormat.Jpg,
+            "png" => ImageFormat.Png,
+            "webp" => ImageFormat.WebP,
+            "avif" => ImageFormat.Avif,
+            "heic" or "heif" => ImageFormat.Heic,
+            "bmp" => ImageFormat.Bmp,
+            "tif" or "tiff" => ImageFormat.Tiff,
+            "ico" => ImageFormat.Ico,
+            "gif" => ImageFormat.Gif,
+            _ => ImageFormat.Png
+        };
+
+    public Task<LocalConversionResult> CreateAnimationFromImagesAsync(
+        ImageSequenceAnimationRequest request,
+        IProgress<(double Percent, string Status)>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        return Task.Run(() =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var validPaths = (request.InputFilePaths ?? [])
+                .Where(IsAllowedLocalImagePath)
+                .Select(p => Path.GetFullPath(p.Trim()))
+                .ToList();
+
+            if (validPaths.Count < 2)
+            {
+                return new LocalConversionResult(false, null, 0, 0, "Error_ConversionFailure", "At least two valid local image files are required to create an animation.");
+            }
+
+            if (validPaths.Count > 300)
+            {
+                validPaths = validPaths.Take(300).ToList();
+            }
+
+            var totalInputBytes = validPaths.Sum(p => new FileInfo(p).Length);
+            var targetFmt = request.OutputFormat == ImageFormat.WebP ? ImageFormat.WebP : ImageFormat.Gif;
+            var magickFmt = targetFmt == ImageFormat.WebP ? MagickFormat.WebP : MagickFormat.Gif;
+            var ext = targetFmt == ImageFormat.WebP ? "webp" : "gif";
+
+            var targetDir = !string.IsNullOrWhiteSpace(request.OutputDirectory)
+                ? Path.GetFullPath(request.OutputDirectory.Trim())
+                : Path.GetDirectoryName(validPaths[0])!;
+
+            var baseName = FilenameSanitizer.SanitizeSegment(
+                string.IsNullOrWhiteSpace(request.OutputFileName)
+                    ? $"{Path.GetFileNameWithoutExtension(validPaths[0])}_anim"
+                    : request.OutputFileName,
+                "animation",
+                120);
+
+            var (finalPath, skipped) = FilenameSanitizer.ResolveUniqueFilePath(targetDir, baseName, ext, request.DuplicatePolicy);
+            if (skipped)
+            {
+                return new LocalConversionResult(false, finalPath, totalInputBytes, 0, "Error_DuplicateFile", "Destination animation file already exists.");
+            }
+
+            Directory.CreateDirectory(targetDir);
+            var tempPath = Path.Combine(targetDir, $".d2u_anim_{Guid.NewGuid():N}.{ext}");
+
+            // Magick.NET AnimationDelay uses 1/100th-second ticks
+            uint delayTicks;
+            if (request.FrameDelayMs is > 0)
+            {
+                delayTicks = (uint)Math.Clamp((int)Math.Round(request.FrameDelayMs.Value / 10.0), 2, 1000);
+            }
+            else
+            {
+                var fps = Math.Clamp(request.Fps, 0.5, 30.0);
+                delayTicks = (uint)Math.Clamp((int)Math.Round(100.0 / fps), 2, 1000);
+            }
+
+            var loopCount = (uint)Math.Clamp(request.LoopCount, 0, 100);
+            var quality = (uint)Math.Clamp(request.Quality, 20, 100);
+            var maxWidth = request.MaxWidth > 0 ? Math.Clamp(request.MaxWidth, 64, 1920) : 0;
+
+            try
+            {
+                progress?.Report((5, "Status_Analyzing"));
+                var (firstW, firstH, _, _) = PingHeader(validPaths[0]);
+                if (firstW == 0 || firstH == 0)
+                    return new LocalConversionResult(false, null, totalInputBytes, 0, "Error_ConversionFailure", "First image header is unreadable.");
+
+                var canvasW = maxWidth > 0 && firstW > (uint)maxWidth ? (uint)maxWidth : firstW;
+                var canvasH = firstW > 0 ? Math.Max(1U, (uint)Math.Round(firstH * (canvasW / (double)firstW))) : firstH;
+                canvasW = Math.Min(canvasW, (uint)_maxDimension);
+                canvasH = Math.Min(canvasH, (uint)_maxDimension);
+
+                using var collection = new MagickImageCollection();
+
+                for (var i = 0; i < validPaths.Count; i++)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var path = validPaths[i];
+                    if (!ValidateHeaderDimensions(path, out var dimErr))
+                        return new LocalConversionResult(false, null, totalInputBytes, 0, "Error_ConversionFailure", dimErr);
+
+                    var img = ReadImage(path);
+                    img.Strip();
+
+                    if (img.Width != canvasW || img.Height != canvasH)
+                    {
+                        img.Resize(new MagickGeometry(canvasW, canvasH));
+                        img.BackgroundColor = magickFmt == MagickFormat.Gif ? MagickColors.Transparent : MagickColors.None;
+                        img.Extent(canvasW, canvasH, Gravity.Center);
+                    }
+
+                    img.AnimationDelay = delayTicks;
+                    img.AnimationIterations = loopCount;
+                    img.GifDisposeMethod = GifDisposeMethod.Background;
+                    img.Quality = quality;
+                    img.Format = magickFmt;
+                    collection.Add(img);
+
+                    var pct = 10 + (int)((i + 1) / (double)validPaths.Count * 70);
+                    progress?.Report((pct, "Status_Converting"));
+                }
+
+                cancellationToken.ThrowIfCancellationRequested();
+                progress?.Report((85, "Status_Converting"));
+
+                if (magickFmt == MagickFormat.Gif && request.OptimizePalette)
+                {
+                    collection.Quantize(new QuantizeSettings
+                    {
+                        Colors = 256,
+                        DitherMethod = DitherMethod.FloydSteinberg
+                    });
+                    collection.OptimizeTransparency();
+                }
+
+                using (var outStream = File.Create(tempPath))
+                {
+                    collection.Write(outStream, magickFmt);
+                }
+
+                if (!File.Exists(tempPath) || new FileInfo(tempPath).Length <= 0)
+                    return new LocalConversionResult(false, null, totalInputBytes, 0, "Error_ConversionFailure", "Generated animation file was empty.");
+
+                File.Move(tempPath, finalPath, overwrite: true);
+                var outputSize = new FileInfo(finalPath).Length;
+                progress?.Report((100, "Converter_Done"));
+                _logger.Info("ImageProcessor", $"Created animated {ext.ToUpperInvariant()} from {validPaths.Count} frame(s) ({ByteFormatter.FormatBytes(outputSize)})");
+                return new LocalConversionResult(true, finalPath, totalInputBytes, outputSize);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logger.Error("ImageProcessor", "CreateAnimationFromImagesAsync failed", ex);
+                return new LocalConversionResult(false, null, totalInputBytes, 0, "Error_ConversionFailure", ErrorClassifier.SanitizeTechnicalDetails(ex.Message));
+            }
+            finally
+            {
+                SafeDeleteTemp(tempPath);
+            }
+        }, cancellationToken);
+    }
+
+    public Task<ImageMetadataInspectionResult?> InspectImageMetadataAsync(
+        string filePath,
+        CancellationToken cancellationToken = default)
+    {
+        return Task.Run<ImageMetadataInspectionResult?>(() =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!IsAllowedLocalImagePath(filePath))
+                return null;
+
+            var fullPath = Path.GetFullPath(filePath.Trim());
+            if (!ValidateHeaderDimensions(fullPath, out _))
+                return null;
+
+            try
+            {
+                using var image = ReadImage(fullPath);
+                var entries = new List<ImageMetadataEntry>();
+
+                var exif = image.GetExifProfile();
+                if (exif is not null)
+                {
+                    foreach (var val in exif.Values)
+                    {
+                        var tagName = val.Tag.ToString();
+                        var rawVal = FormatExifValue(val.GetValue());
+                        if (string.IsNullOrWhiteSpace(rawVal))
+                            continue;
+
+                        var isSensitive = IsSensitiveImageTag(tagName);
+                        entries.Add(new ImageMetadataEntry("EXIF", tagName, rawVal, isSensitive));
+                    }
+                }
+
+                var iptc = image.GetIptcProfile();
+                if (iptc is not null)
+                {
+                    foreach (var val in iptc.Values)
+                    {
+                        var tagName = val.Tag.ToString();
+                        var text = val.Value?.Trim();
+                        if (string.IsNullOrWhiteSpace(text))
+                            continue;
+                        entries.Add(new ImageMetadataEntry("IPTC", tagName, text, IsSensitiveImageTag(tagName)));
+                    }
+                }
+
+                var xmp = image.GetXmpProfile();
+                if (xmp is not null)
+                {
+                    var xmpDoc = xmp.ToXDocument();
+                    var desc = xmpDoc?.Descendants()
+                        .Where(e => !e.HasElements && !string.IsNullOrWhiteSpace(e.Value))
+                        .Take(40);
+                    if (desc is not null)
+                    {
+                        foreach (var el in desc)
+                        {
+                            var name = el.Name.LocalName;
+                            var text = el.Value.Trim();
+                            if (text.Length > 200) text = text[..200] + "…";
+                            entries.Add(new ImageMetadataEntry("XMP", name, text, IsSensitiveImageTag(name)));
+                        }
+                    }
+                }
+
+                var hasSensitive = entries.Any(e => e.IsSensitive);
+                return new ImageMetadataInspectionResult(
+                    fullPath,
+                    entries,
+                    HasExif: exif is not null,
+                    HasIptc: iptc is not null,
+                    HasXmp: xmp is not null,
+                    HasSensitiveLocationOrCameraData: hasSensitive);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logger.Warn("ImageProcessor", $"InspectImageMetadataAsync failed for {Path.GetFileName(fullPath)}: {ex.Message}");
+                return null;
+            }
+        }, cancellationToken);
+    }
+
+    public Task<LocalConversionResult> StripImageMetadataAsync(
+        string inputFilePath,
+        string? outputDirectory = null,
+        bool overwriteOriginal = false,
+        DuplicateFilePolicy duplicatePolicy = DuplicateFilePolicy.AutoRename,
+        CancellationToken cancellationToken = default)
+    {
+        if (!IsAllowedLocalImagePath(inputFilePath))
+            return Task.FromResult(new LocalConversionResult(false, null, 0, 0, "Error_MediaUnavailable", "Input image file is missing or not a valid local path."));
+
+        var fullInput = Path.GetFullPath(inputFilePath.Trim());
+        var req = new LocalImageConvertRequest
+        {
+            InputFilePath = fullInput,
+            OutputDirectory = overwriteOriginal ? Path.GetDirectoryName(fullInput) : outputDirectory,
+            ExplicitOutputPath = overwriteOriginal ? fullInput : null,
+            TargetFormat = ImageFormat.Original,
+            Quality = 95,
+            StripMetadata = true,
+            DuplicatePolicy = overwriteOriginal ? DuplicateFilePolicy.Overwrite : duplicatePolicy
+        };
+
+        return ConvertImageAsync(req, progress: null, cancellationToken);
+    }
+
+    private static string FormatExifValue(object? val)
+    {
+        if (val is null) return string.Empty;
+        if (val is byte[] bytes)
+            return bytes.Length <= 16 ? BitConverter.ToString(bytes) : $"[{bytes.Length} bytes]";
+        if (val is Array arr)
+        {
+            var items = new List<string>(Math.Min(arr.Length, 8));
+            for (var i = 0; i < Math.Min(arr.Length, 8); i++)
+                items.Add(arr.GetValue(i)?.ToString() ?? string.Empty);
+            return string.Join(", ", items);
+        }
+
+        var str = val.ToString()?.Trim() ?? string.Empty;
+        return str.Length > 200 ? str[..200] + "…" : str;
+    }
+
+    private static bool IsSensitiveImageTag(string tagName)
+    {
+        var lower = tagName.ToLowerInvariant();
+        return lower.Contains("gps", StringComparison.Ordinal) ||
+               lower.Contains("latitude", StringComparison.Ordinal) ||
+               lower.Contains("longitude", StringComparison.Ordinal) ||
+               lower.Contains("altitude", StringComparison.Ordinal) ||
+               lower.Contains("serial", StringComparison.Ordinal) ||
+               lower is "make" or "model" or "lensmodel" or "lensmake" or "bodyserialnumber" or "cameraownername" or "artist" or "software" or "datetimeoriginal";
+    }
+
     private byte[] CompressToTargetSize(
         MagickImage source,
         MagickFormat format,

@@ -16,7 +16,7 @@ public static partial class ErrorClassifier
     [GeneratedRegex(@"([A-Za-z]):\\Users\\[^\\/\s]+", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
     private static partial Regex UserPathRegex();
 
-    [GeneratedRegex(@"(token|auth|cookie|key|password|secret|signature|sig)=[^&\s]+", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    [GeneratedRegex(@"(token|auth|cookie|key|password|secret|signature|sig|hdnts|policy|key-pair-id|expires|x-amz-signature|x-amz-credential|x-amz-security-token)=[^&\s""']+", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
     private static partial Regex SecretParamRegex();
 
     public static ClassifiedError Classify(string? rawError, Exception? exception = null)
@@ -61,7 +61,14 @@ public static partial class ErrorClassifier
         if (lower.Contains("is not a valid url") || lower.Contains("invalid url") || lower.Contains("malformed"))
             return new(DownloadErrorKind.InvalidUrl, "Error_InvalidUrl", sanitized);
 
-        if (lower.Contains("drm") || lower.Contains("protected by") || lower.Contains("widevine"))
+        if (lower.Contains("drm") ||
+            lower.Contains("protected by") ||
+            lower.Contains("widevine") ||
+            lower.Contains("fairplay") ||
+            lower.Contains("playready") ||
+            lower.Contains("sample-aes") ||
+            lower.Contains("streamingkeydelivery") ||
+            lower.Contains("edef8ba9-79d6-4ace-a3c8-27dcd51d21ed"))
             return new(DownloadErrorKind.PrivateOrProtected, "Error_DrmProtected", sanitized);
 
         if (lower.Contains("private video") ||
@@ -86,6 +93,10 @@ public static partial class ErrorClassifier
             lower.Contains("http error 403") ||
             lower.Contains("http error 451") ||
             lower.Contains("forbidden") ||
+            lower.Contains("token expired") ||
+            lower.Contains("signature expired") ||
+            lower.Contains("url signature expired") ||
+            lower.Contains("link has expired") ||
             lower.Contains("age-restricted") ||
             lower.Contains("blocked it in your country"))
             return new(DownloadErrorKind.AccessRestricted, "Error_AccessRestricted", sanitized);

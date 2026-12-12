@@ -46,26 +46,69 @@
                 </WrapPanel>
             </Grid>
 
-            <!-- Category Switcher: Video | Audio | Image (v2.1) -->
-            <Border Background="{DynamicResource ControlPressedBrush}" CornerRadius="8" Padding="4"
-                    HorizontalAlignment="Left" Margin="0,0,0,14">
-                <StackPanel Orientation="Horizontal">
-                    <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="ConverterCategory" Padding="14,6"
-                                 IsChecked="{Binding IsVideoCategory, Mode=OneWay}"
-                                 Command="{Binding SelectConverterCategoryCommand}" CommandParameter="Video"
-                                 IsEnabled="{Binding IsConverting, Converter={StaticResource InverseBool}}"
-                                 Content="{DynamicResource Category_Video}" />
-                    <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="ConverterCategory" Padding="14,6" Margin="4,0,0,0"
-                                 IsChecked="{Binding IsAudioCategory, Mode=OneWay}"
-                                 Command="{Binding SelectConverterCategoryCommand}" CommandParameter="Audio"
-                                 IsEnabled="{Binding IsConverting, Converter={StaticResource InverseBool}}"
-                                 Content="{DynamicResource Category_Audio}" />
-                    <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="ConverterCategory" Padding="14,6" Margin="4,0,0,0"
-                                 IsChecked="{Binding IsImageCategory, Mode=OneWay}"
-                                 Command="{Binding SelectConverterCategoryCommand}" CommandParameter="Image"
-                                 IsEnabled="{Binding IsConverting, Converter={StaticResource InverseBool}}"
-                                 Content="{DynamicResource Category_Image}" />
-                </StackPanel>
+            <!-- Category Switcher: Video | Audio | Image + Custom Profiles Bar (v2.3) -->
+            <DockPanel LastChildFill="False" Margin="0,0,0,14">
+                <Border DockPanel.Dock="Left" Background="{DynamicResource ControlPressedBrush}" CornerRadius="8" Padding="4"
+                        Margin="0,0,12,0" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal">
+                        <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="ConverterCategory" Padding="14,6"
+                                     IsChecked="{Binding IsVideoCategory, Mode=OneWay}"
+                                     Command="{Binding SelectConverterCategoryCommand}" CommandParameter="Video"
+                                     IsEnabled="{Binding IsConverting, Converter={StaticResource InverseBool}}"
+                                     Content="{DynamicResource Category_Video}" />
+                        <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="ConverterCategory" Padding="14,6" Margin="4,0,0,0"
+                                     IsChecked="{Binding IsAudioCategory, Mode=OneWay}"
+                                     Command="{Binding SelectConverterCategoryCommand}" CommandParameter="Audio"
+                                     IsEnabled="{Binding IsConverting, Converter={StaticResource InverseBool}}"
+                                     Content="{DynamicResource Category_Audio}" />
+                        <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="ConverterCategory" Padding="14,6" Margin="4,0,0,0"
+                                     IsChecked="{Binding IsImageCategory, Mode=OneWay}"
+                                     Command="{Binding SelectConverterCategoryCommand}" CommandParameter="Image"
+                                     IsEnabled="{Binding IsConverting, Converter={StaticResource InverseBool}}"
+                                     Content="{DynamicResource Category_Image}" />
+                    </StackPanel>
+                </Border>
+
+                <!-- Saved Profiles Quick Strip -->
+                <WrapPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <ComboBox Width="178" MinHeight="32" Margin="0,0,6,0"
+                              ItemsSource="{Binding SavedProfiles}"
+                              SelectedItem="{Binding SelectedProfile}"
+                              DisplayMemberPath="Name"
+                              Visibility="{Binding HasSavedProfiles, Converter={StaticResource BoolToVis}}"
+                              ToolTip="{DynamicResource Profile_SelectTooltip}"
+                              IsEnabled="{Binding IsConverting, Converter={StaticResource InverseBool}}" />
+                    <Button Style="{StaticResource SecondaryButton}" Padding="10,5" MinHeight="32"
+                            Command="{Binding ToggleProfileEditorCommand}"
+                            IsEnabled="{Binding IsConverting, Converter={StaticResource InverseBool}}"
+                            ToolTip="{DynamicResource Profile_ManageTooltip}">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE74E;" Style="{StaticResource GlyphIcon}" FontSize="12" Margin="0,0,6,0" />
+                            <TextBlock Text="{DynamicResource Profile_Button}" FontSize="12" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                </WrapPanel>
+            </DockPanel>
+
+            <!-- Collapsible Inline Custom Profile Editor (v2.3) -->
+            <Border Style="{StaticResource SurfacePanel}" Padding="14,12" Margin="0,0,0,14"
+                    Visibility="{Binding IsProfileEditorOpen, Converter={StaticResource BoolToVis}}">
+                <WrapPanel VerticalAlignment="Center">
+                    <TextBox Width="220" MinHeight="32" Padding="10,4" Margin="0,0,8,4"
+                             Text="{Binding ProfileNameInput, UpdateSourceTrigger=PropertyChanged}"
+                             Tag="{DynamicResource Profile_NamePlaceholder}" />
+                    <Button Style="{StaticResource PrimaryButton}" Padding="12,5" MinHeight="32" Margin="0,0,6,4"
+                            Command="{Binding SaveNewProfileCommand}"
+                            Content="{DynamicResource Profile_SaveNew}" />
+                    <Button Style="{StaticResource SecondaryButton}" Padding="10,5" MinHeight="32" Margin="0,0,6,4"
+                            Visibility="{Binding HasSelectedProfile, Converter={StaticResource BoolToVis}}"
+                            Command="{Binding UpdateSelectedProfileCommand}"
+                            Content="{DynamicResource Profile_UpdateSelected}" />
+                    <Button Style="{StaticResource DangerGhostButton}" Padding="10,5" MinHeight="32" Margin="0,0,0,4"
+                            Visibility="{Binding HasSelectedProfile, Converter={StaticResource BoolToVis}}"
+                            Command="{Binding DeleteSelectedProfileCommand}"
+                            Content="{DynamicResource Action_Delete}" />
+                </WrapPanel>
             </Border>
 
             <!-- Sleek Local Drop Zone Card -->
@@ -109,6 +152,74 @@
                         <StackPanel Margin="0,0,14,6" Width="280">
                             <TextBlock Text="{DynamicResource Converter_PresetLabel}" Style="{StaticResource CaptionText}" Margin="0,0,0,5" />
                             <ComboBox ItemsSource="{Binding Presets}" SelectedItem="{Binding SelectedPreset}"
+                                      IsEnabled="{Binding IsConverting, Converter={StaticResource InverseBool}}">
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding Converter={StaticResource EnumLabel}}" />
+                                    </DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
+                        </StackPanel>
+
+                        <!-- Custom Video Universal Free Conversion Controls (v2.3) -->
+                        <StackPanel Margin="0,0,12,6" Width="118"
+                                    Visibility="{Binding IsCustomVideoSelected, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="{DynamicResource Converter_OutputFormat}" Style="{StaticResource CaptionText}" Margin="0,0,0,5" />
+                            <ComboBox ItemsSource="{Binding CustomVideoFormats}" SelectedItem="{Binding SelectedCustomVideoFormat}"
+                                      IsEnabled="{Binding IsConverting, Converter={StaticResource InverseBool}}">
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding Converter={StaticResource EnumLabel}}" />
+                                    </DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
+                        </StackPanel>
+
+                        <StackPanel Margin="0,0,12,6" Width="126"
+                                    Visibility="{Binding ShowCustomVideoCodecControls, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="{DynamicResource Preview_Codec}" Style="{StaticResource CaptionText}" Margin="0,0,0,5" />
+                            <ComboBox ItemsSource="{Binding CustomVideoCodecs}" SelectedItem="{Binding SelectedCustomVideoCodec}"
+                                      IsEnabled="{Binding IsConverting, Converter={StaticResource InverseBool}}">
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding Converter={StaticResource EnumLabel}}" />
+                                    </DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
+                        </StackPanel>
+
+                        <StackPanel Margin="0,0,14,6" Width="188" VerticalAlignment="Center"
+                                    Visibility="{Binding ShowCustomVideoCrfControl, Converter={StaticResource BoolToVis}}">
+                            <Grid Margin="0,0,0,4">
+                                <TextBlock Text="{DynamicResource Converter_QualityCrf}" Style="{StaticResource CaptionText}" />
+                                <TextBlock HorizontalAlignment="Right" FontSize="11" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource AccentBrush}" Text="{Binding CustomVideoQualityLabel}" />
+                            </Grid>
+                            <Slider Minimum="14" Maximum="38" IsSnapToTickEnabled="True" TickFrequency="1"
+                                    Value="{Binding CustomVideoCrf, Mode=TwoWay}"
+                                    IsEnabled="{Binding IsConverting, Converter={StaticResource InverseBool}}" />
+                        </StackPanel>
+
+                        <StackPanel Margin="0,0,12,6" Width="146"
+                                    Visibility="{Binding IsCustomVideoSelected, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="{DynamicResource Converter_TargetResolution}" Style="{StaticResource CaptionText}" Margin="0,0,0,5" />
+                            <ComboBox ItemsSource="{Binding CustomVideoResolutionOptions}" SelectedValue="{Binding SelectedCustomVideoResolutionKey}"
+                                      SelectedValuePath="Value" DisplayMemberPath="Label"
+                                      IsEnabled="{Binding IsConverting, Converter={StaticResource InverseBool}}" />
+                        </StackPanel>
+
+                        <StackPanel Margin="0,0,12,6" Width="118"
+                                    Visibility="{Binding IsCustomVideoSelected, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="{DynamicResource Converter_TargetFps}" Style="{StaticResource CaptionText}" Margin="0,0,0,5" />
+                            <ComboBox ItemsSource="{Binding CustomVideoFpsOptions}" SelectedValue="{Binding SelectedCustomVideoFpsKey}"
+                                      SelectedValuePath="Value" DisplayMemberPath="Label"
+                                      IsEnabled="{Binding IsConverting, Converter={StaticResource InverseBool}}" />
+                        </StackPanel>
+
+                        <StackPanel Margin="0,0,12,6" Width="138"
+                                    Visibility="{Binding ShowCustomVideoAudioControls, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="{DynamicResource Converter_AudioCodec}" Style="{StaticResource CaptionText}" Margin="0,0,0,5" />
+                            <ComboBox ItemsSource="{Binding CustomVideoAudioCodecs}" SelectedItem="{Binding SelectedCustomVideoAudioCodec}"
                                       IsEnabled="{Binding IsConverting, Converter={StaticResource InverseBool}}">
                                 <ComboBox.ItemTemplate>
                                     <DataTemplate>
@@ -427,6 +538,19 @@
                                TextWrapping="Wrap"
                                Visibility="{Binding IsConcatSelected, Converter={StaticResource BoolToVis}}" />
 
+                    <!-- Estimated Output Size Badge (v2.3) -->
+                    <Border Margin="0,6,0,2" Padding="10,6" CornerRadius="6" HorizontalAlignment="Left"
+                            Background="{DynamicResource AccentSubtleBrush}"
+                            BorderBrush="{DynamicResource AccentSubtleBorderBrush}" BorderThickness="1"
+                            Visibility="{Binding EstimatedOutputSizeText, Converter={StaticResource StringToVis}}">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE946;" Style="{StaticResource GlyphIcon}" FontSize="11.5"
+                                       Foreground="{DynamicResource AccentBrush}" Margin="0,0,7,0" />
+                            <TextBlock Text="{Binding EstimatedOutputSizeText}" FontSize="12" FontWeight="Medium"
+                                       Foreground="{DynamicResource TextPrimaryBrush}" />
+                        </StackPanel>
+                    </Border>
+
                     <!-- Output Folder Row with Recent & Favorites Quick Menu -->
                     <WrapPanel Margin="0,8,0,0" VerticalAlignment="Center">
                         <CheckBox IsChecked="{Binding SaveInSourceFolder}"
@@ -676,6 +800,9 @@
                             </Border.Style>
                             <Border.ContextMenu>
                                 <ContextMenu>
+                                    <MenuItem Header="{DynamicResource Viewer_OpenQuickPreview}" InputGestureText="Space"
+                                              Command="{Binding PlacementTarget.Tag.ViewItemInViewerCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                              CommandParameter="{Binding}" />
                                     <MenuItem Header="{DynamicResource Converter_TrimPreviewToggle}"
                                               Command="{Binding PlacementTarget.Tag.OpenItemPreviewCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
                                               CommandParameter="{Binding}" />
@@ -760,6 +887,14 @@
                                             IsEnabled="{Binding DataContext.IsConverting, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource InverseBool}}"
                                             ToolTip="{DynamicResource Converter_MoveDown}">
                                         <TextBlock Text="&#xE74B;" Style="{StaticResource GlyphIcon}" FontSize="11" />
+                                    </Button>
+
+                                    <!-- Quick Native Media Viewer Button (v2.3) -->
+                                    <Button Style="{StaticResource GhostButton}"
+                                            Command="{Binding DataContext.ViewItemInViewerCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                            CommandParameter="{Binding}"
+                                            ToolTip="{DynamicResource Viewer_OpenQuickPreview}">
+                                        <TextBlock Text="&#xE7B3;" Style="{StaticResource GlyphIcon}" FontSize="13" />
                                     </Button>
 
                                     <!-- Preview / Trim Quick Button (Video/Audio only) -->

@@ -111,15 +111,18 @@ public sealed partial class ConverterViewModel : ObservableObject
     private readonly ILocalImageProcessingService _imageService;
     private readonly IAudioWaveformService _waveformService;
     private readonly IHistoryRepository _historyRepo;
+    private readonly IProfileService _profileService;
     private readonly ISettingsService _settingsService;
     private readonly ShellService _shell;
     private readonly NotificationService _notifications;
     private CancellationTokenSource? _cts;
     private CancellationTokenSource? _waveformCts;
     private Task? _activeBatchTask;
+    private bool _suppressProfileApply;
 
     private static readonly IReadOnlyList<LocalConversionPreset> VideoPresets =
     [
+        LocalConversionPreset.CustomVideo,
         LocalConversionPreset.CompressDiscord10Mb,
         LocalConversionPreset.CompressWhatsApp25Mb,
         LocalConversionPreset.CompressCustomTargetMb,
@@ -145,6 +148,7 @@ public sealed partial class ConverterViewModel : ObservableObject
 
     public event EventHandler? ConversionProgressChanged;
     public event EventHandler<string>? InspectMediaRequested;
+    public event EventHandler<(IReadOnlyList<string> Paths, int StartIndex)>? OpenMediaViewerRequested;
     public event EventHandler<(string Message, bool IsError)>? TransientNoticeRequested;
     public event EventHandler<string?>? PreviewSourceChanged;
     public event EventHandler? ReleasePreviewMediaRequested;
@@ -157,8 +161,14 @@ public sealed partial class ConverterViewModel : ObservableObject
     public ObservableCollection<FilterOption> AudioChannelOptions { get; } = [];
     public ObservableCollection<FilterOption> AudioVbrOptions { get; } = [];
     public ObservableCollection<FilterOption> LoudnessTargetOptions { get; } = [];
+    public ObservableCollection<FilterOption> CustomVideoResolutionOptions { get; } = [];
+    public ObservableCollection<FilterOption> CustomVideoFpsOptions { get; } = [];
+    public ObservableCollection<MediaProfile> SavedProfiles { get; } = [];
 
     public IReadOnlyList<LocalConversionPreset> Presets => SelectedConverterCategory == MediaCategory.Audio ? AudioPresets : VideoPresets;
+    public IReadOnlyList<CustomVideoOutputFormat> CustomVideoFormats { get; } = Enum.GetValues<CustomVideoOutputFormat>();
+    public IReadOnlyList<VideoCodecPreference> CustomVideoCodecs { get; } = Enum.GetValues<VideoCodecPreference>();
+    public IReadOnlyList<CustomVideoAudioCodec> CustomVideoAudioCodecs { get; } = Enum.GetValues<CustomVideoAudioCodec>();
     public IReadOnlyList<AudioFormat> AudioFormats { get; } = Enum.GetValues<AudioFormat>();
     public IReadOnlyList<AudioBitrate> AudioBitrates { get; } = Enum.GetValues<AudioBitrate>();
     public IReadOnlyList<int> ResizeHeights { get; } = [1080, 720, 480];
@@ -185,7 +195,19 @@ public sealed partial class ConverterViewModel : ObservableObject
     [ObservableProperty] private string _imageResizePercentText = "50";
     [ObservableProperty] private bool _imageResizeDoNotUpscale = true;
 
-    [ObservableProperty] private LocalConversionPreset _selectedPreset = LocalConversionPreset.CompressDiscord10Mb;
+    [ObservableProperty] private LocalConversionPreset _selectedPreset = LocalConversionPreset.CustomVideo;
+    // v2.3 Universal Custom Video controls
+    [ObservableProperty] private CustomVideoOutputFormat _selectedCustomVideoFormat = CustomVideoOutputFormat.Mp4;
+    [ObservableProperty] private VideoCodecPreference _selectedCustomVideoCodec = VideoCodecPreference.Auto;
+    [ObservableProperty] private int _customVideoCrf = 22;
+    [ObservableProperty] private string _selectedCustomVideoResolutionKey = "0";
+    [ObservableProperty] private string _selectedCustomVideoFpsKey = "0";
+    [ObservableProperty] private CustomVideoAudioCodec _selectedCustomVideoAudioCodec = CustomVideoAudioCodec.Auto;
+    [ObservableProperty] private string _estimatedOutputSizeText = string.Empty;
+    // v2.3 Custom Profiles
+    [ObservableProperty] private MediaProfile? _selectedProfile;
+    [ObservableProperty] private bool _isProfileEditorOpen;
+    [ObservableProperty] private string _profileNameInput = string.Empty;
     [ObservableProperty] private string _customTargetMbText = "10";
     [ObservableProperty] private AudioFormat _selectedAudioFormat = AudioFormat.Mp3;
     [ObservableProperty] private AudioBitrate _selectedAudioBitrate = AudioBitrate.Kbps320;
@@ -244,6 +266,27 @@ public sealed partial class ConverterViewModel : ObservableObject
     public bool ShowImageResizeHeight => IsImageResizeOp && SelectedImageResizeMode is ImageResizeMode.FitWithin or ImageResizeMode.ExactHeight;
     public bool ShowImageResizePercent => IsImageResizeOp && SelectedImageResizeMode == ImageResizeMode.Percentage;
 
+    public bool IsCustomVideoSelected => IsVideoOrAudioCategory && SelectedPreset == LocalConversionPreset.CustomVideo;
+    public bool ShowCustomVideoCodecControls => IsCustomVideoSelected && SelectedCustomVideoFormat is not (CustomVideoOutputFormat.Gif or CustomVideoOutputFormat.Wmv);
+    public bool ShowCustomVideoCrfControl => IsCustomVideoSelected && SelectedCustomVideoFormat != CustomVideoOutputFormat.Gif;
+    public bool ShowCustomVideoAudioControls => IsCustomVideoSelected && SelectedCustomVideoFormat != CustomVideoOutputFormat.Gif;
+    public string CustomVideoQualityLabel
+    {
+        get
+        {
+            var loc = LocalizationService.Instance;
+            var tier = CustomVideoCrf switch
+            {
+                <= 17 => loc["Converter_QualityMax"],
+                <= 22 => loc["Converter_QualityHigh"],
+                <= 27 => loc["Converter_QualityBalanced"],
+                _ => loc["Converter_QualityCompact"]
+            };
+            return $"CRF {CustomVideoCrf} ({tier})";
+        }
+    }
+    public bool HasSelectedProfile => SelectedProfile is not null && !SelectedProfile.IsBuiltIn;
+    public bool HasSavedProfiles => SavedProfiles.Count > 0;
     public bool IsCustomSizeSelected => IsVideoOrAudioCategory && SelectedPreset == LocalConversionPreset.CompressCustomTargetMb;
     public bool IsExtractAudioSelected => IsVideoOrAudioCategory && SelectedPreset == LocalConversionPreset.ExtractAudio;
     public bool IsNormalizeLufsSelected => IsVideoOrAudioCategory && SelectedPreset == LocalConversionPreset.NormalizeAudioLufs;
@@ -284,6 +327,7 @@ public sealed partial class ConverterViewModel : ObservableObject
         ILocalImageProcessingService imageService,
         IAudioWaveformService waveformService,
         IHistoryRepository historyRepo,
+        IProfileService profileService,
         ISettingsService settingsService,
         ShellService shell,
         NotificationService notifications)
@@ -292,6 +336,7 @@ public sealed partial class ConverterViewModel : ObservableObject
         _imageService = imageService;
         _waveformService = waveformService;
         _historyRepo = historyRepo;
+        _profileService = profileService;
         _settingsService = settingsService;
         _shell = shell;
         _notifications = notifications;
@@ -306,7 +351,10 @@ public sealed partial class ConverterViewModel : ObservableObject
             : "off";
         SelectedLoudnessTargetKey = ((int)Math.Round(LocalMediaConverterService.NormalizeLoudnessTargetLufs(settingsService.Current.DefaultLoudnessTargetLufs))).ToString(CultureInfo.InvariantCulture);
         RebuildAudioOptionLabels();
+        RebuildCustomVideoOptionLabels();
         SyncFolderShortcuts(settingsService.Current);
+
+        _profileService.ProfilesChanged += (_, _) => _ = RefreshProfilesAsync();
 
         settingsService.SettingsChanged += (_, s) =>
         {
@@ -321,11 +369,264 @@ public sealed partial class ConverterViewModel : ObservableObject
         LocalizationService.Instance.LanguageChanged += (_, _) =>
         {
             RebuildAudioOptionLabels();
+            RebuildCustomVideoOptionLabels();
             NotifyQueueMetricsChanged();
             ValidateTrimInputs();
             UpdateAudioLosslessWarning();
+            UpdateEstimatedOutputSize();
             OnPropertyChanged(nameof(Presets));
+            OnPropertyChanged(nameof(CustomVideoQualityLabel));
         };
+    }
+
+    private void RebuildCustomVideoOptionLabels()
+    {
+        var loc = LocalizationService.Instance;
+        var curRes = SelectedCustomVideoResolutionKey;
+        var curFps = SelectedCustomVideoFpsKey;
+
+        CustomVideoResolutionOptions.Clear();
+        CustomVideoResolutionOptions.Add(new("0", loc["Converter_KeepOriginal"]));
+        CustomVideoResolutionOptions.Add(new("2160", "2160p (4K)"));
+        CustomVideoResolutionOptions.Add(new("1440", "1440p (2K)"));
+        CustomVideoResolutionOptions.Add(new("1080", "1080p (Full HD)"));
+        CustomVideoResolutionOptions.Add(new("720", "720p (HD)"));
+        CustomVideoResolutionOptions.Add(new("480", "480p (SD)"));
+        CustomVideoResolutionOptions.Add(new("360", "360p"));
+
+        CustomVideoFpsOptions.Clear();
+        CustomVideoFpsOptions.Add(new("0", loc["Converter_KeepOriginal"]));
+        CustomVideoFpsOptions.Add(new("24", "24 fps"));
+        CustomVideoFpsOptions.Add(new("30", "30 fps"));
+        CustomVideoFpsOptions.Add(new("60", "60 fps"));
+
+        SelectedCustomVideoResolutionKey = string.IsNullOrWhiteSpace(curRes) ? "0" : curRes;
+        SelectedCustomVideoFpsKey = string.IsNullOrWhiteSpace(curFps) ? "0" : curFps;
+    }
+
+    public async Task RefreshProfilesAsync()
+    {
+        try
+        {
+            var profiles = await _profileService.GetProfilesAsync(MediaProfileScope.Converter);
+            var disp = Application.Current?.Dispatcher;
+            void Apply()
+            {
+                var prevId = SelectedProfile?.Id;
+                _suppressProfileApply = true;
+                try
+                {
+                    SavedProfiles.Clear();
+                    foreach (var p in profiles)
+                        SavedProfiles.Add(p);
+                    SelectedProfile = prevId is not null ? SavedProfiles.FirstOrDefault(p => p.Id == prevId) : null;
+                    OnPropertyChanged(nameof(HasSavedProfiles));
+                    OnPropertyChanged(nameof(HasSelectedProfile));
+                }
+                finally
+                {
+                    _suppressProfileApply = false;
+                }
+            }
+            if (disp is null || disp.CheckAccess()) Apply();
+            else await disp.InvokeAsync(Apply);
+        }
+        catch
+        {
+            // Non-fatal profile load error
+        }
+    }
+
+    partial void OnSelectedProfileChanged(MediaProfile? value)
+    {
+        OnPropertyChanged(nameof(HasSelectedProfile));
+        if (_suppressProfileApply || value is null)
+            return;
+
+        ApplyProfile(value);
+    }
+
+    private void ApplyProfile(MediaProfile profile)
+    {
+        var cfg = ProfileService.DeserializeConfig<ConverterProfileConfig>(profile.ConfigJson);
+        if (cfg is null)
+            return;
+
+        SelectedConverterCategory = cfg.Category == MediaCategory.Auto ? MediaCategory.Video : cfg.Category;
+        if (SelectedConverterCategory != MediaCategory.Image)
+            SelectedPreset = cfg.Preset;
+
+        SelectedCustomVideoFormat = cfg.CustomVideoFormat;
+        SelectedCustomVideoCodec = cfg.CustomVideoCodec;
+        CustomVideoCrf = Math.Clamp(cfg.CustomVideoCrf, 14, 38);
+        SelectedCustomVideoResolutionKey = cfg.CustomVideoMaxHeight.ToString(CultureInfo.InvariantCulture);
+        SelectedCustomVideoFpsKey = cfg.CustomVideoFps > 0 ? ((int)Math.Round(cfg.CustomVideoFps)).ToString(CultureInfo.InvariantCulture) : "0";
+        SelectedCustomVideoAudioCodec = cfg.CustomVideoAudioCodec;
+        CustomTargetMbText = cfg.CustomTargetSizeMb.ToString("0.#", CultureInfo.InvariantCulture);
+        SelectedResizeHeight = cfg.ResizeHeight is 480 or 720 or 1080 ? cfg.ResizeHeight : 1080;
+        SelectedAudioFormat = cfg.AudioFormat;
+        SelectedAudioBitrate = cfg.AudioBitrate;
+        PreserveOriginalAudioQuality = cfg.PreserveOriginalAudioQuality;
+        SelectedAudioSampleRateKey = cfg.AudioSampleRate.ToString(CultureInfo.InvariantCulture);
+        SelectedAudioChannelsKey = cfg.AudioChannels.ToString(CultureInfo.InvariantCulture);
+        SelectedAudioVbrKey = string.IsNullOrWhiteSpace(cfg.AudioVbrKey) ? "off" : cfg.AudioVbrKey;
+        SelectedLoudnessTargetKey = ((int)Math.Round(LocalMediaConverterService.NormalizeLoudnessTargetLufs(cfg.LoudnessTargetLufs))).ToString(CultureInfo.InvariantCulture);
+        AnimatedFpsText = Math.Clamp(cfg.AnimatedFps, 5, 30).ToString(CultureInfo.InvariantCulture);
+        AnimatedMaxWidthText = Math.Clamp(cfg.AnimatedMaxWidth, 160, 1280).ToString(CultureInfo.InvariantCulture);
+        SelectedImageOperation = cfg.ImageOperation;
+        SelectedImageConvertFormat = cfg.ImageFormat == ImageFormat.Original ? ImageFormat.WebP : cfg.ImageFormat;
+        SelectedImageCompressFormat = cfg.ImageFormat;
+        SelectedImageResizeFormat = cfg.ImageFormat;
+        ImageQuality = Math.Clamp(cfg.ImageQuality, 1, 100);
+        ImageCompressQuality = Math.Clamp(cfg.ImageQuality, 10, 95);
+        UseImageTargetSizeKb = cfg.UseImageTargetSizeKb;
+        ImageTargetSizeKbText = Math.Max(10, cfg.ImageTargetSizeKb).ToString(CultureInfo.InvariantCulture);
+        StripImageMetadata = cfg.StripImageMetadata;
+        SelectedImageResizeMode = cfg.ImageResizeMode;
+        if (cfg.ImageResizeWidth is > 0) ImageResizeWidthText = cfg.ImageResizeWidth.Value.ToString(CultureInfo.InvariantCulture);
+        if (cfg.ImageResizeHeight is > 0) ImageResizeHeightText = cfg.ImageResizeHeight.Value.ToString(CultureInfo.InvariantCulture);
+        ImageResizePercentText = Math.Clamp(cfg.ImageResizePercent, 1, 400).ToString("0.#", CultureInfo.InvariantCulture);
+        ImageResizeDoNotUpscale = cfg.ImageResizeDoNotUpscale;
+        SaveInSourceFolder = cfg.SaveInSourceFolder;
+        if (!string.IsNullOrWhiteSpace(cfg.CustomOutputDirectory))
+            CustomOutputDirectory = cfg.CustomOutputDirectory;
+
+        ProfileNameInput = profile.Name;
+        UpdateEstimatedOutputSize();
+        TransientNoticeRequested?.Invoke(this, (LocalizationService.Instance.Format("Profile_AppliedNotice", profile.Name), false));
+    }
+
+    private ConverterProfileConfig CaptureCurrentProfileConfig()
+    {
+        _ = double.TryParse(CustomTargetMbText.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out var targetMb);
+        _ = int.TryParse(SelectedCustomVideoResolutionKey, NumberStyles.Integer, CultureInfo.InvariantCulture, out var maxH);
+        _ = double.TryParse(SelectedCustomVideoFpsKey, NumberStyles.Float, CultureInfo.InvariantCulture, out var fps);
+        _ = int.TryParse(SelectedAudioSampleRateKey, NumberStyles.Integer, CultureInfo.InvariantCulture, out var sr);
+        _ = int.TryParse(SelectedAudioChannelsKey, NumberStyles.Integer, CultureInfo.InvariantCulture, out var ch);
+        _ = double.TryParse(SelectedLoudnessTargetKey, NumberStyles.Float, CultureInfo.InvariantCulture, out var lufs);
+        _ = long.TryParse(ImageTargetSizeKbText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var targetKb);
+        _ = int.TryParse(ImageResizeWidthText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var imgW);
+        _ = int.TryParse(ImageResizeHeightText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var imgH);
+        _ = double.TryParse(ImageResizePercentText.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out var imgPct);
+
+        return new ConverterProfileConfig
+        {
+            Category = SelectedConverterCategory,
+            Preset = SelectedPreset,
+            CustomVideoFormat = SelectedCustomVideoFormat,
+            CustomVideoCodec = SelectedCustomVideoCodec,
+            CustomVideoCrf = CustomVideoCrf,
+            CustomVideoMaxHeight = maxH,
+            CustomVideoFps = fps,
+            CustomVideoAudioCodec = SelectedCustomVideoAudioCodec,
+            CustomTargetSizeMb = targetMb > 0 ? targetMb : 10.0,
+            ResizeHeight = SelectedResizeHeight,
+            AudioFormat = SelectedAudioFormat,
+            AudioBitrate = SelectedAudioBitrate,
+            PreserveOriginalAudioQuality = PreserveOriginalAudioQuality,
+            AudioSampleRate = sr,
+            AudioChannels = ch,
+            AudioVbrKey = SelectedAudioVbrKey,
+            LoudnessTargetLufs = LocalMediaConverterService.NormalizeLoudnessTargetLufs(lufs == 0 ? -14.0 : lufs),
+            AnimatedFps = AnimatedFps,
+            AnimatedMaxWidth = AnimatedMaxWidth,
+            ImageOperation = SelectedImageOperation,
+            ImageFormat = SelectedImageOperation switch
+            {
+                ImageConversionOperation.Compress => SelectedImageCompressFormat,
+                ImageConversionOperation.Resize => SelectedImageResizeFormat,
+                _ => SelectedImageConvertFormat
+            },
+            ImageQuality = SelectedImageOperation == ImageConversionOperation.Compress ? ImageCompressQuality : ImageQuality,
+            UseImageTargetSizeKb = UseImageTargetSizeKb,
+            ImageTargetSizeKb = targetKb > 0 ? targetKb : 500,
+            StripImageMetadata = StripImageMetadata,
+            ImageResizeMode = SelectedImageResizeMode,
+            ImageResizeWidth = imgW > 0 ? imgW : null,
+            ImageResizeHeight = imgH > 0 ? imgH : null,
+            ImageResizePercent = imgPct > 0 ? imgPct : 50,
+            ImageResizeDoNotUpscale = ImageResizeDoNotUpscale,
+            SaveInSourceFolder = SaveInSourceFolder,
+            CustomOutputDirectory = SaveInSourceFolder ? null : CustomOutputDirectory
+        };
+    }
+
+    [RelayCommand]
+    private void ToggleProfileEditor()
+    {
+        IsProfileEditorOpen = !IsProfileEditorOpen;
+        if (IsProfileEditorOpen && string.IsNullOrWhiteSpace(ProfileNameInput) && SelectedProfile is not null)
+            ProfileNameInput = SelectedProfile.Name;
+    }
+
+    [RelayCommand]
+    private async Task SaveNewProfileAsync()
+    {
+        var name = ProfileNameInput?.Trim() ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(name))
+            return;
+
+        var profile = new MediaProfile
+        {
+            Name = name,
+            Scope = MediaProfileScope.Converter,
+            MediaCategory = SelectedConverterCategory,
+            ConfigJson = ProfileService.SerializeConfig(CaptureCurrentProfileConfig()),
+            IsBuiltIn = false
+        };
+
+        var saved = await _profileService.SaveProfileAsync(profile);
+        await RefreshProfilesAsync();
+        _suppressProfileApply = true;
+        try { SelectedProfile = SavedProfiles.FirstOrDefault(p => p.Id == saved.Id); }
+        finally { _suppressProfileApply = false; }
+        IsProfileEditorOpen = false;
+        ProfileNameInput = string.Empty;
+        TransientNoticeRequested?.Invoke(this, (LocalizationService.Instance.Format("Profile_SavedNotice", saved.Name), false));
+    }
+
+    [RelayCommand]
+    private async Task UpdateSelectedProfileAsync()
+    {
+        if (SelectedProfile is null || SelectedProfile.IsBuiltIn)
+            return;
+
+        var updatedName = string.IsNullOrWhiteSpace(ProfileNameInput) ? SelectedProfile.Name : ProfileNameInput.Trim();
+        var updated = new MediaProfile
+        {
+            Id = SelectedProfile.Id,
+            Name = updatedName,
+            Scope = MediaProfileScope.Converter,
+            MediaCategory = SelectedConverterCategory,
+            ConfigJson = ProfileService.SerializeConfig(CaptureCurrentProfileConfig()),
+            IsBuiltIn = false,
+            CreatedAtUtc = SelectedProfile.CreatedAtUtc
+        };
+
+        var saved = await _profileService.SaveProfileAsync(updated);
+        await RefreshProfilesAsync();
+        _suppressProfileApply = true;
+        try { SelectedProfile = SavedProfiles.FirstOrDefault(p => p.Id == saved.Id); }
+        finally { _suppressProfileApply = false; }
+        IsProfileEditorOpen = false;
+        TransientNoticeRequested?.Invoke(this, (LocalizationService.Instance.Format("Profile_SavedNotice", saved.Name), false));
+    }
+
+    [RelayCommand]
+    private async Task DeleteSelectedProfileAsync()
+    {
+        if (SelectedProfile is null || SelectedProfile.IsBuiltIn)
+            return;
+
+        var name = SelectedProfile.Name;
+        if (await _profileService.DeleteProfileAsync(SelectedProfile.Id))
+        {
+            SelectedProfile = null;
+            ProfileNameInput = string.Empty;
+            IsProfileEditorOpen = false;
+            await RefreshProfilesAsync();
+            TransientNoticeRequested?.Invoke(this, (LocalizationService.Instance.Format("Profile_DeletedNotice", name), false));
+        }
     }
 
     private void RebuildAudioOptionLabels()
@@ -394,6 +695,7 @@ public sealed partial class ConverterViewModel : ObservableObject
         OnPropertyChanged(nameof(PendingCount));
         OnPropertyChanged(nameof(CanStartConvert));
         OnPropertyChanged(nameof(ConvertButtonText));
+        UpdateEstimatedOutputSize();
     }
 
     partial void OnIsConvertingChanged(bool value)
@@ -421,6 +723,7 @@ public sealed partial class ConverterViewModel : ObservableObject
         OnPropertyChanged(nameof(PreviewPositionText));
         OnPropertyChanged(nameof(PreviewDurationText));
         UpdateAudioLosslessWarning();
+        UpdateEstimatedOutputSize();
 
         if (IsTrimPreviewOpen)
         {
@@ -524,6 +827,10 @@ public sealed partial class ConverterViewModel : ObservableObject
 
     partial void OnSelectedPresetChanged(LocalConversionPreset value)
     {
+        OnPropertyChanged(nameof(IsCustomVideoSelected));
+        OnPropertyChanged(nameof(ShowCustomVideoCodecControls));
+        OnPropertyChanged(nameof(ShowCustomVideoCrfControl));
+        OnPropertyChanged(nameof(ShowCustomVideoAudioControls));
         OnPropertyChanged(nameof(IsCustomSizeSelected));
         OnPropertyChanged(nameof(IsExtractAudioSelected));
         OnPropertyChanged(nameof(IsNormalizeLufsSelected));
@@ -546,6 +853,47 @@ public sealed partial class ConverterViewModel : ObservableObject
         LastConcatSummaryText = string.Empty;
         LastConcatErrorMessage = null;
         UpdateAudioLosslessWarning();
+        UpdateEstimatedOutputSize();
+        ResetCompletedItemsForReconversion();
+    }
+
+    partial void OnSelectedCustomVideoFormatChanged(CustomVideoOutputFormat value)
+    {
+        OnPropertyChanged(nameof(ShowCustomVideoCodecControls));
+        OnPropertyChanged(nameof(ShowCustomVideoCrfControl));
+        OnPropertyChanged(nameof(ShowCustomVideoAudioControls));
+        UpdateEstimatedOutputSize();
+        ResetCompletedItemsForReconversion();
+    }
+
+    partial void OnSelectedCustomVideoCodecChanged(VideoCodecPreference value)
+    {
+        UpdateEstimatedOutputSize();
+        ResetCompletedItemsForReconversion();
+    }
+
+    partial void OnCustomVideoCrfChanged(int value)
+    {
+        OnPropertyChanged(nameof(CustomVideoQualityLabel));
+        UpdateEstimatedOutputSize();
+        ResetCompletedItemsForReconversion();
+    }
+
+    partial void OnSelectedCustomVideoResolutionKeyChanged(string value)
+    {
+        UpdateEstimatedOutputSize();
+        ResetCompletedItemsForReconversion();
+    }
+
+    partial void OnSelectedCustomVideoFpsKeyChanged(string value)
+    {
+        UpdateEstimatedOutputSize();
+        ResetCompletedItemsForReconversion();
+    }
+
+    partial void OnSelectedCustomVideoAudioCodecChanged(CustomVideoAudioCodec value)
+    {
+        UpdateEstimatedOutputSize();
         ResetCompletedItemsForReconversion();
     }
 
@@ -600,20 +948,160 @@ public sealed partial class ConverterViewModel : ObservableObject
             AudioLosslessFromLossyWarningText = string.Empty;
         }
     }
-    partial void OnSelectedAudioBitrateChanged(AudioBitrate value) => ResetCompletedItemsForReconversion();
-    partial void OnSelectedResizeHeightChanged(int value) => ResetCompletedItemsForReconversion();
-    partial void OnCustomTargetMbTextChanged(string value) => ResetCompletedItemsForReconversion();
+    partial void OnSelectedAudioBitrateChanged(AudioBitrate value) { UpdateEstimatedOutputSize(); ResetCompletedItemsForReconversion(); }
+    partial void OnSelectedResizeHeightChanged(int value) { UpdateEstimatedOutputSize(); ResetCompletedItemsForReconversion(); }
+    partial void OnCustomTargetMbTextChanged(string value) { UpdateEstimatedOutputSize(); ResetCompletedItemsForReconversion(); }
 
     partial void OnAnimatedFpsTextChanged(string value)
     {
         if (int.TryParse(value?.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) && parsed > 0)
             AnimatedFps = Math.Clamp(parsed, 5, 30);
+        UpdateEstimatedOutputSize();
     }
 
     partial void OnAnimatedMaxWidthTextChanged(string value)
     {
         if (int.TryParse(value?.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) && parsed > 0)
             AnimatedMaxWidth = Math.Clamp(parsed, 160, 1280);
+        UpdateEstimatedOutputSize();
+    }
+
+    private void UpdateEstimatedOutputSize()
+    {
+        if (!HasItems)
+        {
+            EstimatedOutputSizeText = string.Empty;
+            return;
+        }
+
+        var loc = LocalizationService.Instance;
+        if (IsImageCategory)
+        {
+            var imgItems = Items.Where(i => i.IsImage && i.ProbeResult is not null).ToList();
+            if (imgItems.Count == 0)
+            {
+                EstimatedOutputSizeText = string.Empty;
+                return;
+            }
+
+            long.TryParse(ImageTargetSizeKbText?.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedKb);
+            int.TryParse(ImageResizeWidthText?.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var rw);
+            int.TryParse(ImageResizeHeightText?.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var rh);
+            double.TryParse((ImageResizePercentText ?? "50").Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out var rp);
+
+            var targetFmt = SelectedImageOperation switch
+            {
+                ImageConversionOperation.Compress => SelectedImageCompressFormat,
+                ImageConversionOperation.Resize => SelectedImageResizeFormat,
+                _ => SelectedImageConvertFormat
+            };
+            var quality = SelectedImageOperation == ImageConversionOperation.Compress ? ImageCompressQuality : ImageQuality;
+            var resizeReq = SelectedImageOperation == ImageConversionOperation.Resize
+                ? new LocalImageResizeRequest
+                {
+                    Mode = SelectedImageResizeMode,
+                    Width = rw > 0 ? rw : null,
+                    Height = rh > 0 ? rh : null,
+                    Percentage = rp > 0 ? rp : 50,
+                    DoNotUpscale = ImageResizeDoNotUpscale
+                }
+                : null;
+
+            long totalEst = 0;
+            foreach (var img in imgItems)
+            {
+                var est = LocalImageProcessingService.EstimateImageOutputSize(
+                    img.ProbeResult,
+                    SelectedImageOperation,
+                    targetFmt,
+                    quality,
+                    UseImageTargetSizeKb && parsedKb > 0 ? parsedKb : null,
+                    resizeReq);
+                if (est is not null)
+                    totalEst += est.EstimatedBytes;
+            }
+
+            EstimatedOutputSizeText = totalEst > 0
+                ? loc.Format("Converter_EstimatedSizeApprox", ByteFormatter.FormatBytes(totalEst))
+                : string.Empty;
+            return;
+        }
+
+        if (IsConcatSelected)
+        {
+            var sumBytes = Items.Sum(i => Math.Max(0L, i.ProbeResult?.FileSizeBytes ?? i.InputSizeBytes));
+            EstimatedOutputSizeText = sumBytes > 0
+                ? loc.Format("Converter_EstimatedSizeApprox", ByteFormatter.FormatBytes(sumBytes))
+                : string.Empty;
+            return;
+        }
+
+        var (trimStart, trimEnd, trimValid) = ParseTrimRange();
+        var targets = Items.Where(i => !i.IsImage && i.ProbeResult is not null).ToList();
+        if (targets.Count == 0)
+        {
+            EstimatedOutputSizeText = string.Empty;
+            return;
+        }
+
+        long sumEst = 0;
+        foreach (var item in targets)
+        {
+            var req = BuildLocalConversionRequest(item.InputFilePath, trimValid ? trimStart : null, trimValid ? trimEnd : null);
+            var est = LocalMediaConverterService.EstimateOutputSize(req, item.ProbeResult);
+            if (est is not null)
+                sumEst += est.EstimatedBytes;
+        }
+
+        EstimatedOutputSizeText = sumEst > 0
+            ? loc.Format("Converter_EstimatedSizeApprox", ByteFormatter.FormatBytes(sumEst))
+            : string.Empty;
+    }
+
+    private LocalConversionRequest BuildLocalConversionRequest(string inputPath, double? trimStart, double? trimEnd)
+    {
+        var settings = _settingsService.Current;
+        if (!double.TryParse(CustomTargetMbText.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out var customMb) || customMb <= 0)
+            customMb = 10.0;
+        var parsedSampleRate = int.TryParse(SelectedAudioSampleRateKey, NumberStyles.Integer, CultureInfo.InvariantCulture, out var sr) ? sr : 0;
+        var parsedChannels = int.TryParse(SelectedAudioChannelsKey, NumberStyles.Integer, CultureInfo.InvariantCulture, out var ch) ? ch : 0;
+        int? parsedVbr = SelectedAudioVbrKey != "off" && int.TryParse(SelectedAudioVbrKey, NumberStyles.Integer, CultureInfo.InvariantCulture, out var vbr)
+            ? Math.Clamp(vbr, 0, 9)
+            : null;
+        var parsedLufs = double.TryParse(SelectedLoudnessTargetKey, NumberStyles.Float, CultureInfo.InvariantCulture, out var lufs)
+            ? LocalMediaConverterService.NormalizeLoudnessTargetLufs(lufs)
+            : -14.0;
+        var customMaxH = int.TryParse(SelectedCustomVideoResolutionKey, NumberStyles.Integer, CultureInfo.InvariantCulture, out var maxH) ? maxH : 0;
+        var customFps = double.TryParse(SelectedCustomVideoFpsKey, NumberStyles.Float, CultureInfo.InvariantCulture, out var fps) ? fps : 0;
+
+        return new LocalConversionRequest
+        {
+            InputFilePath = inputPath,
+            OutputDirectory = SaveInSourceFolder ? null : CustomOutputDirectory,
+            Preset = SelectedPreset,
+            CustomTargetSizeMb = customMb,
+            CustomVideoFormat = SelectedCustomVideoFormat,
+            CustomVideoCodec = SelectedCustomVideoCodec,
+            CustomVideoCrf = Math.Clamp(CustomVideoCrf, 14, 38),
+            CustomVideoMaxHeight = customMaxH,
+            CustomVideoFps = customFps,
+            CustomVideoAudioCodec = SelectedCustomVideoAudioCodec,
+            AudioFormat = SelectedAudioFormat,
+            AudioBitrate = SelectedAudioBitrate,
+            PreserveOriginalAudioQuality = PreserveOriginalAudioQuality,
+            AudioSampleRate = parsedSampleRate,
+            AudioChannels = parsedChannels,
+            AudioVbrQuality = parsedVbr,
+            LoudnessTargetLufs = parsedLufs,
+            TargetResizeHeight = SelectedResizeHeight,
+            TrimStartSeconds = trimStart,
+            TrimEndSeconds = trimEnd,
+            AnimatedFps = Math.Clamp(AnimatedFps, 5, 30),
+            AnimatedMaxWidth = Math.Clamp(AnimatedMaxWidth, 160, 1280),
+            HardwareAcceleration = settings.HardwareAcceleration,
+            ConversionPreset = settings.ConversionPreset,
+            DuplicatePolicy = settings.DuplicatePolicy
+        };
     }
 
     private void ResetCompletedItemsForReconversion()
@@ -641,6 +1129,10 @@ public sealed partial class ConverterViewModel : ObservableObject
         OnPropertyChanged(nameof(IsImageCategory));
         OnPropertyChanged(nameof(IsVideoOrAudioCategory));
         OnPropertyChanged(nameof(Presets));
+        OnPropertyChanged(nameof(IsCustomVideoSelected));
+        OnPropertyChanged(nameof(ShowCustomVideoCodecControls));
+        OnPropertyChanged(nameof(ShowCustomVideoCrfControl));
+        OnPropertyChanged(nameof(ShowCustomVideoAudioControls));
         OnPropertyChanged(nameof(IsCustomSizeSelected));
         OnPropertyChanged(nameof(IsExtractAudioSelected));
         OnPropertyChanged(nameof(IsNormalizeLufsSelected));
@@ -658,6 +1150,7 @@ public sealed partial class ConverterViewModel : ObservableObject
         OnPropertyChanged(nameof(CanStartConvert));
         OnPropertyChanged(nameof(ConvertButtonText));
         UpdateAudioLosslessWarning();
+        UpdateEstimatedOutputSize();
 
         if (value == MediaCategory.Image)
         {
@@ -690,18 +1183,52 @@ public sealed partial class ConverterViewModel : ObservableObject
         ResetCompletedItemsForReconversion();
     }
 
-    partial void OnSelectedImageConvertFormatChanged(ImageFormat value) => ResetCompletedItemsForReconversion();
-    partial void OnSelectedImageCompressFormatChanged(ImageFormat value) => ResetCompletedItemsForReconversion();
-    partial void OnSelectedImageResizeFormatChanged(ImageFormat value) => ResetCompletedItemsForReconversion();
-    partial void OnImageQualityChanged(int value) => ResetCompletedItemsForReconversion();
-    partial void OnImageCompressQualityChanged(int value) => ResetCompletedItemsForReconversion();
-    partial void OnUseImageTargetSizeKbChanged(bool value) => ResetCompletedItemsForReconversion();
-    partial void OnImageTargetSizeKbTextChanged(string value) => ResetCompletedItemsForReconversion();
-    partial void OnStripImageMetadataChanged(bool value) => ResetCompletedItemsForReconversion();
-    partial void OnImageResizeWidthTextChanged(string value) => ResetCompletedItemsForReconversion();
-    partial void OnImageResizeHeightTextChanged(string value) => ResetCompletedItemsForReconversion();
-    partial void OnImageResizePercentTextChanged(string value) => ResetCompletedItemsForReconversion();
-    partial void OnImageResizeDoNotUpscaleChanged(bool value) => ResetCompletedItemsForReconversion();
+    partial void OnSelectedImageConvertFormatChanged(ImageFormat value) { UpdateEstimatedOutputSize(); ResetCompletedItemsForReconversion(); }
+    partial void OnSelectedImageCompressFormatChanged(ImageFormat value) { UpdateEstimatedOutputSize(); ResetCompletedItemsForReconversion(); }
+    partial void OnSelectedImageResizeFormatChanged(ImageFormat value) { UpdateEstimatedOutputSize(); ResetCompletedItemsForReconversion(); }
+    partial void OnImageQualityChanged(int value) { UpdateEstimatedOutputSize(); ResetCompletedItemsForReconversion(); }
+    partial void OnImageCompressQualityChanged(int value) { UpdateEstimatedOutputSize(); ResetCompletedItemsForReconversion(); }
+    partial void OnUseImageTargetSizeKbChanged(bool value) { UpdateEstimatedOutputSize(); ResetCompletedItemsForReconversion(); }
+    partial void OnImageTargetSizeKbTextChanged(string value) { UpdateEstimatedOutputSize(); ResetCompletedItemsForReconversion(); }
+    partial void OnStripImageMetadataChanged(bool value) { UpdateEstimatedOutputSize(); ResetCompletedItemsForReconversion(); }
+    partial void OnImageResizeWidthTextChanged(string value) { UpdateEstimatedOutputSize(); ResetCompletedItemsForReconversion(); }
+    partial void OnImageResizeHeightTextChanged(string value) { UpdateEstimatedOutputSize(); ResetCompletedItemsForReconversion(); }
+    partial void OnImageResizePercentTextChanged(string value) { UpdateEstimatedOutputSize(); ResetCompletedItemsForReconversion(); }
+    partial void OnImageResizeDoNotUpscaleChanged(bool value) { UpdateEstimatedOutputSize(); ResetCompletedItemsForReconversion(); }
+
+    public void OpenPresetShortcut(MediaCategory category, LocalConversionPreset? preset = null, ImageConversionOperation? imageOp = null)
+    {
+        SelectedConverterCategory = category == MediaCategory.Auto ? MediaCategory.Video : category;
+        if (SelectedConverterCategory == MediaCategory.Image)
+        {
+            if (imageOp.HasValue)
+                SelectedImageOperation = imageOp.Value;
+        }
+        else if (preset.HasValue)
+        {
+            SelectedPreset = preset.Value;
+        }
+    }
+
+    public async Task OpenForCompressionAsync(IEnumerable<string> paths)
+    {
+        var expanded = LocalMediaConverterService.ExpandSupportedMediaPaths(paths);
+        if (expanded.Count == 0)
+            return;
+
+        await AddFilesAsync(expanded);
+        var allImages = expanded.All(LocalMediaConverterService.IsSupportedImageFile);
+        if (allImages)
+        {
+            SelectedConverterCategory = MediaCategory.Image;
+            SelectedImageOperation = ImageConversionOperation.Compress;
+        }
+        else
+        {
+            SelectedConverterCategory = MediaCategory.Video;
+            SelectedPreset = LocalConversionPreset.CompressDiscord10Mb;
+        }
+    }
 
     [RelayCommand]
     private void SelectConverterCategory(string categoryName)
@@ -908,6 +1435,7 @@ public sealed partial class ConverterViewModel : ObservableObject
                         if (IsTrimPreviewOpen && WaveformPeaks is null && !IsLoadingWaveform)
                             _ = LoadWaveformForSelectedItemAsync();
                     }
+                    UpdateEstimatedOutputSize();
                 });
             }
         }
@@ -1177,37 +1705,7 @@ public sealed partial class ConverterViewModel : ObservableObject
                 IsOverallIndeterminate = true;
                 ConversionProgressChanged?.Invoke(this, EventArgs.Empty);
 
-                var parsedSampleRate = int.TryParse(SelectedAudioSampleRateKey, NumberStyles.Integer, CultureInfo.InvariantCulture, out var sr) ? sr : 0;
-                var parsedChannels = int.TryParse(SelectedAudioChannelsKey, NumberStyles.Integer, CultureInfo.InvariantCulture, out var ch) ? ch : 0;
-                int? parsedVbr = SelectedAudioVbrKey != "off" && int.TryParse(SelectedAudioVbrKey, NumberStyles.Integer, CultureInfo.InvariantCulture, out var vbr)
-                    ? Math.Clamp(vbr, 0, 9)
-                    : null;
-                var parsedLufs = double.TryParse(SelectedLoudnessTargetKey, NumberStyles.Float, CultureInfo.InvariantCulture, out var lufs)
-                    ? LocalMediaConverterService.NormalizeLoudnessTargetLufs(lufs)
-                    : -14.0;
-
-                var request = new LocalConversionRequest
-                {
-                    InputFilePath = item.InputFilePath,
-                    OutputDirectory = SaveInSourceFolder ? null : CustomOutputDirectory,
-                    Preset = SelectedPreset,
-                    CustomTargetSizeMb = customMb,
-                    AudioFormat = SelectedAudioFormat,
-                    AudioBitrate = SelectedAudioBitrate,
-                    PreserveOriginalAudioQuality = PreserveOriginalAudioQuality,
-                    AudioSampleRate = parsedSampleRate,
-                    AudioChannels = parsedChannels,
-                    AudioVbrQuality = parsedVbr,
-                    LoudnessTargetLufs = parsedLufs,
-                    TargetResizeHeight = SelectedResizeHeight,
-                    TrimStartSeconds = trimStart,
-                    TrimEndSeconds = trimEnd,
-                    AnimatedFps = Math.Clamp(AnimatedFps, 5, 30),
-                    AnimatedMaxWidth = Math.Clamp(AnimatedMaxWidth, 160, 1280),
-                    HardwareAcceleration = settings.HardwareAcceleration,
-                    ConversionPreset = settings.ConversionPreset,
-                    DuplicatePolicy = settings.DuplicatePolicy
-                };
+                var request = BuildLocalConversionRequest(item.InputFilePath, trimStart, trimEnd);
 
                 var itemIndex = index;
                 var progress = new Progress<(double Percent, string Status)>(p =>
@@ -1257,6 +1755,7 @@ public sealed partial class ConverterViewModel : ObservableObject
                             LocalConversionPreset.ExtractAudio or LocalConversionPreset.NormalizeAudioLufs when IsAudioCategory || !item.HasVideo => MediaKind.Audio,
                             LocalConversionPreset.ExtractAudio => MediaKind.Audio,
                             LocalConversionPreset.ConvertToGif => MediaKind.Gif,
+                            LocalConversionPreset.CustomVideo when SelectedCustomVideoFormat == CustomVideoOutputFormat.Gif => MediaKind.Gif,
                             LocalConversionPreset.ConvertToWebP => MediaKind.Image,
                             _ => MediaKind.Video
                         };
@@ -1624,6 +2123,19 @@ public sealed partial class ConverterViewModel : ObservableObject
     {
         if (item is null) return;
         InspectMediaRequested?.Invoke(this, item.InspectTargetPath);
+    }
+
+    [RelayCommand]
+    private void ViewItemInViewer(ConverterItemViewModel? item)
+    {
+        var target = item ?? SelectedItem;
+        if (target is null) return;
+
+        var paths = Items.Select(i => i.InspectTargetPath).Where(File.Exists).ToList();
+        if (paths.Count == 0) return;
+
+        var idx = paths.FindIndex(p => string.Equals(p, target.InspectTargetPath, StringComparison.OrdinalIgnoreCase));
+        OpenMediaViewerRequested?.Invoke(this, (paths, Math.Max(0, idx)));
     }
 
     [RelayCommand] private void OpenConcatOutputFile() => _shell.OpenFile(LastConcatOutputPath);

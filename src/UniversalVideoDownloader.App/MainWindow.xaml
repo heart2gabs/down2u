@@ -204,6 +204,19 @@
                             </Border>
                         </Grid>
                     </RadioButton>
+
+                    <!-- Unified Local Media Tools Catalog (v2.3) -->
+                    <RadioButton Style="{StaticResource NavItemStyle}" GroupName="PrimaryNav"
+                                 IsChecked="{Binding IsToolsSelected, Mode=OneWay}"
+                                 Command="{Binding NavigateToolsCommand}"
+                                 ToolTip="{DynamicResource Nav_Tools}"
+                                 AutomationProperties.Name="{DynamicResource Nav_Tools}">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE90F;" Style="{StaticResource GlyphIcon}" FontSize="15" Width="22" />
+                            <TextBlock Text="{DynamicResource Nav_Tools}" Margin="12,0,0,0" VerticalAlignment="Center"
+                                       Visibility="{Binding IsCompactSidebar, Converter={StaticResource InverseBoolToVis}}" />
+                        </StackPanel>
+                    </RadioButton>
                 </StackPanel>
 
                 <!-- Settings + subtle dynamic version label anchored cleanly at bottom -->
@@ -246,6 +259,9 @@
                             <Setter Property="IsEnabled" Value="False" />
                         </DataTrigger>
                         <DataTrigger Binding="{Binding IsMediaInspectorVisible}" Value="True">
+                            <Setter Property="IsEnabled" Value="False" />
+                        </DataTrigger>
+                        <DataTrigger Binding="{Binding MediaViewer.IsVisible}" Value="True">
                             <Setter Property="IsEnabled" Value="False" />
                         </DataTrigger>
                     </Style.Triggers>
@@ -291,6 +307,8 @@
                                        Visibility="{Binding DataContext.IsHistorySelected, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVis}}" />
                     <views:ConverterView x:Name="ConverterViewControl" DataContext="{Binding Converter}"
                                          Visibility="{Binding DataContext.IsConverterSelected, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVis}}" />
+                    <views:ToolsView x:Name="ToolsViewControl" DataContext="{Binding Tools}"
+                                     Visibility="{Binding DataContext.IsToolsSelected, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVis}}" />
                     <views:SettingsView x:Name="SettingsViewControl" DataContext="{Binding Settings}"
                                         Visibility="{Binding DataContext.IsSettingsSelected, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVis}}" />
                 </Grid>
@@ -587,5 +605,9 @@
                 </StackPanel>
             </Border>
         </Grid>
+
+        <!-- v2.3 Native Integrated Media Viewer Lightbox (Images / Video / Audio — zero WebView) -->
+        <views:MediaViewerOverlay Grid.ColumnSpan="2" Panel.ZIndex="24"
+                                  DataContext="{Binding MediaViewer}" />
     </Grid>
 </Window>

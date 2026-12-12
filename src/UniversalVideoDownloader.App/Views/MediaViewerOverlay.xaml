@@ -1,0 +1,208 @@
+<UserControl x:Class="UniversalVideoDownloader.App.Views.MediaViewerOverlay"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             mc:Ignorable="d"
+             Visibility="{Binding IsVisible, Converter={StaticResource BoolToVis}}">
+    <Grid x:Name="LightboxBackdrop" Background="#CC090B10"
+          KeyboardNavigation.TabNavigation="Cycle"
+          MouseLeftButtonDown="LightboxBackdrop_OnMouseLeftButtonDown">
+        <Border Style="{StaticResource SurfacePanel}" Background="{DynamicResource SurfaceElevatedBrush}"
+                Margin="28,44,28,28" Padding="18,16" CornerRadius="14">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <!-- Top Header & Quick Actions -->
+                <Grid Grid.Row="0" Margin="0,0,0,12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="{Binding CurrentFileName}" FontSize="15" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" MaxWidth="420" />
+                            <Border Margin="8,0,0,0" Padding="7,1.5" CornerRadius="4" Background="{DynamicResource AccentSubtleBrush}"
+                                    Visibility="{Binding CounterText, Converter={StaticResource StringToVis}}" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding CounterText}" FontSize="11" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource AccentBrush}" />
+                            </Border>
+                        </StackPanel>
+                        <TextBlock Text="{Binding MetadataLine}" Style="{StaticResource CaptionText}" Margin="0,2,0,0" />
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button Style="{StaticResource GhostButton}" Padding="9,5" MinHeight="30" Margin="0,0,4,0"
+                                Command="{Binding OpenInExplorerCommand}" ToolTip="{DynamicResource Action_OpenFolder}">
+                            <TextBlock Text="&#xE838;" Style="{StaticResource GlyphIcon}" FontSize="13" />
+                        </Button>
+                        <Button Style="{StaticResource GhostButton}" Padding="9,5" MinHeight="30" Margin="0,0,4,0"
+                                Command="{Binding CopyFileCommand}" ToolTip="{DynamicResource Action_CopyFile}">
+                            <TextBlock Text="&#xE8C8;" Style="{StaticResource GlyphIcon}" FontSize="13" />
+                        </Button>
+                        <Button Style="{StaticResource GhostButton}" Padding="9,5" MinHeight="30" Margin="0,0,4,0"
+                                Visibility="{Binding CanSendToConverter, Converter={StaticResource BoolToVis}}"
+                                Command="{Binding SendToConverterCommand}" ToolTip="{DynamicResource Action_SendToConverter}">
+                            <TextBlock Text="&#xE8AB;" Style="{StaticResource GlyphIcon}" FontSize="13" />
+                        </Button>
+                        <Button Style="{StaticResource GhostButton}" Padding="9,5" MinHeight="30" Margin="0,0,8,0"
+                                Command="{Binding InspectMediaCommand}" ToolTip="{DynamicResource Action_MediaDetails}">
+                            <TextBlock Text="&#xE946;" Style="{StaticResource GlyphIcon}" FontSize="13" />
+                        </Button>
+                        <Button Style="{StaticResource SecondaryButton}" Padding="10,5" MinHeight="30"
+                                Command="{Binding CloseCommand}" ToolTip="{DynamicResource Action_Close}">
+                            <TextBlock Text="&#xE711;" Style="{StaticResource GlyphIcon}" FontSize="11.5" />
+                        </Button>
+                    </StackPanel>
+                </Grid>
+
+                <!-- Main Media Stage -->
+                <Border Grid.Row="1" Background="#FF0C0E14" CornerRadius="10" ClipToBounds="True"
+                        BorderBrush="{DynamicResource HairlineBorderBrush}" BorderThickness="1">
+                    <Grid>
+                        <!-- IMAGE VIEWER (Fit or Zoom + Scroll) -->
+                        <Grid Visibility="{Binding IsImage, Converter={StaticResource BoolToVis}}"
+                              PreviewMouseWheel="ImageStage_OnPreviewMouseWheel">
+                            <!-- Fit-to-screen mode -->
+                            <Image Source="{Binding LoadedImage}" Stretch="Uniform"
+                                   RenderOptions.BitmapScalingMode="HighQuality"
+                                   Visibility="{Binding IsFitToScreen, Converter={StaticResource BoolToVis}}" />
+
+                            <!-- Zoomed scrollable mode -->
+                            <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
+                                          Visibility="{Binding IsFitToScreen, Converter={StaticResource InverseBoolToVis}}">
+                                <Image Source="{Binding LoadedImage}" Stretch="None"
+                                       RenderOptions.BitmapScalingMode="HighQuality"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <Image.LayoutTransform>
+                                        <ScaleTransform ScaleX="{Binding ZoomScale}" ScaleY="{Binding ZoomScale}" />
+                                    </Image.LayoutTransform>
+                                </Image>
+                            </ScrollViewer>
+                        </Grid>
+
+                        <!-- NATIVE WPF VIDEO / AUDIO MEDIA ELEMENT (zero WebView) -->
+                        <MediaElement x:Name="ViewerPlayer"
+                                      LoadedBehavior="Manual"
+                                      UnloadedBehavior="Manual"
+                                      ScrubbingEnabled="True"
+                                      Stretch="Uniform"
+                                      Volume="{Binding EffectiveVolume}"
+                                      MediaOpened="ViewerPlayer_OnMediaOpened"
+                                      MediaEnded="ViewerPlayer_OnMediaEnded"
+                                      Visibility="{Binding IsPlayableMedia, Converter={StaticResource BoolToVis}}" />
+
+                        <!-- AUDIO-ONLY ARTWORK CARD -->
+                        <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center"
+                                    Visibility="{Binding IsAudio, Converter={StaticResource BoolToVis}}">
+                            <Border Width="180" Height="180" CornerRadius="14" ClipToBounds="True"
+                                    Background="{DynamicResource SurfaceBrush}"
+                                    BorderBrush="{DynamicResource HairlineBorderBrush}" BorderThickness="1"
+                                    HorizontalAlignment="Center">
+                                <Grid>
+                                    <TextBlock Text="&#xE8D6;" Style="{StaticResource GlyphIcon}" FontSize="48"
+                                               Foreground="{DynamicResource AccentBrush}" />
+                                    <Image Source="{Binding AudioCoverImage}" Stretch="UniformToFill" />
+                                </Grid>
+                            </Border>
+                            <TextBlock Text="{Binding CurrentFileName}" FontSize="14.5" FontWeight="SemiBold"
+                                       Foreground="#FFF3F5F8" Margin="0,14,0,0" HorizontalAlignment="Center"
+                                       MaxWidth="480" TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+
+                        <!-- Previous / Next Floating Arrows -->
+                        <Button HorizontalAlignment="Left" VerticalAlignment="Center" Margin="12,0,0,0"
+                                Style="{StaticResource SecondaryButton}" Padding="10,12" MinHeight="42"
+                                Visibility="{Binding HasMultipleItems, Converter={StaticResource BoolToVis}}"
+                                IsEnabled="{Binding CanGoPrevious}"
+                                Command="{Binding PreviousCommand}" ToolTip="{DynamicResource Viewer_Previous}">
+                            <TextBlock Text="&#xE76B;" Style="{StaticResource GlyphIcon}" FontSize="14" />
+                        </Button>
+                        <Button HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,12,0"
+                                Style="{StaticResource SecondaryButton}" Padding="10,12" MinHeight="42"
+                                Visibility="{Binding HasMultipleItems, Converter={StaticResource BoolToVis}}"
+                                IsEnabled="{Binding CanGoNext}"
+                                Command="{Binding NextCommand}" ToolTip="{DynamicResource Viewer_Next}">
+                            <TextBlock Text="&#xE76C;" Style="{StaticResource GlyphIcon}" FontSize="14" />
+                        </Button>
+                    </Grid>
+                </Border>
+
+                <!-- Bottom Contextual Controls -->
+                <Grid Grid.Row="2" Margin="0,12,0,0">
+                    <!-- Image Zoom Controls -->
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center"
+                                Visibility="{Binding IsImage, Converter={StaticResource BoolToVis}}">
+                        <Button Style="{StaticResource SecondaryButton}" Padding="10,4" MinHeight="30" Margin="0,0,6,0"
+                                Command="{Binding ZoomOutCommand}" Content="−" />
+                        <Border Padding="10,4" CornerRadius="6" Background="{DynamicResource InputFillBrush}" Margin="0,0,6,0"
+                                VerticalAlignment="Center">
+                            <TextBlock Text="{Binding ZoomPercentText}" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
+                        </Border>
+                        <Button Style="{StaticResource SecondaryButton}" Padding="10,4" MinHeight="30" Margin="0,0,10,0"
+                                Command="{Binding ZoomInCommand}" Content="+" />
+                        <Button Style="{StaticResource GhostButton}" Padding="10,4" MinHeight="30" Margin="0,0,4,0"
+                                Command="{Binding ResetZoom100Command}" Content="100%" />
+                        <Button Style="{StaticResource GhostButton}" Padding="10,4" MinHeight="30"
+                                Command="{Binding FitToScreenCommand}" Content="{DynamicResource Viewer_FitToScreen}" />
+                    </StackPanel>
+
+                    <!-- Video / Audio Playback Controls -->
+                    <Grid Visibility="{Binding IsPlayableMedia, Converter={StaticResource BoolToVis}}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="96" />
+                        </Grid.ColumnDefinitions>
+
+                        <Button Grid.Column="0" Style="{StaticResource PrimaryButton}" Padding="12,5" MinHeight="32" Margin="0,0,12,0"
+                                Click="PlayPauseButton_OnClick" ToolTip="{DynamicResource Converter_PlayPause}">
+                            <TextBlock x:Name="ViewerPlayGlyph" Text="&#xE768;" Style="{StaticResource GlyphIcon}" FontSize="12"
+                                       Foreground="{DynamicResource PrimaryCtaFgBrush}" />
+                        </Button>
+
+                        <Slider x:Name="ViewerSeekSlider" Grid.Column="1" VerticalAlignment="Center"
+                                Minimum="0" Maximum="{Binding DurationSeconds}"
+                                Value="{Binding PositionSeconds, Mode=TwoWay}"
+                                Thumb.DragStarted="ViewerSeekSlider_OnDragStarted"
+                                Thumb.DragCompleted="ViewerSeekSlider_OnDragCompleted"
+                                ValueChanged="ViewerSeekSlider_OnValueChanged" />
+
+                        <TextBlock Grid.Column="2" Style="{StaticResource CaptionText}" VerticalAlignment="Center" Margin="12,0,14,0">
+                            <Run Text="{Binding PositionText, Mode=OneWay}" Foreground="{DynamicResource TextPrimaryBrush}" />
+                            <Run Text=" / " />
+                            <Run Text="{Binding DurationText, Mode=OneWay}" />
+                        </TextBlock>
+
+                        <Button Grid.Column="3" Style="{StaticResource GhostButton}" Padding="7,4" MinHeight="28" Margin="0,0,4,0"
+                                Command="{Binding ToggleMuteCommand}">
+                            <TextBlock FontSize="13">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock" BasedOn="{StaticResource GlyphIcon}">
+                                        <Setter Property="Text" Value="&#xE767;" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsMuted}" Value="True">
+                                                <Setter Property="Text" Value="&#xE74F;" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                        </Button>
+
+                        <Slider Grid.Column="4" VerticalAlignment="Center" Minimum="0" Maximum="1"
+                                Value="{Binding Volume, Mode=TwoWay}" />
+                    </Grid>
+                </Grid>
+            </Grid>
+        </Border>
+    </Grid>
+</UserControl>

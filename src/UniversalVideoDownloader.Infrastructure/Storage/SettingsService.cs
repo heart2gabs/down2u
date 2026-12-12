@@ -8,7 +8,8 @@ namespace UniversalVideoDownloader.Infrastructure.Storage;
 
 public sealed class SettingsService : ISettingsService
 {
-    private const long MaxImportFileBytes = 256 * 1024;
+    public const int CurrentBackupSchemaVersion = 2;
+    private const long MaxImportFileBytes = 1024 * 1024;
     public const int MaxRecentDirectories = 5;
     public const int MaxFavoriteDirectories = 10;
 
@@ -18,15 +19,25 @@ public sealed class SettingsService : ISettingsService
         Converters = { new JsonStringEnumConverter() }
     };
 
+    private sealed class SettingsBackupEnvelope
+    {
+        public int SchemaVersion { get; set; } = CurrentBackupSchemaVersion;
+        public DateTime ExportedAtUtc { get; set; } = DateTime.UtcNow;
+        public AppSettings Settings { get; set; } = AppSettings.CreateDefault();
+        public List<MediaProfile>? Profiles { get; set; }
+    }
+
     private readonly AppPaths _paths;
+    private readonly IProfileService? _profileService;
     private readonly SemaphoreSlim _ioLock = new(1, 1);
 
     public AppSettings Current { get; private set; } = AppSettings.CreateDefault();
     public event EventHandler<AppSettings>? SettingsChanged;
 
-    public SettingsService(AppPaths paths)
+    public SettingsService(AppPaths paths, IProfileService? profileService = null)
     {
         _paths = paths;
+        _profileService = profileService;
     }
 
     public async Task<AppSettings> LoadAsync(CancellationToken cancellationToken = default)
@@ -101,7 +112,13 @@ public sealed class SettingsService : ISettingsService
         return defaults;
     }
 
-    public async Task ExportToFileAsync(string destinationPath, CancellationToken cancellationToken = default)
+    public Task ExportToFileAsync(string destinationPath, CancellationToken cancellationToken = default) =>
+        ExportToFileAsync(destinationPath, includeProfiles: false, cancellationToken);
+
+    public async Task ExportToFileAsync(
+        string destinationPath,
+        bool includeProfiles,
+        CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(destinationPath))
             throw new ArgumentException("Destination path is required.", nameof(destinationPath));
@@ -120,7 +137,29 @@ public sealed class SettingsService : ISettingsService
             _ioLock.Release();
         }
 
-        var json = JsonSerializer.Serialize(snapshot, JsonOptions);
+        string json;
+        if (includeProfiles)
+        {
+            var customProfiles = _profileService is not null
+                ? (await _profileService.GetProfilesAsync(scope: null, cancellationToken).ConfigureAwait(false))
+                    .Where(p => !p.IsBuiltIn)
+                    .ToList()
+                : new List<MediaProfile>();
+
+            var envelope = new SettingsBackupEnvelope
+            {
+                SchemaVersion = CurrentBackupSchemaVersion,
+                ExportedAtUtc = DateTime.UtcNow,
+                Settings = snapshot,
+                Profiles = customProfiles
+            };
+            json = JsonSerializer.Serialize(envelope, JsonOptions);
+        }
+        else
+        {
+            json = JsonSerializer.Serialize(snapshot, JsonOptions);
+        }
+
         var tempPath = fullDest + ".tmp";
         await File.WriteAllTextAsync(tempPath, json, cancellationToken).ConfigureAwait(false);
         File.Move(tempPath, fullDest, overwrite: true);
@@ -133,20 +172,45 @@ public sealed class SettingsService : ISettingsService
 
         var fileInfo = new FileInfo(sourcePath);
         if (fileInfo.Length <= 0 || fileInfo.Length > MaxImportFileBytes)
-            throw new InvalidDataException("Settings JSON file is empty or exceeds the maximum allowed size (256 KB).");
+            throw new InvalidDataException("Settings JSON file is empty or exceeds the maximum allowed size (1 MB).");
 
         var json = await File.ReadAllTextAsync(sourcePath, cancellationToken).ConfigureAwait(false);
+        AppSettings imported;
+        List<MediaProfile>? importedProfiles = null;
+
         using (var doc = JsonDocument.Parse(json))
         {
             if (doc.RootElement.ValueKind != JsonValueKind.Object)
                 throw new InvalidDataException("Settings JSON root must be an object.");
-        }
 
-        var imported = JsonSerializer.Deserialize<AppSettings>(json, JsonOptions)
-                       ?? throw new InvalidDataException("Settings JSON could not be deserialized.");
+            // Support both v2.3+ versioned envelope ({ SchemaVersion, Settings, Profiles }) and v2.0.5 flat AppSettings JSON
+            if (doc.RootElement.TryGetProperty("Settings", out var settingsEl) &&
+                settingsEl.ValueKind == JsonValueKind.Object)
+            {
+                imported = JsonSerializer.Deserialize<AppSettings>(settingsEl.GetRawText(), JsonOptions)
+                           ?? throw new InvalidDataException("Settings JSON envelope could not be deserialized.");
+
+                if (doc.RootElement.TryGetProperty("Profiles", out var profilesEl) &&
+                    profilesEl.ValueKind == JsonValueKind.Array)
+                {
+                    importedProfiles = JsonSerializer.Deserialize<List<MediaProfile>>(profilesEl.GetRawText(), JsonOptions);
+                }
+            }
+            else
+            {
+                imported = JsonSerializer.Deserialize<AppSettings>(json, JsonOptions)
+                           ?? throw new InvalidDataException("Settings JSON could not be deserialized.");
+            }
+        }
 
         Normalize(imported);
         await SaveAsync(imported, cancellationToken).ConfigureAwait(false);
+
+        if (importedProfiles is { Count: > 0 } && _profileService is not null)
+        {
+            await _profileService.ImportProfilesAsync(importedProfiles, cancellationToken).ConfigureAwait(false);
+        }
+
         return imported;
     }
 

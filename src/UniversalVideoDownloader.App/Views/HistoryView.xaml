@@ -175,6 +175,9 @@
                         </Border.Style>
                         <Border.ContextMenu>
                             <ContextMenu>
+                                <MenuItem Header="{DynamicResource Viewer_OpenQuickPreview}" InputGestureText="Space"
+                                          Command="{Binding PlacementTarget.Tag.ViewInViewerCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                          CommandParameter="{Binding}" IsEnabled="{Binding FileExists}" />
                                 <MenuItem Header="{DynamicResource Action_OpenFile}"
                                           Command="{Binding PlacementTarget.Tag.OpenFileCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
                                           CommandParameter="{Binding}" IsEnabled="{Binding FileExists}" />
@@ -250,6 +253,13 @@
 
                             <!-- Actions -->
                             <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Button Style="{StaticResource GhostButton}"
+                                        Command="{Binding DataContext.ViewInViewerCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                        CommandParameter="{Binding}"
+                                        Visibility="{Binding FileExists, Converter={StaticResource BoolToVis}}"
+                                        ToolTip="{DynamicResource Viewer_OpenQuickPreview}">
+                                    <TextBlock Text="&#xE7B3;" Style="{StaticResource GlyphIcon}" FontSize="13" />
+                                </Button>
                                 <Button Style="{StaticResource GhostButton}"
                                         Command="{Binding DataContext.SendToConverterCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                         CommandParameter="{Binding}"

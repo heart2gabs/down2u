@@ -427,7 +427,11 @@ public sealed class LocalMediaConverterService : ILocalMediaConverterService
 
         var remuxNeedsVideoRecode = request.Preset == LocalConversionPreset.RemuxToMp4 &&
                                     !IsMp4CompatibleVideoCodec(probe?.VideoCodec);
+        var customNeedsHwProbe = request.Preset == LocalConversionPreset.CustomVideo &&
+                                 request.CustomVideoFormat is not (CustomVideoOutputFormat.Gif or CustomVideoOutputFormat.Wmv) &&
+                                 ResolveCustomVideoCodec(request) is VideoCodecPreference.H264 or VideoCodecPreference.H265;
         var needsVideoEncode = remuxNeedsVideoRecode ||
+                               customNeedsHwProbe ||
                                request.Preset is LocalConversionPreset.CompressDiscord10Mb
                                    or LocalConversionPreset.CompressWhatsApp25Mb
                                    or LocalConversionPreset.CompressCustomTargetMb
@@ -442,7 +446,9 @@ public sealed class LocalMediaConverterService : ILocalMediaConverterService
         var stderr = new StringBuilder();
 
         // Use indeterminate (-1) until real out_time_us ticks arrive (especially for unknown duration or GIF palettegen)
-        var initialPercent = durationSec > 0 && request.Preset != LocalConversionPreset.ConvertToGif ? 5.0 : -1.0;
+        var isGifOutput = request.Preset == LocalConversionPreset.ConvertToGif ||
+                          (request.Preset == LocalConversionPreset.CustomVideo && request.CustomVideoFormat == CustomVideoOutputFormat.Gif);
+        var initialPercent = durationSec > 0 && !isGifOutput ? 5.0 : -1.0;
         progress?.Report((initialPercent, "Status_Converting"));
 
         int exitCode;
@@ -749,6 +755,209 @@ public sealed class LocalMediaConverterService : ILocalMediaConverterService
 
         args.Add(outputPath);
         return args;
+    }
+
+    public async Task<BatchFrameExtractionResult> ExtractFramesBatchAsync(
+        BatchFrameExtractionRequest request,
+        IProgress<(double Percent, string Status)>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(request.InputFilePath) || !File.Exists(request.InputFilePath))
+        {
+            return new BatchFrameExtractionResult(false, null, [], 0, false, "Error_MediaUnavailable", "Input video file does not exist.");
+        }
+
+        var inputPath = Path.GetFullPath(request.InputFilePath);
+        var ffmpegPath = _dependencies.ResolveToolPath("ffmpeg.exe");
+        if (!File.Exists(ffmpegPath))
+        {
+            return new BatchFrameExtractionResult(false, null, [], 0, false, "Error_MissingFfmpeg", "Verified FFmpeg binary was not found.");
+        }
+
+        progress?.Report((-1, "Status_Analyzing"));
+        var probe = await ProbeAsync(inputPath, cancellationToken).ConfigureAwait(false);
+        if (probe is not null && (!probe.IsValid || !probe.HasVideo))
+        {
+            return new BatchFrameExtractionResult(false, null, [], 0, false, "Error_ConversionFailure", "Input media file does not contain a video stream.");
+        }
+
+        if (request.StartSeconds.HasValue && request.EndSeconds.HasValue &&
+            request.EndSeconds.Value <= Math.Max(0, request.StartSeconds.Value))
+        {
+            return new BatchFrameExtractionResult(false, null, [], 0, false, "Error_ConversionFailure", "End time must be greater than start time.");
+        }
+
+        var maxFrames = Math.Clamp(request.MaxFramesLimit, 1, 1000);
+        var ext = GetFrameOutputExtension(request.ImageFormat);
+        var baseDir = !string.IsNullOrWhiteSpace(request.OutputDirectory)
+            ? Path.GetFullPath(request.OutputDirectory)
+            : Path.GetDirectoryName(inputPath)!;
+
+        string targetDir;
+        try
+        {
+            Directory.CreateDirectory(baseDir);
+            if (request.CreateSubfolder)
+            {
+                var rawBase = FilenameSanitizer.SanitizeSegment(Path.GetFileNameWithoutExtension(inputPath), "video", 80);
+                var folderName = $"{rawBase}_frames";
+                var candidate = Path.Combine(baseDir, folderName);
+                var suffixIdx = 1;
+                while (Directory.Exists(candidate) && Directory.EnumerateFileSystemEntries(candidate).Any())
+                {
+                    candidate = Path.Combine(baseDir, $"{folderName} ({suffixIdx++})");
+                }
+                targetDir = candidate;
+                Directory.CreateDirectory(targetDir);
+            }
+            else
+            {
+                targetDir = baseDir;
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            var classifiedDir = ErrorClassifier.Classify(ex.Message, ex);
+            return new BatchFrameExtractionResult(false, null, [], 0, false, "Error_PermissionDenied", classifiedDir.SanitizedTechnicalDetails);
+        }
+
+        var filePrefix = FilenameSanitizer.SanitizeSegment(Path.GetFileNameWithoutExtension(inputPath), "frame", 60);
+        var patternPath = Path.Combine(targetDir, $"{filePrefix}_%05d.{ext}");
+        var args = BuildBatchFrameExtractionArguments(request, inputPath, patternPath, maxFrames);
+
+        var durationSec = ResolveBatchFrameEffectiveDuration(request, probe);
+        var stderr = new StringBuilder();
+        progress?.Report((durationSec > 0 ? 5.0 : -1.0, "Status_Converting"));
+
+        int exitCode;
+        try
+        {
+            exitCode = await RunFfmpegWithProgressAsync(ffmpegPath, args, durationSec, progress, stderr, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+
+        if (exitCode != 0)
+        {
+            var classified = ErrorClassifier.Classify(stderr.ToString());
+            var key = classified.Kind != DownloadErrorKind.Unknown ? classified.ResourceKey : "Error_ConversionFailure";
+            return new BatchFrameExtractionResult(false, targetDir, [], 0, false, key, classified.SanitizedTechnicalDetails);
+        }
+
+        var extracted = Directory.GetFiles(targetDir, $"{filePrefix}_*.{ext}")
+            .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        if (extracted.Count == 0)
+        {
+            return new BatchFrameExtractionResult(false, targetDir, [], 0, false, "Error_ConversionFailure", "No frames were extracted for the specified range/interval.");
+        }
+
+        progress?.Report((100, "Converter_Done"));
+        _logger.Info("LocalConverter", $"Extracted {extracted.Count} frame(s) ({ext}) from {Path.GetFileName(inputPath)}");
+        return new BatchFrameExtractionResult(
+            Success: true,
+            OutputDirectory: targetDir,
+            ExtractedFiles: extracted,
+            FrameCount: extracted.Count,
+            ReachedSafetyLimit: extracted.Count >= maxFrames);
+    }
+
+    public static IReadOnlyList<string> BuildBatchFrameExtractionArguments(
+        BatchFrameExtractionRequest request,
+        string inputPath,
+        string outputPatternPath,
+        int? maxFramesOverride = null)
+    {
+        var maxFrames = Math.Clamp(maxFramesOverride ?? request.MaxFramesLimit, 1, 1000);
+        var args = new List<string>
+        {
+            "-y",
+            "-hide_banner",
+            "-loglevel", "error",
+            "-progress", "pipe:1",
+            "-nostats",
+            "-protocol_whitelist", "file,pipe"
+        };
+
+        var start = Math.Max(0, request.StartSeconds ?? 0);
+        if (request.StartSeconds.HasValue && start > 0)
+        {
+            args.AddRange(["-ss", start.ToString("0.###", CultureInfo.InvariantCulture)]);
+        }
+
+        args.AddRange(["-i", inputPath]);
+
+        if (request.EndSeconds.HasValue && request.EndSeconds.Value > start)
+        {
+            var dur = request.EndSeconds.Value - start;
+            args.AddRange(["-t", dur.ToString("0.###", CultureInfo.InvariantCulture)]);
+        }
+
+        string vfFilter;
+        switch (request.Mode)
+        {
+            case FrameExtractionMode.FramesPerSecond:
+                var fps = Math.Clamp(request.FramesPerSecond, 0.05, 60.0);
+                vfFilter = $"fps={fps.ToString("0.###", CultureInfo.InvariantCulture)}";
+                break;
+
+            case FrameExtractionMode.TimeRange:
+                if (request.FramesPerSecond > 0 && request.IntervalSeconds <= 0)
+                {
+                    var rangeFps = Math.Clamp(request.FramesPerSecond, 0.05, 60.0);
+                    vfFilter = $"fps={rangeFps.ToString("0.###", CultureInfo.InvariantCulture)}";
+                }
+                else
+                {
+                    var rangeInterval = Math.Clamp(request.IntervalSeconds > 0 ? request.IntervalSeconds : 1.0, 0.1, 3600.0);
+                    vfFilter = $"fps=1/{rangeInterval.ToString("0.###", CultureInfo.InvariantCulture)}";
+                }
+                break;
+
+            case FrameExtractionMode.EveryNSeconds:
+            default:
+                var interval = Math.Clamp(request.IntervalSeconds, 0.1, 3600.0);
+                vfFilter = $"fps=1/{interval.ToString("0.###", CultureInfo.InvariantCulture)}";
+                break;
+        }
+
+        args.AddRange(["-vf", vfFilter, "-frames:v", maxFrames.ToString(CultureInfo.InvariantCulture)]);
+
+        switch (request.ImageFormat)
+        {
+            case FrameOutputImageFormat.Jpg:
+                args.AddRange(["-q:v", "2"]);
+                break;
+            case FrameOutputImageFormat.WebP:
+                args.AddRange(["-c:v", "libwebp", "-q:v", "85"]);
+                break;
+        }
+
+        args.Add(outputPatternPath);
+        return args;
+    }
+
+    public static string GetFrameOutputExtension(FrameOutputImageFormat format) => format switch
+    {
+        FrameOutputImageFormat.Jpg => "jpg",
+        FrameOutputImageFormat.WebP => "webp",
+        _ => "png"
+    };
+
+    private static double ResolveBatchFrameEffectiveDuration(BatchFrameExtractionRequest request, LocalMediaProbeResult? probe)
+    {
+        var sourceDur = probe?.DurationSeconds is > 0 ? probe.DurationSeconds : 0;
+        var start = Math.Max(0, request.StartSeconds ?? 0);
+        if (request.EndSeconds.HasValue && request.EndSeconds.Value > start)
+        {
+            var end = sourceDur > start && request.EndSeconds.Value > sourceDur ? sourceDur : request.EndSeconds.Value;
+            return Math.Max(0.25, end - start);
+        }
+        return sourceDur > start ? Math.Max(0.25, sourceDur - start) : sourceDur;
     }
 
     public static bool CanConcatenateLosslessly(IReadOnlyList<LocalMediaProbeResult> probes)
@@ -1178,6 +1387,273 @@ public sealed class LocalMediaConverterService : ILocalMediaConverterService
         (probe.Width.Value % 2 != 0) ||
         (probe.Height.Value % 2 != 0);
 
+    public static ConversionSizeEstimate? EstimateOutputSize(
+        LocalConversionRequest request,
+        LocalMediaProbeResult? probe)
+    {
+        if (request is null)
+            return null;
+
+        var sourceSize = probe?.FileSizeBytes ?? 0;
+        var sourceDur = probe?.DurationSeconds is > 0 ? probe.DurationSeconds : 0;
+        var effectiveDur = ResolveEffectiveDuration(request, probe);
+        if (effectiveDur <= 0)
+            effectiveDur = sourceDur;
+
+        var trimRatio = sourceDur > 0 && effectiveDur > 0
+            ? Math.Clamp(effectiveDur / sourceDur, 0.01, 1.0)
+            : 1.0;
+
+        switch (request.Preset)
+        {
+            case LocalConversionPreset.CompressDiscord10Mb:
+                {
+                    var target = (long)(9.6 * 1024 * 1024);
+                    var est = sourceSize > 0 ? Math.Min(target, (long)(sourceSize * trimRatio * 1.05)) : target;
+                    return new ConversionSizeEstimate(est, (long)(est * 0.85), (long)(9.95 * 1024 * 1024), IsApproximate: true, "TargetSize");
+                }
+
+            case LocalConversionPreset.CompressWhatsApp25Mb:
+                {
+                    var target = (long)(24.0 * 1024 * 1024);
+                    var est = sourceSize > 0 ? Math.Min(target, (long)(sourceSize * trimRatio * 1.05)) : target;
+                    return new ConversionSizeEstimate(est, (long)(est * 0.85), (long)(24.8 * 1024 * 1024), IsApproximate: true, "TargetSize");
+                }
+
+            case LocalConversionPreset.CompressCustomTargetMb:
+                {
+                    var clampedMb = Math.Clamp(request.CustomTargetSizeMb, 1.0, 4096.0);
+                    var target = (long)(clampedMb * 0.96 * 1024 * 1024);
+                    return new ConversionSizeEstimate(target, (long)(target * 0.88), (long)(clampedMb * 1024 * 1024), IsApproximate: true, "TargetSize");
+                }
+
+            case LocalConversionPreset.LosslessTrim:
+            case LocalConversionPreset.RemuxToMp4:
+                if (sourceSize <= 0) return null;
+                {
+                    var est = Math.Max(4096L, (long)(sourceSize * trimRatio * 1.01));
+                    return new ConversionSizeEstimate(est, (long)(est * 0.92), (long)(est * 1.08), IsApproximate: true, "StreamCopy");
+                }
+
+            case LocalConversionPreset.RemoveAudioMute:
+                if (sourceSize <= 0) return null;
+                {
+                    var est = Math.Max(4096L, (long)(sourceSize * trimRatio * 0.92));
+                    return new ConversionSizeEstimate(est, (long)(est * 0.85), (long)(est * 0.99), IsApproximate: true, "StreamCopy");
+                }
+
+            case LocalConversionPreset.NormalizeAudioLufs:
+                if (probe?.HasVideo == true && sourceSize > 0)
+                {
+                    var est = Math.Max(4096L, (long)(sourceSize * trimRatio));
+                    return new ConversionSizeEstimate(est, (long)(est * 0.90), (long)(est * 1.12), IsApproximate: true, "AudioNormalize");
+                }
+                else if (effectiveDur > 0)
+                {
+                    var est = Math.Max(4096L, (long)(224.0 * 1000.0 / 8.0 * effectiveDur));
+                    return new ConversionSizeEstimate(est, (long)(est * 0.80), (long)(est * 1.25), IsApproximate: true, "AudioBitrate");
+                }
+                return null;
+
+            case LocalConversionPreset.ExtractAudio:
+                if (effectiveDur <= 0)
+                    return sourceSize > 0 ? new ConversionSizeEstimate(Math.Max(4096L, sourceSize / 4), sourceSize / 6, sourceSize / 2, true, "AudioFallback") : null;
+                {
+                    if (request.PreserveOriginalAudioQuality && sourceSize > 0 && probe?.HasVideo == false)
+                    {
+                        var copyEst = Math.Max(4096L, (long)(sourceSize * trimRatio));
+                        return new ConversionSizeEstimate(copyEst, (long)(copyEst * 0.95), (long)(copyEst * 1.05), true, "StreamCopy");
+                    }
+
+                    var sr = request.AudioSampleRate is 44100 or 48000 ? request.AudioSampleRate : (probe?.AudioSampleRate ?? 44100);
+                    var ch = request.AudioChannels is 1 or 2 ? request.AudioChannels : (probe?.AudioChannels ?? 2);
+                    double kbps = request.AudioFormat switch
+                    {
+                        AudioFormat.Wav or AudioFormat.Aiff => sr * ch * 16.0 / 1000.0,
+                        AudioFormat.Flac or AudioFormat.Alac => sr * ch * 16.0 / 1000.0 * 0.58,
+                        _ when request.AudioVbrQuality.HasValue => request.AudioVbrQuality.Value switch
+                        {
+                            <= 1 => 245,
+                            <= 3 => 190,
+                            <= 5 => 145,
+                            _ => 115
+                        },
+                        _ => request.AudioBitrate == AudioBitrate.Original ? 256.0 : (int)request.AudioBitrate
+                    };
+
+                    var est = Math.Max(4096L, (long)(kbps * 1000.0 / 8.0 * effectiveDur));
+                    return new ConversionSizeEstimate(est, (long)(est * 0.85), (long)(est * 1.18), IsApproximate: true, "AudioBitrate");
+                }
+
+            case LocalConversionPreset.ConvertToGif:
+            case LocalConversionPreset.ConvertToWebP:
+                if (effectiveDur <= 0) return null;
+                {
+                    var fps = Math.Clamp(request.AnimatedFps, 5, 30);
+                    var maxW = Math.Clamp(request.AnimatedMaxWidth, 160, 1280);
+                    var srcW = probe?.Width ?? 1280;
+                    var srcH = probe?.Height ?? 720;
+                    var outW = Math.Min(srcW, maxW);
+                    var outH = srcW > 0 ? Math.Max(60, (int)Math.Round(srcH * (outW / (double)srcW))) : (int)(outW * 9.0 / 16.0);
+                    var bpp = request.Preset == LocalConversionPreset.ConvertToGif ? 0.52 : 0.22;
+                    var est = Math.Max(16384L, (long)(outW * outH * fps * effectiveDur * bpp / 8.0));
+                    return new ConversionSizeEstimate(est, (long)(est * 0.55), (long)(est * 1.65), IsApproximate: true, "AnimatedEstimate");
+                }
+
+            case LocalConversionPreset.CustomVideo:
+                if (request.CustomVideoFormat == CustomVideoOutputFormat.Gif)
+                {
+                    var gifReq = request with
+                    {
+                        Preset = LocalConversionPreset.ConvertToGif,
+                        AnimatedFps = request.CustomVideoFps is >= 5 and <= 30 ? (int)Math.Round(request.CustomVideoFps) : 15,
+                        AnimatedMaxWidth = request.CustomVideoMaxHeight > 0 ? (int)Math.Round(request.CustomVideoMaxHeight * 16.0 / 9.0) : 640
+                    };
+                    return EstimateOutputSize(gifReq, probe);
+                }
+                return EstimateVideoEncodeSize(
+                    effectiveDur,
+                    probe,
+                    targetMaxHeight: request.CustomVideoMaxHeight,
+                    targetFps: request.CustomVideoFps,
+                    codec: ResolveCustomVideoCodec(request),
+                    crf: Math.Clamp(request.CustomVideoCrf, 14, 38),
+                    audioKbps: ResolveCustomAudioEstimateKbps(request, probe));
+
+            case LocalConversionPreset.ResizeResolution:
+                return EstimateVideoEncodeSize(
+                    effectiveDur,
+                    probe,
+                    targetMaxHeight: ClampResizeHeight(request.TargetResizeHeight),
+                    targetFps: 0,
+                    codec: VideoCodecPreference.H264,
+                    crf: 20,
+                    audioKbps: probe?.HasAudio == false ? 0 : 192);
+
+            case LocalConversionPreset.PrepareForEditorsHdrToSdrCfr:
+                return EstimateVideoEncodeSize(
+                    effectiveDur,
+                    probe,
+                    targetMaxHeight: 0,
+                    targetFps: ResolveEditorialCfrFps(probe?.Fps, request.TargetCfrFps),
+                    codec: VideoCodecPreference.H264,
+                    crf: 18,
+                    audioKbps: probe?.HasAudio == false ? 0 : 192);
+
+            default:
+                return sourceSize > 0
+                    ? new ConversionSizeEstimate(sourceSize, (long)(sourceSize * 0.8), (long)(sourceSize * 1.2), true, "Fallback")
+                    : null;
+        }
+    }
+
+    private static ConversionSizeEstimate? EstimateVideoEncodeSize(
+        double effectiveDur,
+        LocalMediaProbeResult? probe,
+        int targetMaxHeight,
+        double targetFps,
+        VideoCodecPreference codec,
+        int crf,
+        int audioKbps)
+    {
+        if (effectiveDur <= 0)
+            return null;
+
+        var srcW = probe?.Width is > 0 ? probe.Width.Value : 1920;
+        var srcH = probe?.Height is > 0 ? probe.Height.Value : 1080;
+        var outH = targetMaxHeight > 0 ? Math.Min(srcH, targetMaxHeight) : srcH;
+        var scaleRatio = srcH > 0 ? outH / (double)srcH : 1.0;
+        var outW = Math.Max(2, (int)Math.Round(srcW * scaleRatio));
+
+        var srcFps = probe?.Fps is > 0 and <= 240 ? probe.Fps.Value : 30.0;
+        var outFps = targetFps is >= 5 and <= 120 ? targetFps : srcFps;
+
+        // Baseline H.264 CRF 22 bitrate scaled by pixel area and sqrt-weighted frame rate
+        var pixelFactor = (outW * (double)outH) / (1920.0 * 1080.0);
+        var fpsFactor = Math.Pow(Math.Max(10.0, outFps) / 30.0, 0.65);
+        var baseH264Crf22Kbps = 4200.0 * Math.Max(0.08, pixelFactor) * fpsFactor;
+
+        // If source bitrate is known and much lower (e.g., screen recording), blend gently to avoid wild overestimation
+        if (probe?.BitrateBps is > 0)
+        {
+            var srcVideoKbps = Math.Max(150.0, probe.BitrateBps.Value / 1000.0 - 160.0);
+            var scaledSrc = srcVideoKbps * Math.Pow(scaleRatio, 1.55);
+            baseH264Crf22Kbps = (baseH264Crf22Kbps * 0.55) + (scaledSrc * 0.45);
+        }
+
+        // CRF doubles/halves bitrate roughly every 6 steps
+        var crfFactor = Math.Pow(2.0, (22.0 - crf) / 6.0);
+        var codecFactor = codec switch
+        {
+            VideoCodecPreference.H265 => 0.68,
+            VideoCodecPreference.Vp9 => 0.72,
+            VideoCodecPreference.Av1 => 0.58,
+            _ => 1.0
+        };
+
+        var estVideoKbps = Math.Clamp(baseH264Crf22Kbps * crfFactor * codecFactor, 120.0, 120_000.0);
+        var totalKbps = estVideoKbps + Math.Max(0, audioKbps);
+        var estBytes = Math.Max(8192L, (long)(totalKbps * 1000.0 / 8.0 * effectiveDur * 1.02));
+        return new ConversionSizeEstimate(
+            estBytes,
+            (long)(estBytes * 0.70),
+            (long)(estBytes * 1.35),
+            IsApproximate: true,
+            Basis: "CrfBitrate");
+    }
+
+    private static int ResolveCustomAudioEstimateKbps(LocalConversionRequest request, LocalMediaProbeResult? probe)
+    {
+        if (probe?.HasAudio == false || request.CustomVideoAudioCodec == CustomVideoAudioCodec.None)
+            return 0;
+
+        return request.CustomVideoAudioCodec switch
+        {
+            CustomVideoAudioCodec.Flac => 800,
+            CustomVideoAudioCodec.Opus => Math.Clamp(request.CustomVideoAudioBitrateKbps > 0 ? request.CustomVideoAudioBitrateKbps : 160, 64, 320),
+            CustomVideoAudioCodec.Mp3 => Math.Clamp(request.CustomVideoAudioBitrateKbps > 0 ? request.CustomVideoAudioBitrateKbps : 192, 96, 320),
+            CustomVideoAudioCodec.Copy => 192,
+            _ => Math.Clamp(request.CustomVideoAudioBitrateKbps > 0 ? request.CustomVideoAudioBitrateKbps : 192, 64, 320)
+        };
+    }
+
+    public static VideoCodecPreference ResolveCustomVideoCodec(LocalConversionRequest request)
+    {
+        if (request.CustomVideoFormat == CustomVideoOutputFormat.WebM)
+        {
+            return request.CustomVideoCodec is VideoCodecPreference.Vp9 or VideoCodecPreference.Av1
+                ? request.CustomVideoCodec
+                : VideoCodecPreference.Vp9;
+        }
+
+        if (request.CustomVideoFormat == CustomVideoOutputFormat.Wmv)
+            return VideoCodecPreference.Auto; // WMV uses native wmv2 encoder for broad Windows compatibility
+
+        if (request.CustomVideoFormat == CustomVideoOutputFormat.Ts)
+        {
+            return request.CustomVideoCodec == VideoCodecPreference.H265
+                ? VideoCodecPreference.H265
+                : VideoCodecPreference.H264;
+        }
+
+        return request.CustomVideoCodec == VideoCodecPreference.Auto
+            ? VideoCodecPreference.H264
+            : request.CustomVideoCodec;
+    }
+
+    public static string GetCustomVideoExtension(CustomVideoOutputFormat format) => format switch
+    {
+        CustomVideoOutputFormat.Mkv => "mkv",
+        CustomVideoOutputFormat.Mov => "mov",
+        CustomVideoOutputFormat.Avi => "avi",
+        CustomVideoOutputFormat.WebM => "webm",
+        CustomVideoOutputFormat.M4v => "m4v",
+        CustomVideoOutputFormat.Ts => "ts",
+        CustomVideoOutputFormat.Wmv => "wmv",
+        CustomVideoOutputFormat.Gif => "gif",
+        _ => "mp4"
+    };
+
     private static long EstimateOutputBytes(LocalConversionRequest request, long inputSizeBytes) =>
         request.Preset switch
         {
@@ -1252,6 +1728,69 @@ public sealed class LocalMediaConverterService : ILocalMediaConverterService
 
         switch (request.Preset)
         {
+            case LocalConversionPreset.CustomVideo:
+                {
+                    if (request.CustomVideoFormat == CustomVideoOutputFormat.Gif)
+                    {
+                        var gifFps = request.CustomVideoFps is >= 5 and <= 30
+                            ? (int)Math.Round(request.CustomVideoFps)
+                            : Math.Clamp(request.AnimatedFps, 5, 30);
+                        var gifScale = request.CustomVideoMaxHeight > 0
+                            ? $"scale=-1:'min(ih,{Math.Clamp(request.CustomVideoMaxHeight, 120, 1080)})':flags=lanczos"
+                            : $"scale='min(iw,{Math.Clamp(request.AnimatedMaxWidth, 160, 1280)})':-1:flags=lanczos";
+                        args.AddRange([
+                            "-vf", $"fps={gifFps},{gifScale},split[s0][s1];[s0]palettegen=stats_mode=diff[p];[s1][p]paletteuse=dither=bayer:bayer_scale=5",
+                            "-loop", "0",
+                            outputPath
+                        ]);
+                        break;
+                    }
+
+                    var crf = Math.Clamp(request.CustomVideoCrf, 14, 38);
+                    var maxH = request.CustomVideoMaxHeight > 0 ? Math.Clamp(request.CustomVideoMaxHeight, 144, 4320) : 0;
+
+                    if (maxH > 0)
+                    {
+                        args.AddRange(["-vf", $"scale=-2:'trunc(min(ih,{maxH})/2)*2'"]);
+                    }
+                    else if (NeedsEvenDimensionsFilter(probe))
+                    {
+                        args.AddRange(["-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2"]);
+                    }
+
+                    if (request.CustomVideoFps is >= 5 and <= 120)
+                    {
+                        args.AddRange(["-r", request.CustomVideoFps.ToString("0.###", CultureInfo.InvariantCulture)]);
+                    }
+
+                    if (request.CustomVideoFormat == CustomVideoOutputFormat.Wmv)
+                    {
+                        // Map CRF (14..38) to wmv2 q:v scale (2..18)
+                        var wmvQ = Math.Clamp((int)Math.Round((crf - 12) * 0.65), 2, 18);
+                        args.AddRange(["-c:v", "wmv2", "-q:v", wmvQ.ToString(CultureInfo.InvariantCulture)]);
+                    }
+                    else
+                    {
+                        var resolvedCodec = ResolveCustomVideoCodec(request);
+                        AppendCustomVideoCodecArgs(
+                            args,
+                            resolvedCodec,
+                            request.CustomVideoFormat,
+                            request.HardwareAcceleration,
+                            hwCaps,
+                            request.ConversionPreset,
+                            crf);
+                    }
+
+                    AppendCustomVideoAudioArgs(args, request, probe, hasAudio);
+
+                    if (request.CustomVideoFormat is CustomVideoOutputFormat.Mp4 or CustomVideoOutputFormat.Mov or CustomVideoOutputFormat.M4v)
+                        args.AddRange(["-movflags", "+faststart"]);
+
+                    args.Add(outputPath);
+                    break;
+                }
+
             case LocalConversionPreset.CompressDiscord10Mb:
             case LocalConversionPreset.CompressWhatsApp25Mb:
             case LocalConversionPreset.CompressCustomTargetMb:
@@ -1488,6 +2027,15 @@ public sealed class LocalMediaConverterService : ILocalMediaConverterService
         var rawExt = Path.GetExtension(request.InputFilePath ?? string.Empty).TrimStart('.').ToLowerInvariant();
         var isSupportedInputExt = !string.IsNullOrEmpty(rawExt) && SupportedMediaExtensions.Contains("." + rawExt);
 
+        if (request.Preset == LocalConversionPreset.CustomVideo)
+        {
+            var customExt = GetCustomVideoExtension(request.CustomVideoFormat);
+            var suffix = string.Equals(rawExt, customExt, StringComparison.OrdinalIgnoreCase)
+                ? "_converted"
+                : string.Empty;
+            return (customExt, suffix);
+        }
+
         if (request.Preset == LocalConversionPreset.RemoveAudioMute)
         {
             var muteExt = rawExt is "mp4" or "mkv" or "mov" or "webm" or "avi" or "flv" or "wmv" or "m4v" or "ts" or "mts" or "3gp" or "ogv"
@@ -1721,12 +2269,151 @@ public sealed class LocalMediaConverterService : ILocalMediaConverterService
         }
     }
 
+    private static void AppendCustomVideoCodecArgs(
+        List<string> args,
+        VideoCodecPreference codec,
+        CustomVideoOutputFormat container,
+        HardwareAccelerationMode requestedHw,
+        HardwareEncoderCapabilities? hwCaps,
+        string conversionPreset,
+        int crf)
+    {
+        var preset = conversionPreset is "fast" or "medium" or "slow" ? conversionPreset : "medium";
+        switch (codec)
+        {
+            case VideoCodecPreference.H265:
+                {
+                    var hevcMode = ResolveHardwareMode(requestedHw, hwCaps, forHevc: true);
+                    switch (hevcMode)
+                    {
+                        case HardwareAccelerationMode.NvidiaNvenc:
+                            args.AddRange(["-c:v", "hevc_nvenc", "-preset", "p4", "-cq", crf.ToString(CultureInfo.InvariantCulture), "-pix_fmt", "yuv420p"]);
+                            break;
+                        case HardwareAccelerationMode.AmdAmf:
+                            args.AddRange(["-c:v", "hevc_amf", "-quality", crf <= 18 ? "quality" : "balanced", "-pix_fmt", "yuv420p"]);
+                            break;
+                        case HardwareAccelerationMode.IntelQsv:
+                            args.AddRange(["-c:v", "hevc_qsv", "-global_quality", crf.ToString(CultureInfo.InvariantCulture), "-pix_fmt", "yuv420p"]);
+                            break;
+                        default:
+                            args.AddRange(["-c:v", "libx265", "-preset", preset, "-crf", crf.ToString(CultureInfo.InvariantCulture), "-pix_fmt", "yuv420p"]);
+                            break;
+                    }
+
+                    if (container is CustomVideoOutputFormat.Mp4 or CustomVideoOutputFormat.Mov or CustomVideoOutputFormat.M4v)
+                        args.AddRange(["-tag:v", "hvc1"]);
+                    break;
+                }
+
+            case VideoCodecPreference.Vp9:
+                {
+                    var vp9Crf = Math.Clamp(crf + 6, 15, 50);
+                    args.AddRange(["-c:v", "libvpx-vp9", "-crf", vp9Crf.ToString(CultureInfo.InvariantCulture), "-b:v", "0", "-row-mt", "1", "-pix_fmt", "yuv420p"]);
+                    break;
+                }
+
+            case VideoCodecPreference.Av1:
+                {
+                    var av1Crf = Math.Clamp(crf + 6, 18, 50);
+                    args.AddRange(["-c:v", "libsvtav1", "-crf", av1Crf.ToString(CultureInfo.InvariantCulture), "-preset", "6", "-pix_fmt", "yuv420p"]);
+                    break;
+                }
+
+            default:
+                AppendH264QualityEncoderArgs(args, requestedHw, hwCaps, preset, crf);
+                break;
+        }
+    }
+
+    private static void AppendCustomVideoAudioArgs(
+        List<string> args,
+        LocalConversionRequest request,
+        LocalMediaProbeResult? probe,
+        bool hasAudio)
+    {
+        if (!hasAudio || request.CustomVideoAudioCodec == CustomVideoAudioCodec.None)
+        {
+            args.Add("-an");
+            return;
+        }
+
+        var bitrateKbps = Math.Clamp(request.CustomVideoAudioBitrateKbps > 0 ? request.CustomVideoAudioBitrateKbps : 192, 64, 320);
+        var container = request.CustomVideoFormat;
+
+        if (request.CustomVideoAudioCodec == CustomVideoAudioCodec.Copy &&
+            IsAudioCodecCompatibleWithContainer(probe?.AudioCodec, container))
+        {
+            args.AddRange(["-c:a", "copy"]);
+            return;
+        }
+
+        if (container == CustomVideoOutputFormat.WebM)
+        {
+            args.AddRange(["-c:a", "libopus", "-b:a", $"{Math.Clamp(bitrateKbps, 64, 256)}k"]);
+            return;
+        }
+
+        if (container == CustomVideoOutputFormat.Wmv)
+        {
+            args.AddRange(["-c:a", "wmav2", "-b:a", $"{bitrateKbps}k"]);
+            return;
+        }
+
+        switch (request.CustomVideoAudioCodec)
+        {
+            case CustomVideoAudioCodec.Opus:
+                args.AddRange(["-c:a", "libopus", "-b:a", $"{bitrateKbps}k"]);
+                break;
+            case CustomVideoAudioCodec.Mp3:
+                args.AddRange(["-c:a", "libmp3lame", "-b:a", $"{bitrateKbps}k"]);
+                break;
+            case CustomVideoAudioCodec.Flac when container is CustomVideoOutputFormat.Mkv or CustomVideoOutputFormat.Mov:
+                args.AddRange(["-c:a", "flac"]);
+                break;
+            default:
+                args.AddRange(["-c:a", "aac", "-b:a", $"{bitrateKbps}k"]);
+                break;
+        }
+    }
+
+    private static bool IsAudioCodecCompatibleWithContainer(string? sourceAudioCodec, CustomVideoOutputFormat container)
+    {
+        if (string.IsNullOrWhiteSpace(sourceAudioCodec))
+            return false;
+
+        var c = sourceAudioCodec.Trim().ToLowerInvariant();
+        return container switch
+        {
+            CustomVideoOutputFormat.Mkv => true,
+            CustomVideoOutputFormat.WebM => c is "opus" or "vorbis",
+            CustomVideoOutputFormat.Wmv => c.StartsWith("wma", StringComparison.Ordinal) || c.Contains("mp3", StringComparison.Ordinal),
+            CustomVideoOutputFormat.Ts => c.Contains("aac", StringComparison.Ordinal) || c.Contains("mp3", StringComparison.Ordinal) || c.Contains("ac3", StringComparison.Ordinal),
+            _ => IsMp4SafeAudioCodec(c)
+        };
+    }
+
     private static HardwareAccelerationMode ResolveHardwareMode(
         HardwareAccelerationMode requested,
-        HardwareEncoderCapabilities? caps)
+        HardwareEncoderCapabilities? caps,
+        bool forHevc = false)
     {
         if (caps is null || requested == HardwareAccelerationMode.CpuOnly)
             return HardwareAccelerationMode.CpuOnly;
+
+        if (forHevc)
+        {
+            return requested switch
+            {
+                HardwareAccelerationMode.NvidiaNvenc => caps.HasHevcNvidiaNvenc ? HardwareAccelerationMode.NvidiaNvenc : HardwareAccelerationMode.CpuOnly,
+                HardwareAccelerationMode.AmdAmf => caps.HasHevcAmdAmf ? HardwareAccelerationMode.AmdAmf : HardwareAccelerationMode.CpuOnly,
+                HardwareAccelerationMode.IntelQsv => caps.HasHevcIntelQsv ? HardwareAccelerationMode.IntelQsv : HardwareAccelerationMode.CpuOnly,
+                HardwareAccelerationMode.Auto => caps.HasHevcNvidiaNvenc ? HardwareAccelerationMode.NvidiaNvenc
+                    : caps.HasHevcAmdAmf ? HardwareAccelerationMode.AmdAmf
+                    : caps.HasHevcIntelQsv ? HardwareAccelerationMode.IntelQsv
+                    : HardwareAccelerationMode.CpuOnly,
+                _ => HardwareAccelerationMode.CpuOnly
+            };
+        }
 
         return requested switch
         {

@@ -484,6 +484,59 @@
                     </StackPanel>
                 </Border>
 
+                <!-- Discreet Collapsible Referer Section for HLS (.m3u8) or 403 Hotlink-Protected Public Streams (v2.3) -->
+                <Border Margin="0,12,0,0" Padding="14,10" CornerRadius="10"
+                        Background="{DynamicResource SurfaceBrush}"
+                        BorderBrush="{DynamicResource HairlineBorderBrush}" BorderThickness="1"
+                        Visibility="{Binding ShowRefererSection, Converter={StaticResource BoolToVis}}">
+                    <StackPanel>
+                        <Grid>
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="&#xE71B;" Style="{StaticResource GlyphIcon}" FontSize="12.5"
+                                           Foreground="{DynamicResource AccentBrush}" Margin="0,0,8,0" />
+                                <TextBlock Text="{DynamicResource Hls_RefererToggleTitle}" FontSize="12.5" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
+                            </StackPanel>
+                            <Button Style="{StaticResource GhostButton}" HorizontalAlignment="Right" Padding="8,3" MinHeight="26"
+                                    Command="{Binding ToggleRefererPanelCommand}">
+                                <TextBlock FontSize="11.5">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Text" Value="{DynamicResource Hls_RefererExpand}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsRefererPanelOpen}" Value="True">
+                                                    <Setter Property="Text" Value="{DynamicResource Action_Close}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </Button>
+                        </Grid>
+
+                        <StackPanel Margin="0,8,0,0" Visibility="{Binding IsRefererPanelOpen, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="{DynamicResource Hls_RefererHint}" Style="{StaticResource CaptionText}"
+                                       TextWrapping="Wrap" Margin="0,0,0,8" />
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBox Grid.Column="0" MinHeight="34" Padding="10,5" Margin="0,0,8,0"
+                                         Text="{Binding RefererUrlInput, UpdateSourceTrigger=PropertyChanged}"
+                                         Tag="{DynamicResource Hls_RefererPlaceholder}" />
+                                <Button Grid.Column="1" Style="{StaticResource SecondaryButton}" Padding="12,5" MinHeight="34"
+                                        Command="{Binding AnalyzeCommand}"
+                                        IsEnabled="{Binding CanAnalyze}"
+                                        Content="{DynamicResource Hls_RefererReanalyze}" />
+                            </Grid>
+                            <TextBlock Text="{Binding RefererValidationError}" FontSize="11.5"
+                                       Foreground="{DynamicResource ErrorBrush}" Margin="2,5,0,0"
+                                       Visibility="{Binding RefererValidationError, Converter={StaticResource StringToVis}}" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
                 <!-- Discreet Optional gallery-dl 1-Click Install Banner (v2.1) -->
                 <Border Margin="0,14,0,0" Padding="14,11" CornerRadius="10"
                         Background="{DynamicResource AccentSubtleBrush}"
@@ -551,6 +604,13 @@
                                             Background="{DynamicResource AccentSubtleBrush}">
                                         <TextBlock Text="{Binding PreviewPlatform}" FontSize="11" FontWeight="SemiBold"
                                                    Foreground="{DynamicResource AccentBrush}" />
+                                    </Border>
+                                    <Border Padding="7,2" CornerRadius="4" Margin="0,0,8,4"
+                                            Background="{DynamicResource WarningBgBrush}"
+                                            BorderBrush="{DynamicResource WarningBrush}" BorderThickness="1"
+                                            Visibility="{Binding IsHlsStreamResult, Converter={StaticResource BoolToVis}}">
+                                        <TextBlock Text="HLS (.m3u8)" FontSize="11" FontWeight="Bold"
+                                                   Foreground="{DynamicResource WarningBrush}" />
                                     </Border>
                                     <Border Padding="7,2" CornerRadius="4" Margin="0,0,8,4"
                                             Background="{DynamicResource SuccessBgBrush}"
@@ -899,8 +959,49 @@
                             </StackPanel>
                         </Border>
 
-                        <!-- Divider -->
+                            <!-- Divider -->
                         <Border Height="1" Background="{DynamicResource HairlineBorderBrush}" Margin="0,16,0,14" />
+
+                        <!-- Saved Download Profiles Quick Bar (v2.3) -->
+                        <StackPanel Margin="0,0,0,10">
+                            <WrapPanel VerticalAlignment="Center">
+                                <ComboBox Width="184" MinHeight="30" Margin="0,0,8,4"
+                                          ItemsSource="{Binding SavedDownloadProfiles}"
+                                          SelectedItem="{Binding SelectedDownloadProfile}"
+                                          DisplayMemberPath="Name"
+                                          Visibility="{Binding HasSavedDownloadProfiles, Converter={StaticResource BoolToVis}}"
+                                          ToolTip="{DynamicResource Profile_SelectTooltip}" />
+                                <Button Style="{StaticResource GhostButton}" Padding="9,4" MinHeight="28" Margin="0,0,0,4"
+                                        Command="{Binding ToggleDownloadProfileEditorCommand}"
+                                        ToolTip="{DynamicResource Profile_ManageTooltip}">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="&#xE74E;" Style="{StaticResource GlyphIcon}" FontSize="11.5" Margin="0,0,6,0" />
+                                        <TextBlock Text="{DynamicResource Profile_Button}" FontSize="11.5" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                            </WrapPanel>
+                            <Border Padding="10,8" Margin="0,4,0,0" CornerRadius="7"
+                                    Background="{DynamicResource InputFillBrush}"
+                                    BorderBrush="{DynamicResource HairlineBorderBrush}" BorderThickness="1"
+                                    Visibility="{Binding IsDownloadProfileEditorOpen, Converter={StaticResource BoolToVis}}">
+                                <WrapPanel VerticalAlignment="Center">
+                                    <TextBox Width="200" MinHeight="30" Padding="9,4" Margin="0,0,8,4"
+                                             Text="{Binding DownloadProfileNameInput, UpdateSourceTrigger=PropertyChanged}"
+                                             Tag="{DynamicResource Profile_NamePlaceholder}" />
+                                    <Button Style="{StaticResource PrimaryButton}" Padding="11,4" MinHeight="30" Margin="0,0,6,4"
+                                            Command="{Binding SaveNewDownloadProfileCommand}"
+                                            Content="{DynamicResource Profile_SaveNew}" />
+                                    <Button Style="{StaticResource SecondaryButton}" Padding="10,4" MinHeight="30" Margin="0,0,6,4"
+                                            Visibility="{Binding HasSelectedDownloadProfile, Converter={StaticResource BoolToVis}}"
+                                            Command="{Binding UpdateSelectedDownloadProfileCommand}"
+                                            Content="{DynamicResource Profile_UpdateSelected}" />
+                                    <Button Style="{StaticResource DangerGhostButton}" Padding="9,4" MinHeight="30" Margin="0,0,0,4"
+                                            Visibility="{Binding HasSelectedDownloadProfile, Converter={StaticResource BoolToVis}}"
+                                            Command="{Binding DeleteSelectedDownloadProfileCommand}"
+                                            Content="{DynamicResource Action_Delete}" />
+                                </WrapPanel>
+                            </Border>
+                        </StackPanel>
 
                         <!-- Output Mode Switcher + Contextual Clip / Trim Toggle (responsive wrap) -->
                         <WrapPanel Margin="0,0,0,10" VerticalAlignment="Center">
@@ -926,7 +1027,7 @@
                             </Border>
 
                             <!-- Clip / Trim Pill Button -->
-                            <Button Padding="11,5" MinHeight="32" Margin="0,0,0,6"
+                            <Button Padding="11,5" MinHeight="32" Margin="0,0,8,6"
                                     Visibility="{Binding CanUseClip, Converter={StaticResource BoolToVis}}"
                                     Command="{Binding ToggleClipPanelCommand}"
                                     ToolTip="{DynamicResource Home_ClipTooltip}">

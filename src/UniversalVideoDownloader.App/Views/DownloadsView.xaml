@@ -172,6 +172,7 @@
                                 <MenuItem Header="{DynamicResource Action_Cancel}" Command="{Binding CancelCommand}" IsEnabled="{Binding CanCancel}" />
                                 <MenuItem Header="{DynamicResource Action_Retry}" Command="{Binding RetryCommand}" IsEnabled="{Binding CanRetry}" />
                                 <Separator />
+                                <MenuItem Header="{DynamicResource Viewer_OpenQuickPreview}" InputGestureText="Space" Command="{Binding ViewInViewerCommand}" IsEnabled="{Binding CanOpenFile}" />
                                 <MenuItem Header="{DynamicResource Action_OpenFile}" Command="{Binding OpenFileCommand}" IsEnabled="{Binding CanOpenFile}" />
                                 <MenuItem Header="{DynamicResource Action_OpenFolder}" Command="{Binding OpenFolderCommand}" />
                                 <MenuItem Header="{DynamicResource Action_CopyFile}" InputGestureText="Ctrl+C" Command="{Binding CopyFileCommand}" IsEnabled="{Binding CanOpenFile}" />
@@ -271,6 +272,11 @@
                                             Visibility="{Binding CanRetry, Converter={StaticResource BoolToVis}}"
                                             ToolTip="{DynamicResource Action_Retry}" AutomationProperties.Name="{DynamicResource Action_Retry}">
                                         <TextBlock Text="&#xE72C;" Style="{StaticResource GlyphIcon}" FontSize="13" />
+                                    </Button>
+                                    <Button Style="{StaticResource GhostButton}" Command="{Binding ViewInViewerCommand}"
+                                            Visibility="{Binding CanOpenFile, Converter={StaticResource BoolToVis}}"
+                                            ToolTip="{DynamicResource Viewer_OpenQuickPreview}" AutomationProperties.Name="{DynamicResource Viewer_OpenQuickPreview}">
+                                        <TextBlock Text="&#xE7B3;" Style="{StaticResource GlyphIcon}" FontSize="13" />
                                     </Button>
                                     <Button Style="{StaticResource GhostButton}" Command="{Binding SendToConverterCommand}"
                                             Visibility="{Binding CanSendToConverter, Converter={StaticResource BoolToVis}}"

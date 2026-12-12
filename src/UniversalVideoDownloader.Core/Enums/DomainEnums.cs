@@ -87,6 +87,7 @@ public enum PostQueueAction
 
 public enum LocalConversionPreset
 {
+    CustomVideo,
     CompressDiscord10Mb,
     CompressWhatsApp25Mb,
     CompressCustomTargetMb,
@@ -100,6 +101,64 @@ public enum LocalConversionPreset
     RemoveAudioMute,
     ConvertToGif,
     ConvertToWebP
+}
+
+public enum CustomVideoOutputFormat
+{
+    Mp4,
+    Mkv,
+    Mov,
+    Avi,
+    WebM,
+    M4v,
+    Ts,
+    Wmv,
+    Gif
+}
+
+public enum CustomVideoAudioCodec
+{
+    Auto,
+    Copy,
+    Aac,
+    Opus,
+    Mp3,
+    Flac,
+    None
+}
+
+public enum MediaProfileScope
+{
+    Download,
+    Converter
+}
+
+public enum FrameExtractionMode
+{
+    EveryNSeconds,
+    FramesPerSecond,
+    TimeRange
+}
+
+public enum FrameOutputImageFormat
+{
+    Png,
+    Jpg,
+    WebP
+}
+
+public enum BatchRenameCaseMode
+{
+    KeepOriginal,
+    Lowercase,
+    Uppercase,
+    TitleCase
+}
+
+public enum DuplicateScanMode
+{
+    ExactHash,
+    SimilarImages
 }
 
 public enum VideoQualityPreset
