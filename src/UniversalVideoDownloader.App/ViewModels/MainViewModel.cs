@@ -26,6 +26,10 @@ public sealed partial class MainViewModel : ObservableObject
     private readonly IRssSubscriptionService _rssService;
     private readonly IProfileService _profileService;
     private readonly IOptionalComponentManager _optionalComponentManager;
+    private readonly IAutomationEngine _automationEngine;
+    private readonly IWatchFolderService _watchFolderService;
+    private readonly IDownloadSchedulerService _schedulerService;
+    private readonly IBookmarksRepository _bookmarksRepo;
     private readonly CompanionBridgeServer _companionBridge;
     private readonly CaptureCoordinatorService _captureCoordinator;
     private readonly TrayIconService _trayIcon;
@@ -42,6 +46,7 @@ public sealed partial class MainViewModel : ObservableObject
     public HistoryViewModel History { get; }
     public ConverterViewModel Converter { get; }
     public ToolsViewModel Tools { get; }
+    public AutomationsViewModel Automations { get; }
     public SettingsViewModel Settings { get; }
     public MediaViewerViewModel MediaViewer { get; }
 
@@ -106,11 +111,13 @@ public sealed partial class MainViewModel : ObservableObject
     public bool IsHistorySelected => SelectedTabIndex == 2;
     public bool IsConverterSelected => SelectedTabIndex == 3;
     public bool IsToolsSelected => SelectedTabIndex == 4;
-    public bool IsSettingsSelected => SelectedTabIndex == 5;
+    public bool IsAutomationsSelected => SelectedTabIndex == 5;
+    public bool IsSettingsSelected => SelectedTabIndex == 6;
     public bool HasAnyModalOpen => IsAppUpdatePromptVisible || IsPowerCountdownVisible || IsMediaInspectorVisible || MediaViewer.IsVisible || Home.IsPlatformsDialogOpen;
     public bool IsBackgroundInteractionEnabled => !HasAnyModalOpen;
     public int ActiveOperationsCount =>
         Downloads.ActiveCount +
+        Automations.ActiveRunsCount +
         (Converter.IsConverting ? Math.Max(1, Converter.ActiveProcessingCount) : 0) +
         (_captureCoordinator.IsRecording ? 1 : 0);
     public bool HasActiveOperations => ActiveOperationsCount > 0;
@@ -121,6 +128,7 @@ public sealed partial class MainViewModel : ObservableObject
         HistoryViewModel history,
         ConverterViewModel converter,
         ToolsViewModel tools,
+        AutomationsViewModel automations,
         SettingsViewModel settings,
         MediaViewerViewModel mediaViewer,
         ISettingsService settingsService,
@@ -133,6 +141,10 @@ public sealed partial class MainViewModel : ObservableObject
         IRssSubscriptionService rssService,
         IProfileService profileService,
         IOptionalComponentManager optionalComponentManager,
+        IAutomationEngine automationEngine,
+        IWatchFolderService watchFolderService,
+        IDownloadSchedulerService schedulerService,
+        IBookmarksRepository bookmarksRepo,
         CompanionBridgeServer companionBridge,
         CaptureCoordinatorService captureCoordinator,
         TrayIconService trayIcon,
@@ -144,6 +156,7 @@ public sealed partial class MainViewModel : ObservableObject
         History = history;
         Converter = converter;
         Tools = tools;
+        Automations = automations;
         Settings = settings;
         MediaViewer = mediaViewer;
         _settingsService = settingsService;
@@ -156,6 +169,10 @@ public sealed partial class MainViewModel : ObservableObject
         _rssService = rssService;
         _profileService = profileService;
         _optionalComponentManager = optionalComponentManager;
+        _automationEngine = automationEngine;
+        _watchFolderService = watchFolderService;
+        _schedulerService = schedulerService;
+        _bookmarksRepo = bookmarksRepo;
         _companionBridge = companionBridge;
         _captureCoordinator = captureCoordinator;
         _trayIcon = trayIcon;
@@ -185,6 +202,24 @@ public sealed partial class MainViewModel : ObservableObject
             SelectedTabIndex = 4;
             Tools.OpenToolById(toolId);
         };
+        Home.BookmarksChanged += (_, _) => _ = Automations.Bookmarks.RefreshAsync();
+
+        Automations.OpenUrlInHomeRequested += async (_, url) =>
+        {
+            SelectedTabIndex = 0;
+            await Home.AnalyzeUrlExternalAsync(url);
+        };
+        Automations.TransientNoticeRequested += (_, n) => ShowTransientNotice(n.Message, n.IsError);
+        Automations.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(AutomationsViewModel.ActiveRunsCount))
+            {
+                OnPropertyChanged(nameof(ActiveOperationsCount));
+                OnPropertyChanged(nameof(HasActiveOperations));
+            }
+        };
+
+        _schedulerService.PostScheduleActionRequested += (_, action) => HandlePostQueueAction(action, null);
 
         Downloads.SendToConverterRequested += async (_, path) => await SendFilesToConverterAsync([path]);
         Downloads.InspectMediaRequested += async (_, path) => await OpenMediaInspectorAsync(path);
@@ -246,6 +281,7 @@ public sealed partial class MainViewModel : ObservableObject
         };
 
         Settings.TransientNoticeRequested += (_, n) => ShowTransientNotice(n.Message, n.IsError);
+        Settings.BackupRestored += (_, _) => _ = RefreshAllAfterBackupRestoreAsync();
 
         Downloads.PostQueueActionTriggered += (_, eArgs) => HandlePostQueueAction(eArgs.Action, eArgs.LastOutputPath);
         Downloads.PropertyChanged += (_, e) =>
@@ -286,6 +322,12 @@ public sealed partial class MainViewModel : ObservableObject
             Application.Current?.Dispatcher.BeginInvoke(() => _shell.OpenInExplorer(path));
         };
 
+        _companionBridge.BookmarkAddedFromBrowser += (_, item) =>
+        {
+            _ = Automations.Bookmarks.RefreshAsync();
+            ShowTransientNotice(LocalizationService.Instance.Format("Bookmarks_BrowserSavedNotice", item.Title));
+        };
+
         _downloadManager.JobCompleted += (_, job) =>
         {
             _notifications.ShowDownloadCompleted(job.FileName, job.OutputFilePath);
@@ -317,6 +359,7 @@ public sealed partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(IsHistorySelected));
         OnPropertyChanged(nameof(IsConverterSelected));
         OnPropertyChanged(nameof(IsToolsSelected));
+        OnPropertyChanged(nameof(IsAutomationsSelected));
         OnPropertyChanged(nameof(IsSettingsSelected));
 
         if (value != 0)
@@ -327,7 +370,26 @@ public sealed partial class MainViewModel : ObservableObject
         if (value == 2)
             _ = History.RefreshAsync();
         else if (value == 5)
+            _ = Automations.RefreshAllAsync();
+        else if (value == 6)
             _ = Settings.InitializeDiagnosticsAsync();
+    }
+
+    private async Task RefreshAllAfterBackupRestoreAsync()
+    {
+        try
+        {
+            await _watchFolderService.InitializeAsync();
+            await Automations.RefreshAllAsync();
+            await Home.RefreshProfilesAsync();
+            await Home.RefreshPodcastsAsync();
+            await Home.RefreshAutomationsAsync();
+            await Converter.RefreshProfilesAsync();
+        }
+        catch
+        {
+            // Non-fatal post-restore refresh error
+        }
     }
 
     public async Task InitializeAsync()
@@ -336,6 +398,10 @@ public sealed partial class MainViewModel : ObservableObject
         await _rssService.InitializeAsync();
         await _profileService.InitializeAsync();
         await _optionalComponentManager.InitializeAsync();
+        await _bookmarksRepo.InitializeAsync();
+        await _automationEngine.InitializeAsync();
+        await _watchFolderService.InitializeAsync();
+        await _schedulerService.InitializeAsync();
         await _captureCoordinator.InitializeAsync();
         _trayIcon.SetCaptureModuleEnabled(_settingsService.Current.Capture?.CaptureModuleEnabled ?? true);
         Downloads.LoadInitialSnapshot();
@@ -343,6 +409,8 @@ public sealed partial class MainViewModel : ObservableObject
         await Home.RefreshRecentDownloadsAsync();
         await Home.RefreshPodcastsAsync();
         await Home.RefreshProfilesAsync();
+        await Home.RefreshAutomationsAsync();
+        await Automations.RefreshAllAsync();
         await Converter.RefreshProfilesAsync();
         ConfigureRssAutoCheckTimer(_settingsService.Current.RssAutoCheckIntervalMinutes);
 
@@ -897,5 +965,6 @@ public sealed partial class MainViewModel : ObservableObject
     [RelayCommand] private void NavigateHistory() => SelectedTabIndex = 2;
     [RelayCommand] private void NavigateConverter() => SelectedTabIndex = 3;
     [RelayCommand] private void NavigateTools() => SelectedTabIndex = 4;
-    [RelayCommand] private void NavigateSettings() => SelectedTabIndex = 5;
+    [RelayCommand] private void NavigateAutomations() => SelectedTabIndex = 5;
+    [RelayCommand] private void NavigateSettings() => SelectedTabIndex = 6;
 }

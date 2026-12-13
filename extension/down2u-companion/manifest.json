@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "down2u Companion",
-  "version": "2.1.0",
-  "description": "Detect videos on compatible sites, mark In/Out clips, track live downloads, and send video, audio, thumbnails, or subtitles straight to down2u.",
+  "version": "3.0.0",
+  "description": "Universal local media picker & clean-room network stream detector (HLS, DASH, audio, video, images, subtitles) connected strictly to your local down2u desktop app.",
   "icons": {
     "16": "icons/icon-16.png",
     "48": "icons/icon-48.png",
@@ -17,13 +17,41 @@
       "128": "icons/icon-128.png"
     }
   },
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  },
+  "commands": {
+    "_execute_action": {
+      "suggested_key": {
+        "default": "Alt+Shift+D"
+      },
+      "description": "Open down2u Companion popup"
+    },
+    "open-side-panel": {
+      "suggested_key": {
+        "default": "Alt+Shift+S"
+      },
+      "description": "Open down2u Streams side panel"
+    }
+  },
   "permissions": [
     "activeTab",
+    "tabs",
     "storage",
     "contextMenus",
-    "alarms"
+    "alarms",
+    "webRequest",
+    "downloads",
+    "notifications",
+    "clipboardWrite",
+    "sidePanel"
   ],
   "host_permissions": [
+    "<all_urls>",
     "http://127.0.0.1:47291/*"
   ],
   "background": {
@@ -32,73 +60,7 @@
   "content_scripts": [
     {
       "matches": [
-        "*://*.youtube.com/*",
-        "*://youtu.be/*",
-        "*://*.youtube-nocookie.com/*",
-        "*://*.instagram.com/*",
-        "*://instagr.am/*",
-        "*://*.tiktok.com/*",
-        "*://*.facebook.com/*",
-        "*://fb.watch/*",
-        "*://*.fb.com/*",
-        "*://*.x.com/*",
-        "*://*.twitter.com/*",
-        "*://fxtwitter.com/*",
-        "*://vxtwitter.com/*",
-        "*://*.bsky.app/*",
-        "*://*.bluesky.app/*",
-        "*://*.pinterest.com/*",
-        "*://pin.it/*",
-        "*://*.pinterest.com.br/*",
-        "*://*.pinterest.co.uk/*",
-        "*://*.pinterest.de/*",
-        "*://*.pinterest.fr/*",
-        "*://*.pinterest.es/*",
-        "*://*.reddit.com/*",
-        "*://redd.it/*",
-        "*://v.redd.it/*",
-        "*://*.vimeo.com/*",
-        "*://*.dailymotion.com/*",
-        "*://dai.ly/*",
-        "*://*.bilibili.com/*",
-        "*://b23.tv/*",
-        "*://*.bilibili.tv/*",
-        "*://*.archive.org/*",
-        "*://*.streamable.com/*",
-        "*://*.tumblr.com/*",
-        "*://*.vk.com/*",
-        "*://*.vkvideo.ru/*",
-        "*://*.vk.ru/*",
-        "*://*.vkplay.live/*",
-        "*://*.threads.net/*",
-        "*://*.threads.com/*",
-        "*://*.rumble.com/*",
-        "*://*.odysee.com/*",
-        "*://*.lbry.tv/*",
-        "*://*.kwai.com/*",
-        "*://*.kw.ai/*",
-        "*://*.kwai-video.com/*",
-        "*://*.twitch.tv/*",
-        "*://*.kick.com/*",
-        "*://*.snapchat.com/*",
-        "*://*.peertube.tv/*",
-        "*://*.tilvids.com/*",
-        "*://*.framatube.org/*",
-        "*://*.makertube.net/*",
-        "*://*.spectra.video/*",
-        "*://*.tube.tchncs.de/*",
-        "*://*.peertube.social/*",
-        "*://video.blender.org/*",
-        "*://*.bitchute.com/*",
-        "*://*.medal.tv/*",
-        "*://*.nicovideo.jp/*",
-        "*://nico.ms/*",
-        "*://*.soundcloud.com/*",
-        "*://*.bandcamp.com/*",
-        "*://*.loom.com/*",
-        "*://*.ted.com/*",
-        "*://*.imgur.com/*",
-        "*://*.coub.com/*"
+        "<all_urls>"
       ],
       "js": [
         "content.js"
@@ -113,73 +75,7 @@
         "icons/icon-48.png"
       ],
       "matches": [
-        "*://*.youtube.com/*",
-        "*://youtu.be/*",
-        "*://*.youtube-nocookie.com/*",
-        "*://*.instagram.com/*",
-        "*://instagr.am/*",
-        "*://*.tiktok.com/*",
-        "*://*.facebook.com/*",
-        "*://fb.watch/*",
-        "*://*.fb.com/*",
-        "*://*.x.com/*",
-        "*://*.twitter.com/*",
-        "*://fxtwitter.com/*",
-        "*://vxtwitter.com/*",
-        "*://*.bsky.app/*",
-        "*://*.bluesky.app/*",
-        "*://*.pinterest.com/*",
-        "*://pin.it/*",
-        "*://*.pinterest.com.br/*",
-        "*://*.pinterest.co.uk/*",
-        "*://*.pinterest.de/*",
-        "*://*.pinterest.fr/*",
-        "*://*.pinterest.es/*",
-        "*://*.reddit.com/*",
-        "*://redd.it/*",
-        "*://v.redd.it/*",
-        "*://*.vimeo.com/*",
-        "*://*.dailymotion.com/*",
-        "*://dai.ly/*",
-        "*://*.bilibili.com/*",
-        "*://b23.tv/*",
-        "*://*.bilibili.tv/*",
-        "*://*.archive.org/*",
-        "*://*.streamable.com/*",
-        "*://*.tumblr.com/*",
-        "*://*.vk.com/*",
-        "*://*.vkvideo.ru/*",
-        "*://*.vk.ru/*",
-        "*://*.vkplay.live/*",
-        "*://*.threads.net/*",
-        "*://*.threads.com/*",
-        "*://*.rumble.com/*",
-        "*://*.odysee.com/*",
-        "*://*.lbry.tv/*",
-        "*://*.kwai.com/*",
-        "*://*.kw.ai/*",
-        "*://*.kwai-video.com/*",
-        "*://*.twitch.tv/*",
-        "*://*.kick.com/*",
-        "*://*.snapchat.com/*",
-        "*://*.peertube.tv/*",
-        "*://*.tilvids.com/*",
-        "*://*.framatube.org/*",
-        "*://*.makertube.net/*",
-        "*://*.spectra.video/*",
-        "*://*.tube.tchncs.de/*",
-        "*://*.peertube.social/*",
-        "*://video.blender.org/*",
-        "*://*.bitchute.com/*",
-        "*://*.medal.tv/*",
-        "*://*.nicovideo.jp/*",
-        "*://nico.ms/*",
-        "*://*.soundcloud.com/*",
-        "*://*.bandcamp.com/*",
-        "*://*.loom.com/*",
-        "*://*.ted.com/*",
-        "*://*.imgur.com/*",
-        "*://*.coub.com/*"
+        "<all_urls>"
       ]
     }
   ]

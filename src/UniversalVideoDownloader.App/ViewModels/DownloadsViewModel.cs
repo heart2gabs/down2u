@@ -288,6 +288,7 @@ public sealed partial class DownloadsViewModel : ObservableObject
     private readonly IDependencyManager _dependencyManager;
     private readonly ISettingsService _settingsService;
     private readonly ShellService _shell;
+    private readonly IAutomationEngine? _automationEngine;
     private readonly Dictionary<string, DownloadItemViewModel> _index = new();
     private bool _sawActiveSincePostActionArmed;
     private bool _completedAnyInCurrentRun;
@@ -302,8 +303,12 @@ public sealed partial class DownloadsViewModel : ObservableObject
 
     public ObservableCollection<DownloadItemViewModel> AllItems { get; } = [];
     public ObservableCollection<DownloadItemViewModel> FilteredItems { get; } = [];
+    public ObservableCollection<AutomationRunItemViewModel> AutomationRuns { get; } = [];
     public ObservableCollection<SpeedLimitOption> SpeedLimitOptions { get; } = [];
     public IReadOnlyList<PostQueueAction> PostQueueActions { get; } = Enum.GetValues<PostQueueAction>();
+
+    [ObservableProperty] private int _activeAutomationCount;
+    public bool HasAutomationRuns => AutomationRuns.Count > 0;
 
     [ObservableProperty] private SpeedLimitOption? _selectedSpeedLimit;
     [ObservableProperty] private PostQueueAction _selectedPostQueueAction = PostQueueAction.None;
@@ -327,12 +332,14 @@ public sealed partial class DownloadsViewModel : ObservableObject
         IDownloadManager manager,
         IDependencyManager dependencyManager,
         ISettingsService settingsService,
-        ShellService shell)
+        ShellService shell,
+        IAutomationEngine? automationEngine = null)
     {
         _manager = manager;
         _dependencyManager = dependencyManager;
         _settingsService = settingsService;
         _shell = shell;
+        _automationEngine = automationEngine;
 
         RebuildSpeedLimitOptions(settingsService.Current.SpeedLimitKbps);
 
@@ -346,10 +353,18 @@ public sealed partial class DownloadsViewModel : ObservableObject
             _lastCompletedOutputPath = job.OutputFilePath;
             CheckPostQueueCompletion();
         });
+        if (_automationEngine is not null)
+        {
+            _automationEngine.RunAdded += (_, run) => RunOnUi(() => UpsertAutomationRun(run));
+            _automationEngine.RunUpdated += (_, run) => RunOnUi(() => UpsertAutomationRun(run));
+            _automationEngine.RunCompleted += (_, run) => RunOnUi(() => UpsertAutomationRun(run));
+            _automationEngine.RunFailed += (_, run) => RunOnUi(() => UpsertAutomationRun(run));
+        }
         LocalizationService.Instance.LanguageChanged += (_, _) => RunOnUi(() =>
         {
             foreach (var item in AllItems)
                 item.RefreshLocalizedStatus();
+            LoadAutomationRunsSnapshot();
             RebuildSpeedLimitOptions(_settingsService.Current.SpeedLimitKbps);
             OnPropertyChanged(nameof(PostQueueActions));
         });
@@ -414,6 +429,64 @@ public sealed partial class DownloadsViewModel : ObservableObject
             }
             RebuildFilterAndMetrics();
         });
+        LoadAutomationRunsSnapshot();
+    }
+
+    public void LoadAutomationRunsSnapshot()
+    {
+        if (_automationEngine is null) return;
+        var snap = _automationEngine.GetRunsSnapshot().Take(6).ToList();
+        RunOnUi(() =>
+        {
+            AutomationRuns.Clear();
+            foreach (var r in snap)
+                AutomationRuns.Add(new AutomationRunItemViewModel(r));
+            RefreshAutomationQueueMetrics();
+        });
+    }
+
+    private void UpsertAutomationRun(AutomationRun run)
+    {
+        var existing = AutomationRuns.FirstOrDefault(r => r.Id == run.Id);
+        if (existing is not null)
+        {
+            existing.UpdateFromModel(run);
+        }
+        else
+        {
+            AutomationRuns.Insert(0, new AutomationRunItemViewModel(run));
+            while (AutomationRuns.Count > 6)
+                AutomationRuns.RemoveAt(AutomationRuns.Count - 1);
+        }
+        RefreshAutomationQueueMetrics();
+    }
+
+    private void RefreshAutomationQueueMetrics()
+    {
+        ActiveAutomationCount = AutomationRuns.Count(r => r.IsRunning);
+        OnPropertyChanged(nameof(HasAutomationRuns));
+        IsEmpty = FilteredItems.Count == 0 && AutomationRuns.Count == 0;
+    }
+
+    [RelayCommand]
+    private async Task RetryAutomationStepAsync(AutomationRunItemViewModel? run)
+    {
+        if (_automationEngine is null || run is null) return;
+        await _automationEngine.RetryFailedStepAsync(run.Id);
+    }
+
+    [RelayCommand]
+    private async Task CancelAutomationRunAsync(AutomationRunItemViewModel? run)
+    {
+        if (_automationEngine is null || run is null) return;
+        await _automationEngine.CancelRunAsync(run.Id);
+    }
+
+    [RelayCommand]
+    private void OpenAutomationOutput(AutomationRunItemViewModel? run)
+    {
+        if (run is null || string.IsNullOrWhiteSpace(run.FinalOutputPath)) return;
+        _shell.OpenInExplorer(run.FinalOutputPath);
     }
 
     private DownloadItemViewModel CreateItemVm(DownloadJob job) =>
@@ -594,7 +667,7 @@ public sealed partial class DownloadsViewModel : ObservableObject
                 FilteredItems.Move(currentIdx, i);
         }
 
-        IsEmpty = FilteredItems.Count == 0;
+        IsEmpty = FilteredItems.Count == 0 && AutomationRuns.Count == 0;
         if (ActiveCount > 0 && SelectedPostQueueAction != PostQueueAction.None)
             _sawActiveSincePostActionArmed = true;
         UpdateTaskbarProgress();

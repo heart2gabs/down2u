@@ -15,6 +15,9 @@ public sealed class DiagnosticsLogger : IDiagnosticsLogger
         @"(?im)\b(authorization|proxy-authorization|cookie|set-cookie|referer)\s*:\s*(?:(?!\s+\b(?:authorization|proxy-authorization|cookie|set-cookie|referer)\s*:)[^\r\n])+",
         RegexOptions.Compiled);
     private static readonly Regex RefererArgRegex = new(@"(?i)--referer\s+[^\s]+", RegexOptions.Compiled);
+    private static readonly Regex SensitiveAddHeaderArgRegex = new(
+        @"(?i)--add-header\s+(?:""(?:authorization|proxy-authorization|cookie|set-cookie|referer)\s*:[^""]*""|'(?:authorization|proxy-authorization|cookie|set-cookie|referer)\s*:[^']*'|(?:\b(?:authorization|proxy-authorization|cookie|set-cookie|referer)\s*:[^\r\n]+))",
+        RegexOptions.Compiled);
 
     private readonly object _gate = new();
     public string LogDirectory { get; }
@@ -75,7 +78,8 @@ public sealed class DiagnosticsLogger : IDiagnosticsLogger
 
         // Run URL and header redaction BEFORE secret-param/path scrubbing so angle brackets or tokens
         // never split a URL and leak query parameters that appear after ?token=... (BUG-026).
-        var clean = RefererArgRegex.Replace(message, "--referer [redacted]");
+        var clean = SensitiveAddHeaderArgRegex.Replace(message, "--add-header [redacted]");
+        clean = RefererArgRegex.Replace(clean, "--referer [redacted]");
         clean = UrlRegex.Replace(clean, "[url redacted]");
         clean = SensitiveHeaderRegex.Replace(clean, "$1: [redacted]");
         clean = ErrorClassifier.SanitizeTechnicalDetails(clean);

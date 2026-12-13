@@ -41,11 +41,24 @@ public sealed class MediaAnalysisService : IMediaAnalysisService
         CancellationToken cancellationToken = default) =>
         AnalyzeAsync(rawUrl, hint, maxItems, refererUrl: null, cancellationToken);
 
-    public async Task<MediaAnalysisResult> AnalyzeAsync(
+    public Task<MediaAnalysisResult> AnalyzeAsync(
         string rawUrl,
         MediaCategory hint,
         int? maxItems,
         string? refererUrl,
+        CancellationToken cancellationToken = default) =>
+        AnalyzeAsync(
+            rawUrl,
+            hint,
+            maxItems,
+            string.IsNullOrWhiteSpace(refererUrl) ? null : new MediaRequestContext { Referer = refererUrl },
+            cancellationToken);
+
+    public async Task<MediaAnalysisResult> AnalyzeAsync(
+        string rawUrl,
+        MediaCategory hint,
+        int? maxItems,
+        MediaRequestContext? requestContext,
         CancellationToken cancellationToken = default)
     {
         var validation = UrlValidator.Validate(rawUrl);
@@ -57,24 +70,25 @@ public sealed class MediaAnalysisService : IMediaAnalysisService
                 $"URL validation failed: {validation.ErrorReason}");
         }
 
-        string? validatedReferer = null;
-        if (!string.IsNullOrWhiteSpace(refererUrl))
+        MediaRequestContext? sanitizedContext = null;
+        if (requestContext is not null)
         {
-            var refValidation = UrlValidator.ValidateReferer(refererUrl);
-            if (!refValidation.IsValid || refValidation.NormalizedUri is null)
+            var ctxCheck = MediaRequestContextValidator.Validate(requestContext);
+            if (!ctxCheck.IsValid)
             {
                 throw new MediaExtractionException(
                     DownloadErrorKind.InvalidUrl,
                     "Error_InvalidReferer",
-                    $"Referer validation failed: {refValidation.ErrorReason}");
+                    $"Request context validation failed: {ctxCheck.ErrorReason}");
             }
-            validatedReferer = refValidation.NormalizedUri.AbsoluteUri;
+            sanitizedContext = ctxCheck.SanitizedContext;
         }
 
+        var validatedReferer = sanitizedContext?.Referer;
         var uri = validation.NormalizedUri;
         var platform = PlatformRegistry.Detect(uri);
         var detectedHls = HlsStreamHelper.IsHlsUrl(uri) ||
-                          (platform.Id == "generic" && await ProbeIsHlsContentTypeAsync(uri, validatedReferer, cancellationToken).ConfigureAwait(false));
+                          (platform.Id == "generic" && await ProbeIsHlsContentTypeAsync(uri, sanitizedContext, cancellationToken).ConfigureAwait(false));
         _logger.Info("Analysis", $"Analyzing {platform.DisplayName} URL ({uri.Host}) [hint={hint}, hls={detectedHls}]");
 
         var isGalleryDlAvailable = IsGalleryDlAvailable();
@@ -90,7 +104,7 @@ public sealed class MediaAnalysisService : IMediaAnalysisService
 
             try
             {
-                var result = await extractor.ExtractAsync(uri, platform, hint, maxItems, validatedReferer, cancellationToken).ConfigureAwait(false);
+                var result = await extractor.ExtractAsync(uri, platform, hint, maxItems, sanitizedContext, cancellationToken).ConfigureAwait(false);
                 if (result is not null && result.Items.Count > 0)
                 {
                     // Recommend optional gallery-dl when a gallery-capable platform fell back to limited metadata
@@ -101,15 +115,23 @@ public sealed class MediaAnalysisService : IMediaAnalysisService
                         !string.Equals(extractor.Name, "gallery-dl", StringComparison.OrdinalIgnoreCase) &&
                         (hint == MediaCategory.Image || result.Items.All(i => i.MediaKind is MediaKind.Image or MediaKind.Gif));
 
+                    var resolvedTitle = !string.IsNullOrWhiteSpace(sanitizedContext?.PageTitle)
+                        ? MediaRequestContextValidator.ResolveReadableTitle(result.Title, sanitizedContext.PageTitle, result.SourceUrl)
+                        : result.Title;
+
                     if ((recommendGalleryDl && !result.GalleryDlRecommended) ||
                         (detectedHls && !result.IsHlsStream) ||
-                        (!string.IsNullOrWhiteSpace(validatedReferer) && string.IsNullOrWhiteSpace(result.RefererUrl)))
+                        (!string.IsNullOrWhiteSpace(validatedReferer) && string.IsNullOrWhiteSpace(result.RefererUrl)) ||
+                        (sanitizedContext is not null && result.RequestContext is null) ||
+                        !string.Equals(resolvedTitle, result.Title, StringComparison.Ordinal))
                     {
                         result = CloneWithMetadata(
                             result,
                             recommended: result.GalleryDlRecommended || recommendGalleryDl,
                             isHls: result.IsHlsStream || detectedHls,
-                            refererUrl: result.RefererUrl ?? validatedReferer);
+                            refererUrl: result.RefererUrl ?? validatedReferer,
+                            requestContext: result.RequestContext ?? sanitizedContext?.WithoutCookie(),
+                            titleOverride: resolvedTitle);
                     }
 
                     await PopulateThumbnailsAsync(result, cancellationToken).ConfigureAwait(false);
@@ -195,7 +217,7 @@ public sealed class MediaAnalysisService : IMediaAnalysisService
         return _extractors;
     }
 
-    private async Task<bool> ProbeIsHlsContentTypeAsync(Uri uri, string? refererUrl, CancellationToken cancellationToken)
+    private async Task<bool> ProbeIsHlsContentTypeAsync(Uri uri, MediaRequestContext? requestContext, CancellationToken cancellationToken)
     {
         if (_httpClient is null)
             return false;
@@ -205,8 +227,14 @@ public sealed class MediaAnalysisService : IMediaAnalysisService
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             cts.CancelAfter(TimeSpan.FromSeconds(4));
             using var req = new HttpRequestMessage(HttpMethod.Head, uri);
-            if (!string.IsNullOrWhiteSpace(refererUrl) && Uri.TryCreate(refererUrl, UriKind.Absolute, out var refUri))
+            if (!string.IsNullOrWhiteSpace(requestContext?.Referer) && Uri.TryCreate(requestContext.Referer, UriKind.Absolute, out var refUri))
                 req.Headers.Referrer = refUri;
+            if (!string.IsNullOrWhiteSpace(requestContext?.Origin))
+                req.Headers.TryAddWithoutValidation("Origin", requestContext.Origin);
+            if (!string.IsNullOrWhiteSpace(requestContext?.UserAgent))
+                req.Headers.TryAddWithoutValidation("User-Agent", requestContext.UserAgent);
+            if (!string.IsNullOrWhiteSpace(requestContext?.Cookie))
+                req.Headers.TryAddWithoutValidation("Cookie", requestContext.Cookie);
 
             using var resp = await _httpClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token).ConfigureAwait(false);
             var ct = resp.Content.Headers.ContentType?.MediaType;
@@ -222,13 +250,15 @@ public sealed class MediaAnalysisService : IMediaAnalysisService
         MediaAnalysisResult source,
         bool recommended,
         bool isHls,
-        string? refererUrl) => new()
+        string? refererUrl,
+        MediaRequestContext? requestContext = null,
+        string? titleOverride = null) => new()
     {
         SourceUrl = source.SourceUrl,
         Platform = source.Platform,
         IsCollection = source.IsCollection,
         CollectionKind = source.CollectionKind,
-        Title = source.Title,
+        Title = string.IsNullOrWhiteSpace(titleOverride) ? source.Title : titleOverride,
         Author = source.Author,
         ThumbnailUrl = source.ThumbnailUrl,
         Items = source.Items,
@@ -242,7 +272,8 @@ public sealed class MediaAnalysisService : IMediaAnalysisService
         IsRssFeed = source.IsRssFeed,
         RssFeedUrl = source.RssFeedUrl,
         IsHlsStream = isHls,
-        RefererUrl = refererUrl
+        RefererUrl = refererUrl,
+        RequestContext = requestContext?.WithoutCookie()
     };
 
     private async Task PopulateThumbnailsAsync(MediaAnalysisResult result, CancellationToken cancellationToken)

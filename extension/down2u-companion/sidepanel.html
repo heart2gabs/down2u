@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>down2u Streams</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body data-mode="sidepanel" class="sidepanel-body">
+  <div class="container sidepanel-container">
+    <header class="header">
+      <div class="brand">
+        <img src="icons/logo-mark.png" alt="down2u" />
+        <div>
+          <div class="brand-name">down2u</div>
+          <div class="brand-slogan">Universal Stream Detector</div>
+        </div>
+      </div>
+      <div class="header-right">
+        <button type="button" id="btn-options" class="icon-btn" title="Opções">⚙</button>
+        <span id="status-pill" class="status-pill checking">Conectando...</span>
+      </div>
+    </header>
+
+    <nav id="top-nav" class="top-nav">
+      <button type="button" id="nav-page" class="top-tab" data-view="page">Página</button>
+      <button type="button" id="nav-streams" class="top-tab active" data-view="streams">
+        <span>Streams</span>
+        <span id="streams-count-pill" class="count-pill hidden">0</span>
+      </button>
+    </nav>
+
+    <main id="content" class="content hidden"></main>
+
+    <section id="page-media-section" class="page-media-section hidden">
+      <div id="page-media-summary" class="page-media-summary"></div>
+      <div class="pm-controls">
+        <div class="pm-filters">
+          <button type="button" class="chip active" data-pm-filter="all">Todos</button>
+          <button type="button" class="chip" data-pm-filter="video">Vídeos</button>
+          <button type="button" class="chip" data-pm-filter="image">Imagens</button>
+          <button type="button" class="chip" data-pm-filter="audio">Áudios</button>
+        </div>
+        <div class="pm-bulk">
+          <button type="button" id="pm-select-all" class="q-btn">Selecionar todos</button>
+          <button type="button" id="pm-download-selected" class="q-btn pri hidden">Baixar (0)</button>
+        </div>
+      </div>
+      <div id="page-media-list" class="pm-list"></div>
+    </section>
+
+    <section id="streams-section" class="streams-section">
+      <div class="stream-scopes">
+        <button type="button" class="chip active" data-scope="tab">Aba atual</button>
+        <button type="button" class="chip" data-scope="session">Sessão atual</button>
+        <button type="button" class="chip" data-scope="previous">Sessões anteriores</button>
+      </div>
+
+      <div class="stream-toolbar">
+        <input type="text" id="stream-search" class="stream-search" placeholder="Filtrar URL, arquivo, tipo ou origem..." />
+        <select id="stream-copy-format" class="stream-select" title="Formato de cópia CLI">
+          <option value="yt-dlp">yt-dlp</option>
+          <option value="url">URL</option>
+          <option value="ffmpeg">FFmpeg</option>
+          <option value="streamlink">Streamlink</option>
+          <option value="n_m3u8dl_re">N_m3u8DL-RE</option>
+          <option value="hlsdl">hlsdl</option>
+          <option value="kodi">Kodi</option>
+          <option value="table">Tabela</option>
+          <option value="user1">Custom 1</option>
+          <option value="user2">Custom 2</option>
+          <option value="user3">Custom 3</option>
+        </select>
+      </div>
+
+      <div class="stream-quick-bar">
+        <button type="button" id="btn-pause-detect" class="q-btn">Pausar</button>
+        <button type="button" id="btn-copy-all" class="q-btn">Copiar visíveis</button>
+        <button type="button" id="btn-clear-streams" class="q-btn danger">Limpar</button>
+      </div>
+
+      <div id="stream-paused-banner" class="paused-banner hidden">Detecção de rede pausada.</div>
+      <div id="streams-list" class="streams-list sidepanel-streams-list"></div>
+    </section>
+
+    <section id="queue-section" class="queue-section hidden">
+      <div class="queue-header">
+        <span class="queue-title">Fila ao vivo</span>
+        <span id="queue-count" class="queue-count">0 ativos</span>
+      </div>
+      <div id="queue-list" class="queue-list"></div>
+    </section>
+
+    <div id="toast" class="toast"></div>
+
+    <footer class="footer hidden">
+      <label class="toggle-row"><input type="checkbox" id="toggle-floating" checked /><span></span></label>
+      <label id="site-toggle-row" class="toggle-row hidden"><input type="checkbox" id="toggle-disable-site" /><span id="toggle-disable-site-label"></span></label>
+      <input type="checkbox" id="toggle-shortcuts" checked />
+      <button type="button" id="sc-in" data-key="markIn">Alt+I</button>
+      <button type="button" id="sc-out" data-key="markOut">Alt+O</button>
+      <button type="button" id="sc-dl" data-key="downloadClip">Alt+D</button>
+      <button type="button" id="sc-reset"></button>
+    </footer>
+  </div>
+  <script src="i18n.js"></script>
+  <script src="stream-detector.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

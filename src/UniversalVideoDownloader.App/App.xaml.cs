@@ -11,6 +11,7 @@ using UniversalVideoDownloader.App.ViewModels;
 using UniversalVideoDownloader.Core.Interfaces;
 using UniversalVideoDownloader.Core.Services;
 using UniversalVideoDownloader.Infrastructure.AI;
+using UniversalVideoDownloader.Infrastructure.Automation;
 using UniversalVideoDownloader.Infrastructure.Capture;
 using UniversalVideoDownloader.Infrastructure.Companion;
 using UniversalVideoDownloader.Infrastructure.Dependencies;
@@ -271,6 +272,22 @@ public partial class App : Application
             vm.Tools.BackToCatalogCommand.Execute(null);
 
             vm.SelectedTabIndex = 5;
+            await Task.Delay(350);
+            vm.Automations.SelectedSectionIndex = 0;
+            await Task.Delay(250);
+            await SnapAsync("qa_4c_automations_pipelines_dark.png");
+            vm.Automations.SelectedSectionIndex = 1;
+            await Task.Delay(250);
+            await SnapAsync("qa_4d_automations_watch_dark.png");
+            vm.Automations.SelectedSectionIndex = 2;
+            await Task.Delay(250);
+            await SnapAsync("qa_4e_automations_schedules_dark.png");
+            vm.Automations.SelectedSectionIndex = 3;
+            await Task.Delay(250);
+            await SnapAsync("qa_4f_automations_bookmarks_dark.png");
+            vm.Automations.SelectedSectionIndex = 0;
+
+            vm.SelectedTabIndex = 6;
             await Task.Delay(450);
             await SnapAsync("qa_5_settings_dark.png");
 
@@ -280,6 +297,9 @@ public partial class App : Application
             vm.Settings.SelectCategoryCommand.Execute("capture");
             await Task.Delay(450);
             await SnapAsync("qa_5c_settings_capture_dark.png");
+            vm.Settings.SelectCategoryCommand.Execute("advanced");
+            await Task.Delay(450);
+            await SnapAsync("qa_5d_settings_advanced_dark.png");
             vm.Settings.SelectCategoryCommand.Execute("general");
 
             // Narrow Snap 50/50 resolution (768x640 = 1080p @ 125% half-screen, compact sidebar active)
@@ -307,6 +327,11 @@ public partial class App : Application
             await SnapAsync("qa_narrow_converter.png");
 
             vm.SelectedTabIndex = 5;
+            vm.Automations.SelectedSectionIndex = 0;
+            await Task.Delay(250);
+            await SnapAsync("qa_narrow_automations.png");
+
+            vm.SelectedTabIndex = 6;
             vm.Settings.SelectCategoryCommand.Execute("downloads");
             await Task.Delay(250);
             await SnapAsync("qa_narrow_settings_downloads.png");
@@ -322,6 +347,10 @@ public partial class App : Application
             vm.SelectedTabIndex = 3;
             await Task.Delay(250);
             await SnapAsync("qa_6_converter_light.png");
+            vm.SelectedTabIndex = 5;
+            vm.Automations.SelectedSectionIndex = 0;
+            await Task.Delay(250);
+            await SnapAsync("qa_7_automations_light.png");
         }
         finally
         {
@@ -475,6 +504,9 @@ public partial class App : Application
                 var thumbs = _serviceProvider.GetService<IThumbnailCache>();
                 thumbs?.PruneOldEntries();
 
+                _serviceProvider.GetService<IWatchFolderService>()?.Dispose();
+                _serviceProvider.GetService<IDownloadSchedulerService>()?.Dispose();
+                _serviceProvider.GetService<IAutomationEngine>()?.Dispose();
                 _serviceProvider.GetService<CompanionBridgeServer>()?.Dispose();
                 _serviceProvider.GetService<CaptureCoordinatorService>()?.Dispose();
                 _serviceProvider.GetService<ClipboardMonitorService>()?.Dispose();
@@ -506,8 +538,13 @@ public partial class App : Application
         services.AddSingleton<IMediaProfileRepository, SqliteMediaProfileRepository>();
         services.AddSingleton<ICapturePresetRepository, SqliteCapturePresetRepository>();
         services.AddSingleton<IOptionalComponentRepository, SqliteOptionalComponentRepository>();
+        services.AddSingleton<IAutomationRepository, SqliteAutomationRepository>();
+        services.AddSingleton<IWatchFolderRepository, SqliteWatchFolderRepository>();
+        services.AddSingleton<IBookmarksRepository, SqliteBookmarksRepository>();
+        services.AddSingleton<IScheduledDownloadsRepository, SqliteScheduledDownloadsRepository>();
         services.AddSingleton<IProfileService, ProfileService>();
         services.AddSingleton<ISettingsService, SettingsService>();
+        services.AddSingleton<IBackupService, BackupService>();
         services.AddSingleton<AiExecutionGate>();
         services.AddSingleton(sp => new ProcessRunner(sp.GetRequiredService<IDiagnosticsLogger>()));
 
@@ -600,6 +637,24 @@ public partial class App : Application
         services.AddSingleton<IWasapiAudioCaptureService>(sp => sp.GetRequiredService<WasapiAudioCaptureService>());
         services.AddSingleton<IScreenRecorderService, ScreenRecorderService>();
         services.AddSingleton<IAppUpdateService, AppUpdateService>();
+        services.AddSingleton<IAutomationEngine>(sp => new AutomationEngine(
+            sp.GetRequiredService<IAutomationRepository>(),
+            sp.GetRequiredService<ISettingsService>(),
+            sp.GetRequiredService<IDownloadManager>(),
+            sp.GetRequiredService<ILocalMediaConverterService>(),
+            sp.GetRequiredService<ILocalImageProcessingService>(),
+            sp.GetRequiredService<IAudioMetadataService>(),
+            sp.GetRequiredService<IDiagnosticsLogger>(),
+            sp.GetRequiredService<AppPaths>(),
+            sp.GetRequiredService<IOptionalComponentManager>(),
+            sp.GetRequiredService<ILocalTranscriptionService>(),
+            sp.GetRequiredService<ILocalBackgroundRemovalService>(),
+            sp.GetRequiredService<ILocalOcrService>(),
+            sp.GetRequiredService<ILocalImageUpscaleService>(),
+            sp.GetRequiredService<ILocalAudioEnhanceService>(),
+            onGeneratedOutput: path => sp.GetRequiredService<IWatchFolderService>().RegisterGeneratedOutputPath(path)));
+        services.AddSingleton<IWatchFolderService, WatchFolderService>();
+        services.AddSingleton<IDownloadSchedulerService, DownloadSchedulerService>();
         services.AddSingleton<CompanionBridgeServer>();
 
         // Native Windows Services
@@ -626,6 +681,8 @@ public partial class App : Application
         services.AddSingleton<AiAudioEnhanceViewModel>();
         services.AddSingleton<BeautifulScreenshotViewModel>();
         services.AddSingleton<ToolsViewModel>();
+        services.AddSingleton<BookmarksViewModel>();
+        services.AddSingleton<AutomationsViewModel>();
         services.AddSingleton<MediaViewerViewModel>();
         services.AddSingleton<SettingsViewModel>();
         services.AddSingleton<MainViewModel>();

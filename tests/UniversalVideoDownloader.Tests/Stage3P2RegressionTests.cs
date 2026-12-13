@@ -1337,7 +1337,7 @@ public sealed class Stage3P2RegressionTests : IDisposable
             Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
             using var pingDoc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
             Assert.Equal("down2u", pingDoc.RootElement.GetProperty("app").GetString());
-            Assert.Equal(2, pingDoc.RootElement.GetProperty("apiVersion").GetInt32());
+            Assert.Equal(3, pingDoc.RootElement.GetProperty("apiVersion").GetInt32());
             Assert.Equal(2, pingDoc.RootElement.GetProperty("minApiVersion").GetInt32());
             Assert.True(pingDoc.RootElement.GetProperty("ready").GetBoolean());
         }
@@ -1581,7 +1581,11 @@ public sealed class Stage3P2RegressionTests : IDisposable
                 'down2u-quick-mp4',
                 'down2u-audio-mp3',
                 'down2u-thumb-jpg',
-                'down2u-sub-txt'
+                'down2u-sub-txt',
+                'down2u-download-image',
+                'down2u-convert-image-png',
+                'down2u-save-page-images',
+                'down2u-save-bookmark'
               ]);
             }
 

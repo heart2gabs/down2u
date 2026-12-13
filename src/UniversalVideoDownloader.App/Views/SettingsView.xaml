@@ -1005,13 +1005,27 @@
                         </StackPanel>
                     </Border>
 
-                    <!-- Settings Backup (Export / Import JSON) -->
+                    <!-- Unified Backup & Restore (Granular Export / Import JSON v3.0) -->
                     <Border Style="{StaticResource SurfacePanel}" Padding="20,18" Margin="0,0,0,12">
                         <StackPanel>
                             <TextBlock Text="{DynamicResource Settings_BackupTitle}" Style="{StaticResource SectionHeadingText}" />
                             <TextBlock Text="{DynamicResource Settings_BackupDesc}" Style="{StaticResource SecondaryText}" Margin="0,3,0,10" TextWrapping="Wrap" />
-                            <CheckBox IsChecked="{Binding IncludeProfilesInBackup}" Margin="0,0,0,10"
-                                      Content="{DynamicResource Settings_IncludeProfilesInBackup}" />
+                            <WrapPanel Margin="0,0,0,10">
+                                <CheckBox IsChecked="{Binding BackupIncludeSettings}" Margin="0,0,16,6"
+                                          Content="{DynamicResource Settings_BackupIncludeSettings}" />
+                                <CheckBox IsChecked="{Binding IncludeProfilesInBackup}" Margin="0,0,16,6"
+                                          Content="{DynamicResource Settings_IncludeProfilesInBackup}" />
+                                <CheckBox IsChecked="{Binding BackupIncludeCapturePresets}" Margin="0,0,16,6"
+                                          Content="{DynamicResource Settings_BackupIncludeCapturePresets}" />
+                                <CheckBox IsChecked="{Binding BackupIncludeAutomations}" Margin="0,0,16,6"
+                                          Content="{DynamicResource Settings_BackupIncludeAutomations}" />
+                                <CheckBox IsChecked="{Binding BackupIncludeWatchFolders}" Margin="0,0,16,6"
+                                          Content="{DynamicResource Settings_BackupIncludeWatchFolders}" />
+                                <CheckBox IsChecked="{Binding BackupIncludeBookmarks}" Margin="0,0,16,6"
+                                          Content="{DynamicResource Settings_BackupIncludeBookmarks}" />
+                                <CheckBox IsChecked="{Binding BackupIncludeRssFeeds}" Margin="0,0,0,6"
+                                          Content="{DynamicResource Settings_BackupIncludeRssFeeds}" />
+                            </WrapPanel>
                             <WrapPanel>
                                 <Button Style="{StaticResource SecondaryButton}" Margin="0,0,10,6"
                                         Command="{Binding ExportSettingsCommand}"

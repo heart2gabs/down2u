@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>down2u Companion v3.0 — Opções</title>
+  <link rel="stylesheet" href="options.css" />
+</head>
+<body>
+  <div class="page">
+    <header class="hero">
+      <div class="brand">
+        <img src="icons/logo-mark.png" alt="down2u" />
+        <div>
+          <h1 id="opt-title">Configurações — down2u Companion v3.0</h1>
+          <p id="opt-subtitle">Detector universal de streams &amp; mídias 100% local e privado (zero telemetria, zero bypass de DRM).</p>
+        </div>
+      </div>
+      <div class="hero-actions">
+        <button type="button" id="btn-export" class="btn btn-sec">Exportar JSON</button>
+        <button type="button" id="btn-import" class="btn btn-sec">Importar JSON</button>
+        <input type="file" id="import-file-input" accept=".json,application/json" hidden />
+        <button type="button" id="btn-reset" class="btn btn-danger">Resetar tudo</button>
+      </div>
+    </header>
+
+    <div id="status-banner" class="banner hidden"></div>
+
+    <div class="grid">
+      <!-- General & Privacy -->
+      <section class="card">
+        <h2>Privacidade, Idioma &amp; Cabeçalhos Locais</h2>
+        <div class="field">
+          <label for="opt-language">Idioma da extensão</label>
+          <select id="opt-language">
+            <option value="auto">Automático (navegador)</option>
+            <option value="pt-BR">Português (Brasil)</option>
+            <option value="en-US">English (US)</option>
+            <option value="es-ES">Español</option>
+          </select>
+        </div>
+        <label class="check-row"><input type="checkbox" id="opt-sendHeadersToApp" /><span>Enviar cabeçalhos (Referer, Origin, User-Agent) localmente ao app down2u (127.0.0.1)</span></label>
+        <label class="check-row"><input type="checkbox" id="opt-includeCookieInHeaders" /><span>Incluir Cookie efêmero apenas em memória local (nunca gravado no disco ou logs)</span></label>
+        <label class="check-row"><input type="checkbox" id="opt-noRestorePref" /><span>Desativar histórico de "Sessões anteriores" (noRestorePref — apenas RAM)</span></label>
+      </section>
+
+      <!-- Categories & Filtering -->
+      <section class="card">
+        <h2>Detecção &amp; Filtros</h2>
+        <label class="check-row"><input type="checkbox" id="opt-detectStreams" /><span>Detectar Streams adaptativos (HLS .m3u8, DASH .mpd, HDS .f4m, MSS .ism/manifest)</span></label>
+        <label class="check-row"><input type="checkbox" id="opt-detectSubtitles" /><span>Detectar Legendas (VTT, SRT, TTML, DFXP)</span></label>
+        <label class="check-row"><input type="checkbox" id="opt-detectDirectFiles" /><span>Detectar Arquivos de mídia diretos (MP4, TS, AAC, MP3, OGG, WebM)</span></label>
+        <label class="check-row"><input type="checkbox" id="opt-detectCustom" /><span>Ativar extensões e Content-Types customizados</span></label>
+        <label class="check-row"><input type="checkbox" id="opt-hideSegments" /><span>Ocultar spam de segmentos (.ts, .m4s, .cmfv, .cmfa, chunks)</span></label>
+        <div class="row-2">
+          <div class="field">
+            <label for="opt-minSizeMb">Tamanho mínimo (MB)</label>
+            <input type="number" id="opt-minSizeMb" min="0" max="10000" step="0.5" />
+          </div>
+          <div class="field">
+            <label for="opt-maxVisiblePopup">Máximo visível na lista</label>
+            <input type="number" id="opt-maxVisiblePopup" min="5" max="500" />
+          </div>
+        </div>
+      </section>
+
+      <!-- Naming, Notifications & Direct Downloads -->
+      <section class="card">
+        <h2>Nomenclatura, Notificações &amp; Downloads Diretos</h2>
+        <label class="check-row"><input type="checkbox" id="opt-useTabTitleAsSource" /><span>Usar título da aba como origem</span></label>
+        <label class="check-row"><input type="checkbox" id="opt-useTabTitleAsFilename" /><span>Usar título da aba como nome do arquivo</span></label>
+        <label class="check-row"><input type="checkbox" id="opt-appendTimestampToFilename" /><span>Adicionar sufixo de timestamp no nome do arquivo</span></label>
+        <div class="field">
+          <label for="opt-outputExtension">Extensão de saída nos comandos CLI</label>
+          <select id="opt-outputExtension">
+            <option value="mp4">MP4 (.mp4)</option>
+            <option value="mkv">MKV (.mkv)</option>
+            <option value="ts">MPEG-TS (.ts)</option>
+          </select>
+        </div>
+        <label class="check-row"><input type="checkbox" id="opt-disableDetectionNotifications" /><span>Desativar notificações de detecção de streams</span></label>
+        <label class="check-row"><input type="checkbox" id="opt-disableAllNotifications" /><span>Desativar todas as notificações</span></label>
+        <label class="check-row"><input type="checkbox" id="opt-autoDownloadEnabled" /><span>Auto-download de arquivos diretos não-manifesto (opt-in — configure a Blacklist abaixo)</span></label>
+      </section>
+
+      <!-- Blacklist & Custom Detection -->
+      <section class="card">
+        <h2>Blacklist &amp; Detecção Customizada</h2>
+        <div class="field">
+          <label for="opt-blacklist">Blacklist (1 termo por linha: domínio, URL, origem ou Content-Type)</label>
+          <textarea id="opt-blacklist" rows="3" placeholder="doubleclick.net&#10;ads.example.com"></textarea>
+        </div>
+        <div class="field">
+          <label for="opt-customExtensions">Extensões adicionais (1 por linha, sem ponto)</label>
+          <textarea id="opt-customExtensions" rows="2" placeholder="flac&#10;mov"></textarea>
+        </div>
+        <div class="field">
+          <label for="opt-customContentTypes">Content-Types adicionais (1 por linha)</label>
+          <textarea id="opt-customContentTypes" rows="2" placeholder="audio/flac&#10;video/quicktime"></textarea>
+        </div>
+      </section>
+
+      <!-- CLI Command Generator -->
+      <section class="card full-span">
+        <h2>Gerador Seguro de Comandos CLI (Anti-Command Injection)</h2>
+        <div class="row-3">
+          <div class="field">
+            <label for="opt-copyFormat">Formato padrão de cópia</label>
+            <select id="opt-copyFormat">
+              <option value="yt-dlp">yt-dlp</option>
+              <option value="url">URL regular</option>
+              <option value="ffmpeg">FFmpeg</option>
+              <option value="streamlink">Streamlink</option>
+              <option value="hlsdl">hlsdl</option>
+              <option value="n_m3u8dl_re">N_m3u8DL-RE</option>
+              <option value="kodi">Kodi URL</option>
+              <option value="table">Entrada tabular</option>
+              <option value="user1">Custom 1</option>
+              <option value="user2">Custom 2</option>
+              <option value="user3">Custom 3</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="opt-ytDlpFragments">yt-dlp fragmentos concorrentes (-N)</label>
+            <input type="number" id="opt-ytDlpFragments" min="1" max="16" />
+          </div>
+          <div class="field">
+            <label for="opt-proxyUrl">Proxy opcional (--proxy)</label>
+            <input type="text" id="opt-proxyUrl" placeholder="http://127.0.0.1:8888" />
+          </div>
+        </div>
+
+        <div class="row-3">
+          <div class="field">
+            <label for="opt-ytDlpDownloader">yt-dlp --downloader externo</label>
+            <input type="text" id="opt-ytDlpDownloader" placeholder="aria2c" />
+          </div>
+          <div class="field">
+            <label for="opt-ytDlpCookiesFromBrowser">yt-dlp --cookies-from-browser (fallback)</label>
+            <input type="text" id="opt-ytDlpCookiesFromBrowser" placeholder="firefox / edge / chrome" />
+          </div>
+          <div class="field">
+            <label for="opt-ytDlpExtraArgs">Parâmetros extras yt-dlp</label>
+            <input type="text" id="opt-ytDlpExtraArgs" />
+          </div>
+        </div>
+
+        <div class="row-3">
+          <div class="field">
+            <label for="opt-ffmpegExtraArgs">Parâmetros extras FFmpeg</label>
+            <input type="text" id="opt-ffmpegExtraArgs" />
+          </div>
+          <div class="field">
+            <label for="opt-streamlinkExtraArgs">Parâmetros extras Streamlink</label>
+            <input type="text" id="opt-streamlinkExtraArgs" />
+          </div>
+          <div class="field">
+            <label for="opt-nm3u8ExtraArgs">Parâmetros extras N_m3u8DL-RE</label>
+            <input type="text" id="opt-nm3u8ExtraArgs" />
+          </div>
+        </div>
+
+        <label class="check-row"><input type="checkbox" id="opt-streamlinkUsePlayer" /><span>Streamlink: abrir no player padrão (em vez de gravar arquivo)</span></label>
+
+        <div class="field">
+          <label for="opt-userCommand1">Comando customizado 1 (placeholders: %url%, %filename%, %useragent%, %referer%, %cookie%, %proxy%, %origin%, %tabtitle%, %timestamp%)</label>
+          <input type="text" id="opt-userCommand1" />
+        </div>
+        <div class="field">
+          <label for="opt-userCommand2">Comando customizado 2</label>
+          <input type="text" id="opt-userCommand2" />
+        </div>
+        <div class="field">
+          <label for="opt-userCommand3">Comando customizado 3</label>
+          <input type="text" id="opt-userCommand3" />
+        </div>
+
+        <div class="row-2">
+          <div class="field">
+            <label for="opt-regexPattern">Substituição por Regex validada (padrão — com proteção anti-ReDoS)</label>
+            <input type="text" id="opt-regexPattern" placeholder="ex.: quality=low" />
+          </div>
+          <div class="field">
+            <label for="opt-regexReplacement">Substituir por</label>
+            <input type="text" id="opt-regexReplacement" placeholder="ex.: quality=high" />
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <footer class="save-bar">
+      <button type="button" id="btn-save" class="btn btn-pri">Salvar configurações</button>
+    </footer>
+  </div>
+
+  <script src="i18n.js"></script>
+  <script src="stream-detector.js"></script>
+  <script src="options.js"></script>
+</body>
+</html>

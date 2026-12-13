@@ -1145,21 +1145,196 @@
   window.addEventListener("yt-navigate-finish", handleUrlChange);
   window.addEventListener("resize", applyHostPosition);
 
-  let evalTimer = null;
-  const observer = new MutationObserver(() => {
-    if (document.hidden || document.fullscreenElement) return;
-    if (evalTimer) return;
-    evalTimer = setTimeout(() => {
-      evalTimer = null;
-      handleUrlChange();
-      evaluateVisibility();
-    }, 800);
-  });
-  observer.observe(document.body || document.documentElement, { childList: true, subtree: true });
+  // ==================== v3.0 UNIFIED PAGE MEDIA SCANNER & PASSIVE DRM SIGNAL ====================
 
-  setInterval(() => {
-    if (!document.hidden) handleUrlChange();
-  }, 2000);
-  loadPreferences();
-  setTimeout(evaluateVisibility, 650);
+  let drmSignaledForUrl = null;
+
+  function toPublicHttpUrl(raw) {
+    if (!raw || typeof raw !== "string") return null;
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed.startsWith("data:") || trimmed.startsWith("blob:") || trimmed.startsWith("javascript:")) {
+      return null;
+    }
+    try {
+      const parsed = new URL(trimmed, location.href);
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+      if (parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost") return null;
+      return parsed.href;
+    } catch {
+      return null;
+    }
+  }
+
+  function detectPassiveDrmSignals() {
+    let detected = false;
+    try {
+      for (const el of document.querySelectorAll("video, audio")) {
+        if (el.mediaKeys) {
+          detected = true;
+          break;
+        }
+      }
+    } catch {
+      // Ignore cross-origin / sandbox errors
+    }
+    if (detected && drmSignaledForUrl !== location.href) {
+      drmSignaledForUrl = location.href;
+      try {
+        ext.runtime.sendMessage({ type: "DOWN2U_DRM_SIGNAL", url: location.href });
+      } catch {
+        // Ignore background disconnect
+      }
+    }
+    return detected;
+  }
+
+  document.addEventListener("encrypted", () => {
+    if (drmSignaledForUrl !== location.href) {
+      drmSignaledForUrl = location.href;
+      try {
+        ext.runtime.sendMessage({ type: "DOWN2U_DRM_SIGNAL", url: location.href });
+      } catch {
+        // Ignore
+      }
+    }
+  }, true);
+
+  function scanPageMedia() {
+    const videos = [];
+    const audios = [];
+    const images = [];
+    const seen = new Set();
+
+    function pushUnique(arr, item) {
+      if (!item || !item.url || seen.has(item.url)) return;
+      seen.add(item.url);
+      arr.push(item);
+    }
+
+    // 1. Videos (<video> & nested <source>)
+    for (const v of document.querySelectorAll("video")) {
+      const poster = toPublicHttpUrl(v.getAttribute("poster"));
+      const candidates = [v.currentSrc, v.getAttribute("src")];
+      for (const s of v.querySelectorAll("source")) {
+        candidates.push(s.getAttribute("src"));
+      }
+      for (const raw of candidates) {
+        const url = toPublicHttpUrl(raw);
+        if (url) {
+          pushUnique(videos, {
+            url,
+            type: "video",
+            title: v.getAttribute("title") || v.getAttribute("aria-label") || document.title || "Video",
+            thumb: poster || "",
+            width: v.videoWidth || 0,
+            height: v.videoHeight || 0
+          });
+        }
+      }
+    }
+
+    // 2. Audios (<audio> & nested <source>)
+    for (const a of document.querySelectorAll("audio")) {
+      const candidates = [a.currentSrc, a.getAttribute("src")];
+      for (const s of a.querySelectorAll("source")) {
+        candidates.push(s.getAttribute("src"));
+      }
+      for (const raw of candidates) {
+        const url = toPublicHttpUrl(raw);
+        if (url) {
+          pushUnique(audios, {
+            url,
+            type: "audio",
+            title: a.getAttribute("title") || a.getAttribute("aria-label") || document.title || "Audio",
+            thumb: ""
+          });
+        }
+      }
+    }
+
+    // 3. Images (<img>, <picture> highest-res srcset, OpenGraph image)
+    for (const img of document.querySelectorAll("img")) {
+      const w = img.naturalWidth || img.width || 0;
+      const h = img.naturalHeight || img.height || 0;
+      if ((w > 0 && w < 80) || (h > 0 && h < 80)) continue; // Skip UI icons and 1x1 tracking pixels
+
+      let bestSrc = img.currentSrc || img.getAttribute("src") || img.getAttribute("data-src") || "";
+      const srcset = img.getAttribute("srcset");
+      if (srcset) {
+        const parts = srcset.split(",").map((p) => p.trim().split(/\s+/)[0]).filter(Boolean);
+        if (parts.length > 0) bestSrc = parts[parts.length - 1];
+      }
+      const url = toPublicHttpUrl(bestSrc);
+      if (url && !/\.svg(?:$|\?)/i.test(url)) {
+        pushUnique(images, {
+          url,
+          type: "image",
+          alt: (img.getAttribute("alt") || "").trim(),
+          title: (img.getAttribute("alt") || img.getAttribute("title") || "").trim() || url.split("/").pop()?.split("?")[0] || "Image",
+          thumb: url,
+          width: w,
+          height: h
+        });
+      }
+      if (images.length >= 80) break;
+    }
+
+    const ogImg = document.querySelector('meta[property="og:image"], meta[name="twitter:image"]');
+    if (ogImg) {
+      const ogUrl = toPublicHttpUrl(ogImg.getAttribute("content"));
+      if (ogUrl && !/\.svg(?:$|\?)/i.test(ogUrl)) {
+        pushUnique(images, {
+          url: ogUrl,
+          type: "image",
+          alt: document.title || "Cover",
+          title: document.title || "Cover",
+          thumb: ogUrl,
+          width: 0,
+          height: 0
+        });
+      }
+    }
+
+    return {
+      pageUrl: location.href,
+      pageTitle: document.title || "",
+      videos,
+      audios,
+      images,
+      drmDetected: detectPassiveDrmSignals()
+    };
+  }
+
+  ext.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+    if (!msg || typeof msg !== "object") return false;
+    if (msg.type === "DOWN2U_SCAN_PAGE_MEDIA") {
+      const result = scanPageMedia();
+      if (typeof globalThis.browser !== "undefined") {
+        return Promise.resolve(result);
+      }
+      sendResponse(result);
+      return true;
+    }
+    return false;
+  });
+
+  if (isCompatibleHost(location.hostname)) {
+    let evalTimer = null;
+    const observer = new MutationObserver(() => {
+      if (document.hidden || document.fullscreenElement) return;
+      if (evalTimer) return;
+      evalTimer = setTimeout(() => {
+        evalTimer = null;
+        handleUrlChange();
+        evaluateVisibility();
+      }, 800);
+    });
+    observer.observe(document.body || document.documentElement, { childList: true, subtree: true });
+
+    setInterval(() => {
+      if (!document.hidden) handleUrlChange();
+    }, 2000);
+    loadPreferences();
+    setTimeout(evaluateVisibility, 650);
+  }
 })();

@@ -61,7 +61,11 @@ O módulo opcional de **Captura de Tela & Gravação Nativa (`v2.5`)** não adic
 - **Windows Core Audio (`WASAPI` Loopback & Microfone)**: Interop COM nativo direto (`IMMDeviceEnumerator`, `IAudioClient`, `IAudioCaptureClient`) sem dependências de terceiros, ativado estritamente durante gravações ativas.
 - **Composição, Anotações, Ocultação Irreversível & Beautiful Screenshot**: Processamento raster local reutilizando `Magick.NET-Q8` já embutido desde a `v2.1` + `LocalOcrService` (`Tesseract 5.5` sob demanda da `v2.4`).
 
-## 5. Ferramenta de Empacotamento
+## 5. Extensão `down2u Companion` v3.0 & Detector Universal de Streams (100% Clean-Room MIT)
+
+- **Implementação própria sob licença MIT**: Toda a extensão `down2u Companion` v3.0 (`extension/down2u-companion` para Chromium/Edge e `extension/down2u-companion-firefox` para Firefox 140+), incluindo o motor de detecção universal de streams via rede (`stream-detector.js`), interface de popup/painel lateral (`popup.js`, `sidepanel.html`), página de opções (`options.html`/`options.js`), geradores de comandos CLI sanitizados e catálogo trilíngue (`i18n.js`), foi implementada de forma **100% clean-room sob licença MIT**, sem incorporação de código-fonte de terceiros ou código sob licença `MPL-2.0`.
+
+## 6. Ferramenta de Empacotamento
 
 ### Inno Setup 6
 - **Fonte oficial**: https://jrsoftware.org/isinfo.php

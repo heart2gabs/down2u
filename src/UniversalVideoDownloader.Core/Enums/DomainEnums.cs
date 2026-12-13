@@ -455,3 +455,74 @@ public enum RecordingState
     Paused,
     Finalizing
 }
+
+// ==================== v3.0 AUTOMATIONS, WATCH FOLDERS & SCHEDULING ENUMS ====================
+
+public enum AutomationTriggerType
+{
+    Manual,
+    WatchFolder,
+    Schedule
+}
+
+public enum AutomationStepKind
+{
+    // Sources
+    DownloadUrl,
+    LocalFile,
+    CaptureSource,
+
+    // Transformations
+    ConvertVideo,
+    ConvertAudio,
+    NormalizeAudioLufs,
+    UpdateAudioMetadata,
+    ConvertImage,
+    CompressImage,
+    StripImageMetadata,
+
+    // Optional Local Intelligence (v2.4)
+    GenerateSubtitlesWhisper,
+    RemoveBackground,
+    ExtractTextOcr,
+    UpscaleImage,
+    EnhanceAudio,
+
+    // Destination
+    SaveToFolder,
+    CompressToZip
+}
+
+public enum AutomationRunStatus
+{
+    Pending,
+    Running,
+    Completed,
+    Failed,
+    Cancelled
+}
+
+public enum AutomationStepStatus
+{
+    Pending,
+    Running,
+    Completed,
+    Failed,
+    Skipped
+}
+
+public enum ScheduleRecurrence
+{
+    Once,
+    Daily,
+    Weekly
+}
+
+public enum ScheduledDownloadStatus
+{
+    Pending,
+    Triggered,
+    Completed,
+    Failed,
+    Cancelled
+}

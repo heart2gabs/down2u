@@ -8,8 +8,8 @@ namespace UniversalVideoDownloader.Infrastructure.Storage;
 
 public sealed class SettingsService : ISettingsService
 {
-    public const int CurrentBackupSchemaVersion = 2;
-    private const long MaxImportFileBytes = 1024 * 1024;
+    public const int CurrentBackupSchemaVersion = 3;
+    private const long MaxImportFileBytes = 5 * 1024 * 1024;
     public const int MaxRecentDirectories = 5;
     public const int MaxFavoriteDirectories = 10;
 

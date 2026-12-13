@@ -3,7 +3,7 @@
                     xmlns:sys="clr-namespace:System;assembly=mscorlib">
 
     <sys:String x:Key="App_Title">down2u</sys:String>
-    <sys:String x:Key="App_Slogan">From the internet, straight to you.</sys:String>
+    <sys:String x:Key="App_Slogan">All your media. One app.</sys:String>
     <sys:String x:Key="Nav_Home">Home</sys:String>
     <sys:String x:Key="Nav_Downloads">Downloads</sys:String>
     <sys:String x:Key="Nav_History">History</sys:String>
@@ -1139,4 +1139,143 @@
     <sys:String x:Key="History_DeletePhysicalTitle">Move file to Recycle Bin</sys:String>
     <sys:String x:Key="History_DeletePhysicalConfirm">Move "{0}" to the Windows Recycle Bin and remove it from history?</sys:String>
     <sys:String x:Key="History_DeletedToRecycleBin">File moved to Recycle Bin and removed from history.</sys:String>
+
+    <!-- v3.0 Universal Media Update: Automations, Watch Folders, Schedules, Bookmarks & Unified Backup -->
+    <sys:String x:Key="Nav_Automations">Automations</sys:String>
+    <sys:String x:Key="Action_LinkCopied">Link copied to clipboard.</sys:String>
+    <sys:String x:Key="Speed_Unlimited">Unlimited</sys:String>
+    <sys:String x:Key="Home_SaveBookmarkTooltip">Save link to Bookmarks</sys:String>
+    <sys:String x:Key="Home_QuickAutomationLabel">Quick automation</sys:String>
+    <sys:String x:Key="Home_QuickAutomationRun">Run pipeline</sys:String>
+    <sys:String x:Key="Downloads_AutomationsQueue">Automations in queue</sys:String>
+
+    <sys:String x:Key="Settings_BackupIncludeSettings">General settings &amp; preferences</sys:String>
+    <sys:String x:Key="Settings_BackupIncludeCapturePresets">Capture Presets</sys:String>
+    <sys:String x:Key="Settings_BackupIncludeAutomations">Automations (pipelines)</sys:String>
+    <sys:String x:Key="Settings_BackupIncludeWatchFolders">Watch Folders</sys:String>
+    <sys:String x:Key="Settings_BackupIncludeBookmarks">Bookmarks</sys:String>
+    <sys:String x:Key="Settings_BackupIncludeRssFeeds">RSS / Podcast feeds</sys:String>
+
+    <sys:String x:Key="Automations_Title">Automations</sys:String>
+    <sys:String x:Key="Automations_Subtitle">Chain local media pipelines, watch folders automatically, schedule downloads, and organize bookmarks — 100% on your PC.</sys:String>
+    <sys:String x:Key="Automations_TabPipelines">Pipelines</sys:String>
+    <sys:String x:Key="Automations_TabWatchFolders">Watch Folders</sys:String>
+    <sys:String x:Key="Automations_TabSchedules">Schedules</sys:String>
+    <sys:String x:Key="Automations_TabBookmarks">Bookmarks</sys:String>
+
+    <sys:String x:Key="Automation_QuickRunTitle">Run pipeline now</sys:String>
+    <sys:String x:Key="Automation_NewPipeline">New pipeline</sys:String>
+    <sys:String x:Key="Automation_InputPlaceholder">Paste a URL or pick a local file...</sys:String>
+    <sys:String x:Key="Automation_PickFile">File...</sys:String>
+    <sys:String x:Key="Automation_PickInputFile">Select input file</sys:String>
+    <sys:String x:Key="Automation_RunNow">Run</sys:String>
+    <sys:String x:Key="Automation_CreateTitle">Create custom pipeline</sys:String>
+    <sys:String x:Key="Automation_FieldName">Pipeline name</sys:String>
+    <sys:String x:Key="Automation_FieldDescription">Description</sys:String>
+    <sys:String x:Key="Automation_FieldSource">Source</sys:String>
+    <sys:String x:Key="Automation_FieldTransform">Main processing step</sys:String>
+    <sys:String x:Key="Automation_StepAddWhisper">Generate SRT subtitles (Whisper AI, optional)</sys:String>
+    <sys:String x:Key="Automation_StepAddZip">Compress output to ZIP</sys:String>
+    <sys:String x:Key="Automation_SavePipeline">Save pipeline</sys:String>
+    <sys:String x:Key="Automation_SavedPipelines">Saved pipelines</sys:String>
+    <sys:String x:Key="Automation_RecentRuns">Recent runs</sys:String>
+    <sys:String x:Key="Automation_NoRuns">No automation runs recorded yet.</sys:String>
+    <sys:String x:Key="Automation_RetryFailedStep">Retry failed step</sys:String>
+    <sys:String x:Key="Automation_DefaultOutputDir">Default output folder</sys:String>
+    <sys:String x:Key="Automation_MissingComponentsHint">Requires optional component not installed: {0} (install in Settings → Components).</sys:String>
+    <sys:String x:Key="Automation_MissingOptionalComponent">Required optional component is not installed.</sys:String>
+    <sys:String x:Key="Automation_InputRequired">Enter a URL or select a local file to run the pipeline.</sys:String>
+    <sys:String x:Key="Automation_InputFileMissing">Input file could not be found.</sys:String>
+    <sys:String x:Key="Automation_NameRequired">Enter a name for the pipeline.</sys:String>
+    <sys:String x:Key="Automation_PipelineSaved">Automation pipeline saved.</sys:String>
+    <sys:String x:Key="Automation_RunStarted">Automation started: {0}</sys:String>
+    <sys:String x:Key="Automation_RunCancelled">Run cancelled by user.</sys:String>
+    <sys:String x:Key="Automation_RunInterrupted">Run interrupted when the app closed. Use "Retry failed step" to resume.</sys:String>
+    <sys:String x:Key="Automation_WatchNever">Never processed</sys:String>
+    <sys:String x:Key="Automation_WatchTriggered">Watch Folder triggered automation for: {0}</sys:String>
+
+    <sys:String x:Key="Automation_Trigger_Manual">Manual</sys:String>
+    <sys:String x:Key="Automation_Trigger_WatchFolder">Watch Folder</sys:String>
+    <sys:String x:Key="Automation_Trigger_PostDownload">Post-download</sys:String>
+    <sys:String x:Key="Automation_Trigger_Schedule">Scheduled</sys:String>
+    <sys:String x:Key="Automation_Trigger_Scheduled">Scheduled</sys:String>
+
+    <sys:String x:Key="Automation_Step_DownloadUrl">Download URL</sys:String>
+    <sys:String x:Key="Automation_Step_LocalFile">Local file</sys:String>
+    <sys:String x:Key="Automation_Step_ConvertVideo">Convert video (Editors / MP4)</sys:String>
+    <sys:String x:Key="Automation_Step_ConvertAudio">Convert audio</sys:String>
+    <sys:String x:Key="Automation_Step_NormalizeAudioLufs">Normalize audio (LUFS)</sys:String>
+    <sys:String x:Key="Automation_Step_ConvertImage">Convert image</sys:String>
+    <sys:String x:Key="Automation_Step_CompressImage">Compress image</sys:String>
+    <sys:String x:Key="Automation_Step_StripImageMetadata">Strip EXIF metadata</sys:String>
+    <sys:String x:Key="Automation_Step_GenerateSubtitlesWhisper">Generate subtitles (Whisper)</sys:String>
+    <sys:String x:Key="Automation_Step_RemoveBackground">Remove background (AI)</sys:String>
+    <sys:String x:Key="Automation_Step_ExtractOcrText">Extract text (OCR)</sys:String>
+    <sys:String x:Key="Automation_Step_UpscaleImage">Upscale image (AI)</sys:String>
+    <sys:String x:Key="Automation_Step_EnhanceAudio">Enhance audio (AI)</sys:String>
+    <sys:String x:Key="Automation_Step_CompressToZip">Compress to ZIP</sys:String>
+    <sys:String x:Key="Automation_Step_SaveToFolder">Save to folder</sys:String>
+
+    <sys:String x:Key="Automation_RunStatus_Pending">Pending</sys:String>
+    <sys:String x:Key="Automation_RunStatus_Running">Running</sys:String>
+    <sys:String x:Key="Automation_RunStatus_Completed">Completed</sys:String>
+    <sys:String x:Key="Automation_RunStatus_Failed">Failed</sys:String>
+    <sys:String x:Key="Automation_RunStatus_Cancelled">Cancelled</sys:String>
+
+    <sys:String x:Key="Automation_StepStatus_Pending">Pending</sys:String>
+    <sys:String x:Key="Automation_StepStatus_Running">Running</sys:String>
+    <sys:String x:Key="Automation_StepStatus_Completed">Completed</sys:String>
+    <sys:String x:Key="Automation_StepStatus_Failed">Failed</sys:String>
+    <sys:String x:Key="Automation_StepStatus_Skipped">Skipped</sys:String>
+
+    <sys:String x:Key="WatchFolder_AddTitle">Add Watch Folder</sys:String>
+    <sys:String x:Key="WatchFolder_Subtitle">Monitors local folders while down2u is open or in the tray and runs the chosen pipeline with anti-loop protection.</sys:String>
+    <sys:String x:Key="WatchFolder_FolderLabel">Watched folder</sys:String>
+    <sys:String x:Key="WatchFolder_PipelineLabel">Target pipeline</sys:String>
+    <sys:String x:Key="WatchFolder_PatternLabel">File filter</sys:String>
+    <sys:String x:Key="WatchFolder_IncludeSubfolders">Include subfolders</sys:String>
+    <sys:String x:Key="WatchFolder_AddAction">Watch folder</sys:String>
+    <sys:String x:Key="WatchFolder_Active">Active</sys:String>
+    <sys:String x:Key="WatchFolder_Empty">No watched folders configured.</sys:String>
+    <sys:String x:Key="WatchFolder_AddedNotice">Watch Folder configured and active.</sys:String>
+    <sys:String x:Key="WatchFolder_ErrorInvalidFolder">Select a valid existing local folder.</sys:String>
+    <sys:String x:Key="WatchFolder_ErrorMissingPipeline">Select a valid automation pipeline.</sys:String>
+    <sys:String x:Key="WatchFolder_ErrorSameDirectoryLoop">Anti-loop guard: the pipeline output folder cannot be the same as the watched folder.</sys:String>
+    <sys:String x:Key="WatchFolder_ErrorSubfolderLoop">Anti-loop guard: with subfolders enabled, the output folder cannot be inside the watched folder.</sys:String>
+
+    <sys:String x:Key="Schedule_AddTitle">Schedule download</sys:String>
+    <sys:String x:Key="Schedule_Subtitle">Schedule downloads for off-peak hours with optional speed limits and post-queue actions.</sys:String>
+    <sys:String x:Key="Schedule_DateLabel">Date (YYYY-MM-DD)</sys:String>
+    <sys:String x:Key="Schedule_TimeLabel">Time (HH:MM)</sys:String>
+    <sys:String x:Key="Schedule_RecurrenceLabel">Recurrence</sys:String>
+    <sys:String x:Key="Schedule_SpeedLimitKbps">Limit (KB/s, 0=free)</sys:String>
+    <sys:String x:Key="Schedule_AddAction">Schedule</sys:String>
+    <sys:String x:Key="Schedule_RunNow">Download now</sys:String>
+    <sys:String x:Key="Schedule_Empty">No scheduled downloads.</sys:String>
+    <sys:String x:Key="Schedule_InvalidDateTime">Invalid date or time. Use YYYY-MM-DD and HH:MM format.</sys:String>
+    <sys:String x:Key="Schedule_SavedNotice">Download scheduled successfully.</sys:String>
+    <sys:String x:Key="Schedule_TriggeredNotice">Scheduled download started: {0}</sys:String>
+    <sys:String x:Key="Schedule_Recurrence_Once">Once</sys:String>
+    <sys:String x:Key="Schedule_Recurrence_Daily">Daily</sys:String>
+    <sys:String x:Key="Schedule_Recurrence_Weekly">Weekly</sys:String>
+    <sys:String x:Key="Schedule_Status_Pending">Scheduled</sys:String>
+    <sys:String x:Key="Schedule_Status_Running">Running</sys:String>
+    <sys:String x:Key="Schedule_Status_Completed">Completed</sys:String>
+    <sys:String x:Key="Schedule_Status_Failed">Failed</sys:String>
+    <sys:String x:Key="Schedule_Status_Cancelled">Cancelled</sys:String>
+
+    <sys:String x:Key="Bookmarks_AddTitle">Save to Bookmarks</sys:String>
+    <sys:String x:Key="Bookmarks_TitlePlaceholder">Title (optional)</sys:String>
+    <sys:String x:Key="Bookmarks_TagPlaceholder">Folder / tag (e.g. Courses)</sys:String>
+    <sys:String x:Key="Bookmarks_SaveAction">Save bookmark</sys:String>
+    <sys:String x:Key="Bookmarks_SearchPlaceholder">Search bookmarks...</sys:String>
+    <sys:String x:Key="Bookmarks_DownloadNow">Download</sys:String>
+    <sys:String x:Key="Bookmarks_DownloadSelected">Download selected</sys:String>
+    <sys:String x:Key="Bookmarks_ScheduleTooltip">Schedule this bookmark</sys:String>
+    <sys:String x:Key="Bookmarks_OpenInHome">Analyze in Home</sys:String>
+    <sys:String x:Key="Bookmarks_Empty">No bookmarks saved yet. Save links from Home or the Companion extension.</sys:String>
+    <sys:String x:Key="Bookmarks_SavedNotice">Link saved to Bookmarks.</sys:String>
+    <sys:String x:Key="Bookmarks_BrowserSavedNotice">Bookmark received from browser: {0}</sys:String>
+    <sys:String x:Key="Bookmarks_EnqueuedNotice">{0} bookmark(s) added to the download queue.</sys:String>
+    <sys:String x:Key="Bookmarks_AlreadyDownloaded">Already downloaded on {0}</sys:String>
 </ResourceDictionary>

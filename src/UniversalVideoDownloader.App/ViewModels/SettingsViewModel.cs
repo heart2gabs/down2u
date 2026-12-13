@@ -170,6 +170,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     private readonly ShellService _shell;
     private readonly IDiagnosticsLogger _logger;
     private readonly AppPaths _paths;
+    private readonly IBackupService? _backupService;
     private bool _suppressSave;
     private DependencyStatus? _lastDepStatus;
     private HardwareEncoderCapabilities? _lastHwCaps;
@@ -178,6 +179,7 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     public event EventHandler<AppUpdateInfo>? AppUpdateAvailable;
     public event EventHandler<(string Message, bool IsError)>? TransientNoticeRequested;
+    public event EventHandler<BackupRestoreSummary>? BackupRestored;
 
     public string AppVersionDisplay => $"down2u v{_appUpdateService.CurrentVersion}";
     public string AppVersionShort => $"v{_appUpdateService.CurrentVersion}";
@@ -325,6 +327,12 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private string _cacheStatusMessage = string.Empty;
     [ObservableProperty] private string _settingsBackupMessage = string.Empty;
     [ObservableProperty] private bool _includeProfilesInBackup = true;
+    [ObservableProperty] private bool _backupIncludeSettings = true;
+    [ObservableProperty] private bool _backupIncludeCapturePresets = true;
+    [ObservableProperty] private bool _backupIncludeAutomations = true;
+    [ObservableProperty] private bool _backupIncludeWatchFolders = true;
+    [ObservableProperty] private bool _backupIncludeBookmarks = true;
+    [ObservableProperty] private bool _backupIncludeRssFeeds = true;
 
     public ObservableCollection<FilterOption> PreferredAudioLanguageOptions { get; } = [];
     public ObservableCollection<FilterOption> AudioSampleRateOptions { get; } = [];
@@ -383,7 +391,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         IScreenRecorderService recorderService,
         ShellService shell,
         IDiagnosticsLogger logger,
-        AppPaths paths)
+        AppPaths paths,
+        IBackupService? backupService = null)
     {
         _settingsService = settingsService;
         _dependencyManager = dependencyManager;
@@ -401,6 +410,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         _shell = shell;
         _logger = logger;
         _paths = paths;
+        _backupService = backupService;
         ModelsFolderDisplay = _componentManager.ModelsDirectory;
 
         RebuildPreferredAudioLanguageOptions();
@@ -1553,20 +1563,34 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
     }
 
+    private BackupSelectionOptions BuildBackupSelection() => new()
+    {
+        IncludeSettings = BackupIncludeSettings,
+        IncludeProfiles = IncludeProfilesInBackup,
+        IncludeCapturePresets = BackupIncludeCapturePresets,
+        IncludeAutomations = BackupIncludeAutomations,
+        IncludeWatchFolders = BackupIncludeWatchFolders,
+        IncludeBookmarks = BackupIncludeBookmarks,
+        IncludeRssFeeds = BackupIncludeRssFeeds
+    };
+
     [RelayCommand]
     private async Task ExportSettingsAsync()
     {
         var loc = LocalizationService.Instance;
         var dest = _shell.PickSaveFile(
             loc["Settings_ExportJson"],
-            $"down2u-settings-{DateTime.Now:yyyy-MM-dd}.json",
+            $"down2u-backup-{DateTime.Now:yyyy-MM-dd}.json",
             "JSON (*.json)|*.json");
         if (string.IsNullOrWhiteSpace(dest))
             return;
 
         try
         {
-            await _settingsService.ExportToFileAsync(dest, IncludeProfilesInBackup);
+            if (_backupService is not null)
+                await _backupService.ExportBackupAsync(dest, BuildBackupSelection());
+            else
+                await _settingsService.ExportToFileAsync(dest, IncludeProfilesInBackup);
             SettingsBackupMessage = loc.Format("Settings_ExportSuccess", Path.GetFileName(dest));
             TransientNoticeRequested?.Invoke(this, (SettingsBackupMessage, false));
         }
@@ -1588,10 +1612,22 @@ public sealed partial class SettingsViewModel : ObservableObject
 
         try
         {
-            var imported = await _settingsService.ImportFromFileAsync(src);
-            ApplyFullSettingsLive(imported);
-            SettingsBackupMessage = loc.Format("Settings_ImportSuccess", Path.GetFileName(src));
-            TransientNoticeRequested?.Invoke(this, (SettingsBackupMessage, false));
+            if (_backupService is not null)
+            {
+                var summary = await _backupService.ImportBackupAsync(src, BuildBackupSelection());
+                if (summary.SettingsRestored)
+                    ApplyFullSettingsLive(_settingsService.Current);
+                BackupRestored?.Invoke(this, summary);
+                SettingsBackupMessage = loc.Format("Settings_ImportSuccess", Path.GetFileName(src));
+                TransientNoticeRequested?.Invoke(this, (SettingsBackupMessage, false));
+            }
+            else
+            {
+                var imported = await _settingsService.ImportFromFileAsync(src);
+                ApplyFullSettingsLive(imported);
+                SettingsBackupMessage = loc.Format("Settings_ImportSuccess", Path.GetFileName(src));
+                TransientNoticeRequested?.Invoke(this, (SettingsBackupMessage, false));
+            }
         }
         catch (Exception ex)
         {

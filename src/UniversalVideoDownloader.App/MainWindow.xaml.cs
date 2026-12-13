@@ -791,8 +791,13 @@ public partial class MainWindow : Window
                 e.Handled = true;
                 break;
 
-            case Key.OemComma:
+            case Key.U:
                 _viewModel.SelectedTabIndex = 5;
+                e.Handled = true;
+                break;
+
+            case Key.OemComma:
+                _viewModel.SelectedTabIndex = 6;
                 e.Handled = true;
                 break;
 
@@ -803,6 +808,8 @@ public partial class MainWindow : Window
                     HistoryViewControl.FocusSearch();
                 else if (_viewModel.SelectedTabIndex == 4 && _viewModel.Tools.IsCatalogVisible)
                     ToolsViewControl.FocusSearch();
+                else if (_viewModel.SelectedTabIndex == 5)
+                    AutomationsViewControl.FocusSearch();
                 else
                 {
                     _viewModel.SelectedTabIndex = 0;

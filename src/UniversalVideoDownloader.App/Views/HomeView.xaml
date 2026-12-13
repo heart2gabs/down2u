@@ -154,8 +154,16 @@
                                 </StackPanel>
                             </Border>
 
-                            <!-- Tactile Secondary Buttons: RSS Podcasts & Multiple Links (Batch mode) -->
+                            <!-- Tactile Secondary Buttons: Bookmark, RSS Podcasts & Multiple Links (Batch mode) -->
                             <StackPanel Grid.Row="0" Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="8,0,0,0">
+                                <Button Style="{StaticResource SecondaryButton}" Padding="8,5" MinHeight="30" Margin="0,0,6,0"
+                                        Command="{Binding SaveUrlBookmarkCommand}"
+                                        IsEnabled="{Binding CanSaveBookmark}"
+                                        ToolTip="{DynamicResource Home_SaveBookmarkTooltip}"
+                                        AutomationProperties.Name="{DynamicResource Home_SaveBookmarkTooltip}">
+                                    <TextBlock Text="&#xE734;" Style="{StaticResource GlyphIcon}" FontSize="12" />
+                                </Button>
+
                                 <Button Padding="10,5" MinHeight="30" Margin="0,0,6,0"
                                         Command="{Binding TogglePodcastsPanelCommand}"
                                         ToolTip="{DynamicResource Rss_PodcastsTooltip}"
@@ -1524,6 +1532,32 @@
                                 </StackPanel>
                             </Button>
                         </WrapPanel>
+                    </Grid>
+                </Border>
+
+                <!-- 1-Click Saved Automation Pipelines Strip (v3.0) -->
+                <Border Style="{StaticResource SurfacePanel}" Padding="14,10" Margin="0,10,0,0"
+                        Visibility="{Binding HasQuickUrlPipelines, Converter={StaticResource BoolToVis}}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
+                            <TextBlock Text="&#xE950;" Style="{StaticResource GlyphIcon}" FontSize="13"
+                                       Foreground="{DynamicResource AccentBrush}" Margin="0,0,7,0" />
+                            <TextBlock Text="{DynamicResource Home_QuickAutomationLabel}" FontSize="12.5" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                        </StackPanel>
+                        <ComboBox Grid.Column="1" MinHeight="30" Margin="0,0,8,0"
+                                  ItemsSource="{Binding QuickUrlPipelines}"
+                                  SelectedItem="{Binding SelectedQuickPipeline}"
+                                  DisplayMemberPath="Name" />
+                        <Button Grid.Column="2" Style="{StaticResource SecondaryButton}" Padding="11,5" MinHeight="30" FontSize="12"
+                                Command="{Binding RunQuickAutomationCommand}"
+                                IsEnabled="{Binding CanRunQuickAutomation}"
+                                Content="{DynamicResource Home_QuickAutomationRun}" />
                     </Grid>
                 </Border>
 

@@ -1,0 +1,20 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.locale.1.6.0.schema.json
+
+PackageIdentifier: heart2gabs.down2u
+PackageVersion: 3.0.0
+PackageLocale: pt-BR
+Publisher: heart2gabs
+PublisherUrl: https://github.com/heart2gabs
+PublisherSupportUrl: https://github.com/heart2gabs/down2u/issues
+PrivacyUrl: https://github.com/heart2gabs/down2u/blob/main/PRIVACY.md
+PackageName: down2u
+PackageUrl: https://github.com/heart2gabs/down2u
+License: MIT
+LicenseUrl: https://github.com/heart2gabs/down2u/blob/main/LICENSE
+ShortDescription: Download. Capture. Convert. Transform. Toda sua mídia em um só app nativo e privado.
+Description: |-
+  down2u é um estúdio universal de mídia 100% local e nativo para Windows 10/11 (C# / .NET 10 WPF + Mica).
+  A v3.0 reúne downloads (32 plataformas prioritárias, podcasts RSS e +1.700 sites via yt-dlp e gallery-dl), conversor offline de vídeo/áudio/imagem (FFmpeg, Magick.NET, TagLibSharp), hub de Ferramentas, IA local sob demanda (Whisper.cpp, ONNX, Tesseract 5.5, Real-ESRGAN, DeepFilterNet3), Captura e Gravação de Tela nativa com áudio WASAPI, motor de Automações encadeadas com repetição isolada de etapa, Watch Folders anti-loop, Agendamento de downloads, Favoritos, Backup/Restore JSON unificado e a extensão down2u Companion v3.0 (Chromium e Firefox) com detector universal de streams via rede.
+ReleaseNotesUrl: https://github.com/heart2gabs/down2u/releases/tag/v3.0.0
+ManifestType: locale
+ManifestVersion: 1.6.0

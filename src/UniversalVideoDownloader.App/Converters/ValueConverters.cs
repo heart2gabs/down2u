@@ -445,6 +445,12 @@ public sealed class EnumFriendlyNameConverter : IValueConverter
                 _ => loc["Capture_AspectAuto"]
             },
             ColorFormatMode cfm => cfm.ToString().ToUpperInvariant(),
+            AutomationTriggerType att => loc[$"Automation_Trigger_{att}"],
+            AutomationStepKind ask => loc[$"Automation_Step_{ask}"],
+            AutomationRunStatus ars => loc[$"Automation_RunStatus_{ars}"],
+            AutomationStepStatus ass => loc[$"Automation_StepStatus_{ass}"],
+            ScheduleRecurrence sr => loc[$"Schedule_Recurrence_{sr}"],
+            ScheduledDownloadStatus sds => loc[$"Schedule_Status_{sds}"],
             _ => value?.ToString() ?? string.Empty
         };
     }

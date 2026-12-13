@@ -19,10 +19,11 @@ namespace UniversalVideoDownloader.Infrastructure.Companion;
 public sealed class CompanionBridgeServer : IDisposable
 {
     public const int DefaultPort = 47291;
-    public const int CurrentApiVersion = 2;
+    public const int CurrentApiVersion = 3;
     public const int MinSupportedApiVersion = 2;
     public const string TokenHeaderName = "X-Down2u-Token";
-    private const int MaxBodyBytes = 16 * 1024;
+    private const int MaxBodyBytes = 64 * 1024;
+    private const int MaxBatchItems = 100;
     private const int MaxPairingFailedAttempts = 5;
     private static readonly TimeSpan DefaultPairingCodeLifetime = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan AnalysisCacheTtl = TimeSpan.FromMinutes(3);
@@ -41,6 +42,7 @@ public sealed class CompanionBridgeServer : IDisposable
     private readonly ISettingsService _settingsService;
     private readonly IAppUpdateService _updateService;
     private readonly IDiagnosticsLogger _logger;
+    private readonly IBookmarksRepository? _bookmarksRepo;
     private readonly string? _sessionsFilePath;
     private readonly object _authLock = new();
     private readonly Dictionary<string, PairedSessionRecord> _sessions = new(StringComparer.OrdinalIgnoreCase);
@@ -84,6 +86,7 @@ public sealed class CompanionBridgeServer : IDisposable
     public event EventHandler<DownloadJob>? DownloadEnqueuedFromBrowser;
     public event EventHandler<string>? OpenAnalyzeRequested;
     public event EventHandler<string>? OpenJobFolderRequested;
+    public event EventHandler<BookmarkItem>? BookmarkAddedFromBrowser;
     public event EventHandler? PairedSessionsChanged;
 
     public CompanionBridgeServer(
@@ -93,7 +96,8 @@ public sealed class CompanionBridgeServer : IDisposable
         ISettingsService settingsService,
         IAppUpdateService updateService,
         IDiagnosticsLogger logger,
-        AppPaths? paths = null)
+        AppPaths? paths = null,
+        IBookmarksRepository? bookmarksRepo = null)
     {
         _analysisService = analysisService;
         _downloadManager = downloadManager;
@@ -101,6 +105,7 @@ public sealed class CompanionBridgeServer : IDisposable
         _settingsService = settingsService;
         _updateService = updateService;
         _logger = logger;
+        _bookmarksRepo = bookmarksRepo;
         _sessionsFilePath = paths is not null
             ? Path.Combine(paths.DataDirectory, "companion-sessions.json")
             : null;
@@ -579,8 +584,14 @@ public sealed class CompanionBridgeServer : IDisposable
                     return;
                 }
 
+                if (!TryValidateRequestContext(body.Context, out var requestContext, out var contextError))
+                {
+                    await WriteJsonAsync(resp, 400, new { error = contextError ?? "Invalid media request context." }).ConfigureAwait(false);
+                    return;
+                }
+
                 var normalizedUrl = validation.NormalizedUri.AbsoluteUri;
-                var result = await GetOrAnalyzeAsync(normalizedUrl, ct).ConfigureAwait(false);
+                var result = await GetOrAnalyzeAsync(normalizedUrl, requestContext, ct).ConfigureAwait(false);
                 var firstItem = result.Items.FirstOrDefault();
                 var duplicate = await _historyRepo.FindDuplicateAsync(
                     firstItem?.SourceUrl ?? normalizedUrl,
@@ -609,6 +620,12 @@ public sealed class CompanionBridgeServer : IDisposable
                     return;
                 }
 
+                if (!TryValidateRequestContext(body.Context, out var requestContext, out var contextError))
+                {
+                    await WriteJsonAsync(resp, 400, new { error = contextError ?? "Invalid media request context." }).ConfigureAwait(false);
+                    return;
+                }
+
                 var effectiveUrl = validation.NormalizedUri.AbsoluteUri;
                 if (body.SingleItemOnly == true)
                 {
@@ -617,11 +634,11 @@ public sealed class CompanionBridgeServer : IDisposable
                         effectiveUrl = singleUrl;
                 }
 
-                var analysis = await GetOrAnalyzeAsync(effectiveUrl, ct).ConfigureAwait(false);
+                var analysis = await GetOrAnalyzeAsync(effectiveUrl, requestContext, ct).ConfigureAwait(false);
                 var item = analysis.Items.FirstOrDefault()
                     ?? throw new InvalidOperationException("No downloadable media found for this URL.");
 
-                var downloadRequest = BuildDownloadRequest(item, body, _settingsService.Current);
+                var downloadRequest = BuildDownloadRequest(item, body, _settingsService.Current, requestContext);
                 var job = await _downloadManager.EnqueueAsync(downloadRequest, ct).ConfigureAwait(false);
                 DownloadEnqueuedFromBrowser?.Invoke(this, job);
 
@@ -632,6 +649,282 @@ public sealed class CompanionBridgeServer : IDisposable
                     title = job.Title,
                     format = job.FormatLabel,
                     quality = job.QualityLabel
+                }).ConfigureAwait(false);
+                return;
+            }
+
+            if (req.HttpMethod.Equals("POST", StringComparison.OrdinalIgnoreCase) && path == "/api/download-batch")
+            {
+                var body = await ReadBodyJsonAsync<CompanionBatchDownloadRequest>(req, ct).ConfigureAwait(false);
+                if (body?.Items is null || body.Items.Count == 0)
+                {
+                    await WriteJsonAsync(resp, 400, new { error = "Missing items." }).ConfigureAwait(false);
+                    return;
+                }
+
+                if (body.Items.Count > MaxBatchItems)
+                {
+                    await WriteJsonAsync(resp, 400, new { error = $"Batch exceeds maximum of {MaxBatchItems} items." }).ConfigureAwait(false);
+                    return;
+                }
+
+                if (!TryValidateRequestContext(body.Context, out var sharedContext, out var sharedCtxError))
+                {
+                    await WriteJsonAsync(resp, 400, new { error = sharedCtxError ?? "Invalid media request context." }).ConfigureAwait(false);
+                    return;
+                }
+
+                var settings = _settingsService.Current;
+                var collectionGroupId = (body.ExportAsZip == true || body.Items.Count > 1)
+                    ? $"companion_{Guid.NewGuid():N}"
+                    : null;
+
+                var requests = new List<DownloadRequest>(body.Items.Count);
+                foreach (var entry in body.Items)
+                {
+                    if (entry is null || string.IsNullOrWhiteSpace(entry.Url))
+                        continue;
+
+                    var validation = UrlValidator.Validate(entry.Url);
+                    if (!validation.IsValid || validation.NormalizedUri is null)
+                    {
+                        await WriteJsonAsync(resp, 400, new { error = "Invalid or blocked URL in batch." }).ConfigureAwait(false);
+                        return;
+                    }
+
+                    if (!TryValidateRequestContext(entry.Context, out var itemCtx, out var itemCtxErr))
+                    {
+                        await WriteJsonAsync(resp, 400, new { error = itemCtxErr ?? "Invalid item request context." }).ConfigureAwait(false);
+                        return;
+                    }
+
+                    var effectiveCtx = MergeContext(itemCtx, sharedContext);
+                    var uri = validation.NormalizedUri;
+                    var platform = PlatformRegistry.Detect(uri);
+                    var mode = Enum.TryParse<DownloadMode>(entry.Mode ?? body.Mode, ignoreCase: true, out var parsedMode)
+                        ? parsedMode
+                        : InferBatchMode(entry.MediaKind, uri);
+                    var mediaKind = Enum.TryParse<MediaKind>(entry.MediaKind, ignoreCase: true, out var parsedKind)
+                        ? parsedKind
+                        : (mode == DownloadMode.ImageOrCarousel ? MediaKind.Image : mode == DownloadMode.AudioOnly ? MediaKind.Audio : MediaKind.Video);
+                    var targetImgFmt = Enum.TryParse<ImageFormat>(entry.TargetImageFormat ?? body.TargetImageFormat, ignoreCase: true, out var parsedImgFmt)
+                        ? parsedImgFmt
+                        : settings.DefaultImageFormat;
+
+                    var title = MediaRequestContextValidator.ResolveReadableTitle(entry.Title, effectiveCtx?.PageTitle, uri.AbsoluteUri);
+                    var isDirectImage = mode == DownloadMode.ImageOrCarousel || mediaKind is MediaKind.Image or MediaKind.Gif;
+                    var directExt = isDirectImage ? InferExtensionFromUri(uri, "jpg") : null;
+
+                    requests.Add(new DownloadRequest
+                    {
+                        Url = uri.AbsoluteUri,
+                        DirectMediaUrl = isDirectImage ? uri.AbsoluteUri : null,
+                        DirectMediaExtension = directExt,
+                        Title = title,
+                        PlatformId = platform.Id,
+                        PlatformName = platform.DisplayName,
+                        MediaKind = mediaKind,
+                        Mode = mode,
+                        VideoQuality = settings.DefaultVideoQuality,
+                        VideoContainer = settings.DefaultVideoContainer,
+                        AudioFormat = settings.DefaultAudioFormat,
+                        AudioBitrate = settings.DefaultAudioBitrate,
+                        TargetImageFormat = targetImgFmt,
+                        ImageQuality = settings.DefaultImageQuality,
+                        PreserveImageMetadata = settings.PreserveImageMetadata,
+                        ExportGalleryAsZip = body.ExportAsZip == true,
+                        KeepFilesAfterZip = settings.KeepFilesAfterZip,
+                        CollectionGroupId = collectionGroupId,
+                        OutputDirectory = settings.OutputDirectory,
+                        OrganizeByPlatform = settings.OrganizeByPlatform,
+                        FilenameTemplate = settings.FilenameTemplate,
+                        DuplicatePolicy = settings.DuplicatePolicy,
+                        SpeedLimitKbps = settings.SpeedLimitKbps,
+                        HardwareAcceleration = settings.HardwareAcceleration,
+                        NeedsPreAnalysis = !isDirectImage,
+                        IsHlsStream = HlsStreamHelper.IsHlsUrl(uri),
+                        RefererUrl = effectiveCtx?.Referer,
+                        RequestContext = effectiveCtx
+                    });
+                }
+
+                if (requests.Count == 0)
+                {
+                    await WriteJsonAsync(resp, 400, new { error = "No valid items to enqueue." }).ConfigureAwait(false);
+                    return;
+                }
+
+                var jobs = await _downloadManager.EnqueueBatchAsync(requests, ct).ConfigureAwait(false);
+                foreach (var j in jobs)
+                    DownloadEnqueuedFromBrowser?.Invoke(this, j);
+
+                await WriteJsonAsync(resp, 200, new
+                {
+                    ok = true,
+                    count = jobs.Count,
+                    jobIds = jobs.Select(j => j.Id).ToList(),
+                    jobs = jobs.Select(j => new { jobId = j.Id, title = j.Title, format = j.FormatLabel }).ToList()
+                }).ConfigureAwait(false);
+                return;
+            }
+
+            if (req.HttpMethod.Equals("POST", StringComparison.OrdinalIgnoreCase) && path == "/api/convert-image")
+            {
+                var body = await ReadBodyJsonAsync<CompanionConvertImageRequest>(req, ct).ConfigureAwait(false);
+                if (body is null || string.IsNullOrWhiteSpace(body.Url))
+                {
+                    await WriteJsonAsync(resp, 400, new { error = "Missing url." }).ConfigureAwait(false);
+                    return;
+                }
+
+                var validation = UrlValidator.Validate(body.Url);
+                if (!validation.IsValid || validation.NormalizedUri is null)
+                {
+                    await WriteJsonAsync(resp, 400, new { error = "Invalid or blocked URL." }).ConfigureAwait(false);
+                    return;
+                }
+
+                if (!TryValidateRequestContext(body.Context, out var requestContext, out var ctxErr))
+                {
+                    await WriteJsonAsync(resp, 400, new { error = ctxErr ?? "Invalid media request context." }).ConfigureAwait(false);
+                    return;
+                }
+
+                var targetFormat = Enum.TryParse<ImageFormat>(body.TargetFormat, ignoreCase: true, out var parsedFmt) && parsedFmt != ImageFormat.Original
+                    ? parsedFmt
+                    : ImageFormat.Png;
+                var settings = _settingsService.Current;
+                var uri = validation.NormalizedUri;
+                var platform = PlatformRegistry.Detect(uri);
+                var title = MediaRequestContextValidator.ResolveReadableTitle(body.Title, requestContext?.PageTitle, uri.AbsoluteUri);
+
+                var dlReq = new DownloadRequest
+                {
+                    Url = uri.AbsoluteUri,
+                    DirectMediaUrl = uri.AbsoluteUri,
+                    DirectMediaExtension = InferExtensionFromUri(uri, "png"),
+                    Title = title,
+                    PlatformId = platform.Id,
+                    PlatformName = platform.DisplayName,
+                    MediaKind = MediaKind.Image,
+                    Mode = DownloadMode.ImageOrCarousel,
+                    TargetImageFormat = targetFormat,
+                    ImageQuality = Math.Clamp(body.Quality ?? settings.DefaultImageQuality, 10, 100),
+                    PreserveImageMetadata = !(body.StripMetadata ?? false),
+                    OutputDirectory = settings.OutputDirectory,
+                    OrganizeByPlatform = settings.OrganizeByPlatform,
+                    FilenameTemplate = settings.FilenameTemplate,
+                    DuplicatePolicy = settings.DuplicatePolicy,
+                    SpeedLimitKbps = settings.SpeedLimitKbps,
+                    FormatLabel = targetFormat.ToString().ToUpperInvariant(),
+                    RefererUrl = requestContext?.Referer,
+                    RequestContext = requestContext
+                };
+
+                var job = await _downloadManager.EnqueueAsync(dlReq, ct).ConfigureAwait(false);
+                DownloadEnqueuedFromBrowser?.Invoke(this, job);
+
+                await WriteJsonAsync(resp, 200, new
+                {
+                    ok = true,
+                    jobId = job.Id,
+                    title = job.Title,
+                    targetFormat = targetFormat.ToString()
+                }).ConfigureAwait(false);
+                return;
+            }
+
+            if (isGet && path == "/api/bookmarks")
+            {
+                if (_bookmarksRepo is null)
+                {
+                    await WriteJsonAsync(resp, 200, new { ok = true, items = Array.Empty<object>() }).ConfigureAwait(false);
+                    return;
+                }
+
+                var list = await _bookmarksRepo.QueryAsync(limit: 50, cancellationToken: ct).ConfigureAwait(false);
+                await WriteJsonAsync(resp, 200, new
+                {
+                    ok = true,
+                    items = list.Select(b => new
+                    {
+                        id = b.Id,
+                        url = b.Url,
+                        title = b.Title,
+                        platform = b.PlatformName,
+                        folderTag = b.FolderTag,
+                        createdAtUtc = b.CreatedAtUtc
+                    }).ToList()
+                }).ConfigureAwait(false);
+                return;
+            }
+
+            if (req.HttpMethod.Equals("POST", StringComparison.OrdinalIgnoreCase) && path == "/api/bookmarks")
+            {
+                var body = await ReadBodyJsonAsync<CompanionBookmarkRequest>(req, ct).ConfigureAwait(false);
+                if (body is null || string.IsNullOrWhiteSpace(body.Url))
+                {
+                    await WriteJsonAsync(resp, 400, new { error = "Missing url." }).ConfigureAwait(false);
+                    return;
+                }
+
+                var validation = UrlValidator.Validate(body.Url);
+                if (!validation.IsValid || validation.NormalizedUri is null)
+                {
+                    await WriteJsonAsync(resp, 400, new { error = "Invalid or blocked URL." }).ConfigureAwait(false);
+                    return;
+                }
+
+                if (_bookmarksRepo is null)
+                {
+                    await WriteJsonAsync(resp, 503, new { error = "Bookmarks service unavailable." }).ConfigureAwait(false);
+                    return;
+                }
+
+                var uri = validation.NormalizedUri;
+                var platform = PlatformRegistry.Detect(uri);
+                var cleanTitle = MediaRequestContextValidator.ResolveReadableTitle(body.Title, body.Title, uri.AbsoluteUri);
+                var existing = await _bookmarksRepo.FindByUrlAsync(uri.AbsoluteUri, ct).ConfigureAwait(false);
+                if (existing is not null)
+                {
+                    if (!string.IsNullOrWhiteSpace(body.FolderTag))
+                        existing.FolderTag = body.FolderTag.Trim()[..Math.Min(64, body.FolderTag.Trim().Length)];
+                    if (!string.IsNullOrWhiteSpace(body.Notes))
+                        existing.Notes = body.Notes.Trim()[..Math.Min(500, body.Notes.Trim().Length)];
+                    await _bookmarksRepo.UpsertAsync(existing, ct).ConfigureAwait(false);
+                    BookmarkAddedFromBrowser?.Invoke(this, existing);
+                    await WriteJsonAsync(resp, 200, new
+                    {
+                        ok = true,
+                        id = existing.Id,
+                        alreadyExists = true,
+                        title = existing.Title,
+                        platform = existing.PlatformName
+                    }).ConfigureAwait(false);
+                    return;
+                }
+
+                var bookmark = new BookmarkItem
+                {
+                    Url = uri.AbsoluteUri,
+                    NormalizedUrl = UrlValidator.CanonicalizeUrlKey(uri),
+                    Title = cleanTitle,
+                    PlatformId = platform.Id,
+                    PlatformName = platform.DisplayName,
+                    FolderTag = string.IsNullOrWhiteSpace(body.FolderTag) ? string.Empty : body.FolderTag.Trim()[..Math.Min(64, body.FolderTag.Trim().Length)],
+                    Notes = string.IsNullOrWhiteSpace(body.Notes) ? string.Empty : body.Notes.Trim()[..Math.Min(500, body.Notes.Trim().Length)]
+                };
+
+                await _bookmarksRepo.UpsertAsync(bookmark, ct).ConfigureAwait(false);
+                BookmarkAddedFromBrowser?.Invoke(this, bookmark);
+
+                await WriteJsonAsync(resp, 200, new
+                {
+                    ok = true,
+                    id = bookmark.Id,
+                    alreadyExists = false,
+                    title = bookmark.Title,
+                    platform = bookmark.PlatformName
                 }).ConfigureAwait(false);
                 return;
             }
@@ -675,16 +968,87 @@ public sealed class CompanionBridgeServer : IDisposable
         }
     }
 
-    private async Task<MediaAnalysisResult> GetOrAnalyzeAsync(string normalizedUrl, CancellationToken ct)
+    private async Task<MediaAnalysisResult> GetOrAnalyzeAsync(
+        string normalizedUrl,
+        MediaRequestContext? requestContext,
+        CancellationToken ct)
     {
         PruneExpiredCache();
-        var cacheKey = UrlValidator.CanonicalizeUrlKey(normalizedUrl);
-        if (_analysisCache.TryGetValue(cacheKey, out var cached) && cached.ExpiresUtc > DateTime.UtcNow)
+        // Never cache cookie-authenticated analyses globally; isolate cache key by URL + Referer + Origin
+        var hasCookie = !string.IsNullOrWhiteSpace(requestContext?.Cookie);
+        var cacheKey = $"{UrlValidator.CanonicalizeUrlKey(normalizedUrl)}|{requestContext?.Referer ?? ""}|{requestContext?.Origin ?? ""}";
+        if (!hasCookie && _analysisCache.TryGetValue(cacheKey, out var cached) && cached.ExpiresUtc > DateTime.UtcNow)
             return cached.Result;
 
-        var result = await _analysisService.AnalyzeAsync(normalizedUrl, ct).ConfigureAwait(false);
-        _analysisCache[cacheKey] = (DateTime.UtcNow.Add(AnalysisCacheTtl), result);
+        var result = requestContext is not null
+            ? await _analysisService.AnalyzeAsync(normalizedUrl, MediaCategory.Auto, maxItems: null, requestContext, ct).ConfigureAwait(false)
+            : await _analysisService.AnalyzeAsync(normalizedUrl, ct).ConfigureAwait(false);
+
+        if (!hasCookie)
+            _analysisCache[cacheKey] = (DateTime.UtcNow.Add(AnalysisCacheTtl), result);
+
         return result;
+    }
+
+    private static bool TryValidateRequestContext(
+        CompanionMediaContextDto? dto,
+        out MediaRequestContext? sanitized,
+        out string? error)
+    {
+        sanitized = null;
+        error = null;
+        if (dto is null)
+            return true;
+
+        var check = MediaRequestContextValidator.Validate(
+            dto.Referer,
+            dto.Origin,
+            dto.UserAgent,
+            dto.Cookie,
+            dto.PageTitle);
+        if (!check.IsValid)
+        {
+            error = $"Invalid request context ({check.ErrorReason}).";
+            return false;
+        }
+
+        sanitized = check.SanitizedContext;
+        return true;
+    }
+
+    private static MediaRequestContext? MergeContext(MediaRequestContext? primary, MediaRequestContext? fallback)
+    {
+        if (primary is null) return fallback;
+        if (fallback is null) return primary;
+        return new MediaRequestContext
+        {
+            Referer = primary.Referer ?? fallback.Referer,
+            Origin = primary.Origin ?? fallback.Origin,
+            UserAgent = primary.UserAgent ?? fallback.UserAgent,
+            Cookie = primary.Cookie ?? fallback.Cookie,
+            PageTitle = primary.PageTitle ?? fallback.PageTitle
+        };
+    }
+
+    private static DownloadMode InferBatchMode(string? mediaKind, Uri uri)
+    {
+        if (string.Equals(mediaKind, "Image", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(mediaKind, "Gif", StringComparison.OrdinalIgnoreCase))
+            return DownloadMode.ImageOrCarousel;
+        if (string.Equals(mediaKind, "Audio", StringComparison.OrdinalIgnoreCase))
+            return DownloadMode.AudioOnly;
+        var ext = Path.GetExtension(uri.AbsolutePath).TrimStart('.').ToLowerInvariant();
+        if (ext is "jpg" or "jpeg" or "png" or "webp" or "avif" or "gif" or "bmp" or "tiff" or "heic" or "ico")
+            return DownloadMode.ImageOrCarousel;
+        if (ext is "mp3" or "m4a" or "aac" or "wav" or "flac" or "ogg" or "opus" or "weba")
+            return DownloadMode.AudioOnly;
+        return DownloadMode.QuickMp4;
+    }
+
+    private static string InferExtensionFromUri(Uri uri, string fallback)
+    {
+        var ext = Path.GetExtension(uri.AbsolutePath).TrimStart('.');
+        return FilenameSanitizer.SanitizeExtension(ext, fallback);
     }
 
     private void PruneExpiredCache()
@@ -812,7 +1176,8 @@ public sealed class CompanionBridgeServer : IDisposable
     private static DownloadRequest BuildDownloadRequest(
         MediaItemInfo item,
         CompanionDownloadRequest body,
-        AppSettings settings)
+        AppSettings settings,
+        MediaRequestContext? requestContext = null)
     {
         var mode = Enum.TryParse<DownloadMode>(body.Mode, ignoreCase: true, out var parsedMode)
             ? parsedMode
@@ -881,7 +1246,7 @@ public sealed class CompanionBridgeServer : IDisposable
             Url = item.SourceUrl,
             DirectMediaUrl = useDirect ? item.DirectMediaUrl : null,
             DirectMediaExtension = useDirect ? item.DirectMediaExtension : null,
-            Title = item.Title,
+            Title = MediaRequestContextValidator.ResolveReadableTitle(item.Title, requestContext?.PageTitle, item.SourceUrl),
             Author = item.Author,
             PlatformId = item.PlatformId,
             PlatformName = item.PlatformName,
@@ -918,7 +1283,10 @@ public sealed class CompanionBridgeServer : IDisposable
             EstimatedBytes = eval.EstimatedBytes,
             QualityLabel = eval.EffectiveQualityLabel,
             FormatLabel = formatLabel,
-            CodecLabel = eval.EffectiveCodecLabel
+            CodecLabel = eval.EffectiveCodecLabel,
+            IsHlsStream = item.IsHlsStream || HlsStreamHelper.IsHlsUrl(item.SourceUrl),
+            RefererUrl = requestContext?.Referer,
+            RequestContext = requestContext
         };
     }
 
@@ -1179,7 +1547,14 @@ public sealed class CompanionBridgeServer : IDisposable
 
     private sealed record CompanionPairRequest(string? PairingCode, string? ClientName);
 
-    private sealed record CompanionAnalyzeRequest(string? Url);
+    private sealed record CompanionMediaContextDto(
+        string? Referer,
+        string? Origin,
+        string? UserAgent,
+        string? Cookie,
+        string? PageTitle);
+
+    private sealed record CompanionAnalyzeRequest(string? Url, CompanionMediaContextDto? Context = null);
 
     private sealed record CompanionJobActionRequest(string? JobId);
 
@@ -1195,5 +1570,35 @@ public sealed class CompanionBridgeServer : IDisposable
         string? ThumbnailFormat,
         string? SubtitleFormat,
         string? SubtitleLanguages,
-        bool? SingleItemOnly);
+        bool? SingleItemOnly,
+        CompanionMediaContextDto? Context = null);
+
+    private sealed record CompanionBatchDownloadItemDto(
+        string? Url,
+        string? Title,
+        string? Mode,
+        string? MediaKind,
+        string? TargetImageFormat,
+        CompanionMediaContextDto? Context = null);
+
+    private sealed record CompanionBatchDownloadRequest(
+        List<CompanionBatchDownloadItemDto>? Items,
+        string? Mode = null,
+        string? TargetImageFormat = null,
+        bool? ExportAsZip = null,
+        CompanionMediaContextDto? Context = null);
+
+    private sealed record CompanionConvertImageRequest(
+        string? Url,
+        string? TargetFormat = "Png",
+        int? Quality = null,
+        bool? StripMetadata = null,
+        string? Title = null,
+        CompanionMediaContextDto? Context = null);
+
+    private sealed record CompanionBookmarkRequest(
+        string? Url,
+        string? Title = null,
+        string? FolderTag = null,
+        string? Notes = null);
 }

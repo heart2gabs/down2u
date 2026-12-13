@@ -47,6 +47,8 @@ public sealed class DownloadManager : IDownloadManager
     private readonly ConcurrentDictionary<string, byte> _reservedOutputPaths = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, byte> _packagedCollectionGroups = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, JobTempArtifacts> _jobArtifacts = new(StringComparer.Ordinal);
+    // Ephemeral in-memory cookie storage (NEVER persisted to SQLite RequestJson or logs; cleared on completion/cancel/shutdown)
+    private readonly ConcurrentDictionary<string, string> _ephemeralCookies = new(StringComparer.Ordinal);
     private readonly object _schedulerLock = new();
     private readonly object _pathReservationLock = new();
     private readonly object _jobStateLock = new();
@@ -215,8 +217,17 @@ public sealed class DownloadManager : IDownloadManager
             Status = DownloadStatus.Queued,
             TotalBytes = request.EstimatedBytes,
             RequiresConversion = request.RequiresConversion,
-            RequestJson = JsonSerializer.Serialize(request, JsonOptions)
+            RequestJson = SerializeRequestWithoutCredentials(request)
         };
+
+        if (!string.IsNullOrWhiteSpace(request.RequestContext?.Cookie))
+        {
+            var check = MediaRequestContextValidator.Validate(request.RequestContext);
+            if (check.IsValid && !string.IsNullOrWhiteSpace(check.SanitizedContext?.Cookie))
+            {
+                _ephemeralCookies[job.Id] = check.SanitizedContext.Cookie;
+            }
+        }
 
         _jobs[job.Id] = job;
         await _queueRepo.UpsertAsync(job, cancellationToken).ConfigureAwait(false);
@@ -355,6 +366,7 @@ public sealed class DownloadManager : IDownloadManager
         if (jobToPersist is not null)
         {
             // Clean ONLY temp artifacts owned by this job (a Queued job has none; never scan targetDir by prefix)
+            _ephemeralCookies.TryRemove(jobId, out _);
             CleanupJobArtifacts(jobId);
             await PersistAndNotifyAsync(jobToPersist).ConfigureAwait(false);
             var cancelledReq = DeserializeRequest(jobToPersist);
@@ -498,6 +510,7 @@ public sealed class DownloadManager : IDownloadManager
 
         if (removedJob is not null)
         {
+            _ephemeralCookies.TryRemove(jobId, out _);
             if (!wasActive && removedJob.Status != DownloadStatus.Completed)
             {
                 CleanupJobArtifacts(jobId);
@@ -529,6 +542,7 @@ public sealed class DownloadManager : IDownloadManager
     public async Task ShutdownAsync()
     {
         _shuttingDown = true;
+        _ephemeralCookies.Clear();
         lock (_schedulerLock)
         {
             foreach (var kv in _activeControls)
@@ -963,6 +977,9 @@ public sealed class DownloadManager : IDownloadManager
             if (!string.IsNullOrWhiteSpace(reservedPath))
                 _reservedOutputPaths.TryRemove(reservedPath, out _);
 
+            if (job.Status is DownloadStatus.Completed or DownloadStatus.Cancelled or DownloadStatus.Failed)
+                _ephemeralCookies.TryRemove(job.Id, out _);
+
             lock (_schedulerLock)
             {
                 _activeControls.TryRemove(job.Id, out _);
@@ -992,7 +1009,7 @@ public sealed class DownloadManager : IDownloadManager
             request.Url,
             MediaCategory.Auto,
             maxItems: null,
-            refererUrl: request.RefererUrl,
+            requestContext: request.RequestContext ?? (string.IsNullOrWhiteSpace(request.RefererUrl) ? null : new MediaRequestContext { Referer = request.RefererUrl }),
             cancellationToken).ConfigureAwait(false);
         var item = analysis.Items.FirstOrDefault();
         if (item is null)
@@ -1104,7 +1121,8 @@ public sealed class DownloadManager : IDownloadManager
             KeepFilesAfterZip = request.KeepFilesAfterZip,
             CollectionGroupId = request.CollectionGroupId,
             IsHlsStream = analysis.IsHlsStream || item.IsHlsStream || request.IsHlsStream,
-            RefererUrl = analysis.RefererUrl ?? request.RefererUrl
+            RefererUrl = analysis.RefererUrl ?? request.RefererUrl,
+            RequestContext = request.RequestContext ?? analysis.RequestContext
         };
 
         var ext = ResolveExpectedExtension(enriched);
@@ -1159,7 +1177,7 @@ public sealed class DownloadManager : IDownloadManager
             job.TotalBytes = enriched.EstimatedBytes;
             job.RequiresConversion = enriched.RequiresConversion;
             job.Status = DownloadStatus.Downloading;
-            job.RequestJson = JsonSerializer.Serialize(enriched, JsonOptions);
+            job.RequestJson = SerializeRequestWithoutCredentials(enriched);
             job.UpdatedAtUtc = DateTime.UtcNow;
         }
         await PersistAndNotifyAsync(job).ConfigureAwait(false);
@@ -1281,7 +1299,8 @@ public sealed class DownloadManager : IDownloadManager
                 KeepFilesAfterZip = request.KeepFilesAfterZip,
                 CollectionGroupId = request.CollectionGroupId,
                 IsHlsStream = request.IsHlsStream,
-                RefererUrl = request.RefererUrl
+                RefererUrl = request.RefererUrl,
+                RequestContext = request.RequestContext
             }
             : request;
 
@@ -1782,7 +1801,26 @@ public sealed class DownloadManager : IDownloadManager
         async Task<HttpResponseMessage> SendDirectRequestAsync(long rangeStart, DirectResumeMetadata? meta)
         {
             using var req = new HttpRequestMessage(HttpMethod.Get, request.DirectMediaUrl);
-            req.Headers.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36");
+            var ctxCheck = MediaRequestContextValidator.Validate(
+                !string.IsNullOrWhiteSpace(request.RequestContext?.Referer) ? request.RequestContext.Referer : request.RefererUrl,
+                request.RequestContext?.Origin,
+                request.RequestContext?.UserAgent,
+                request.RequestContext?.Cookie,
+                request.RequestContext?.PageTitle);
+            var ctx = ctxCheck.IsValid ? ctxCheck.SanitizedContext : null;
+
+            if (!string.IsNullOrWhiteSpace(ctx?.UserAgent))
+                req.Headers.TryAddWithoutValidation("User-Agent", ctx.UserAgent);
+            else
+                req.Headers.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36");
+
+            if (!string.IsNullOrWhiteSpace(ctx?.Referer) && Uri.TryCreate(ctx.Referer, UriKind.Absolute, out var refUri))
+                req.Headers.Referrer = refUri;
+            if (!string.IsNullOrWhiteSpace(ctx?.Origin))
+                req.Headers.TryAddWithoutValidation("Origin", ctx.Origin);
+            if (!string.IsNullOrWhiteSpace(ctx?.Cookie))
+                req.Headers.TryAddWithoutValidation("Cookie", ctx.Cookie);
+
             if (rangeStart > 0)
             {
                 req.Headers.Range = new RangeHeaderValue(rangeStart, null);
@@ -4004,16 +4042,104 @@ public sealed class DownloadManager : IDownloadManager
         return candidate;
     }
 
-    private static DownloadRequest DeserializeRequest(DownloadJob job)
+    private static string SerializeRequestWithoutCredentials(DownloadRequest request)
     {
+        // MediaRequestContext.Cookie is [JsonIgnore], and we also construct a cookie-free view defensively
+        if (request.RequestContext?.Cookie is null)
+            return JsonSerializer.Serialize(request, JsonOptions);
+
+        var safeCtx = request.RequestContext.WithoutCookie();
+        var cleanReq = new DownloadRequest
+        {
+            Url = request.Url,
+            Title = request.Title,
+            Author = request.Author,
+            PlatformId = request.PlatformId,
+            PlatformName = request.PlatformName,
+            ThumbnailUrl = request.ThumbnailUrl,
+            MediaId = request.MediaId,
+            UploadDate = request.UploadDate,
+            Duration = request.Duration,
+            MediaKind = request.MediaKind,
+            DirectMediaUrl = request.DirectMediaUrl,
+            DirectMediaExtension = request.DirectMediaExtension,
+            Mode = request.Mode,
+            VideoQuality = request.VideoQuality,
+            VideoContainer = request.VideoContainer,
+            AudioFormat = request.AudioFormat,
+            AudioBitrate = request.AudioBitrate,
+            PreserveOriginalAudioQuality = request.PreserveOriginalAudioQuality,
+            AudioSampleRate = request.AudioSampleRate,
+            AudioChannels = request.AudioChannels,
+            AudioVbrQuality = request.AudioVbrQuality,
+            NormalizeAudio = request.NormalizeAudio,
+            LoudnessTargetLufs = request.LoudnessTargetLufs,
+            SaveLyrics = request.SaveLyrics,
+            LyricsText = request.LyricsText,
+            LyricsExtension = request.LyricsExtension,
+            TrackNumber = request.TrackNumber,
+            TrackCount = request.TrackCount,
+            ReleaseYear = request.ReleaseYear,
+            Genre = request.Genre,
+            RssFeedId = request.RssFeedId,
+            RssEpisodeGuid = request.RssEpisodeGuid,
+            CodecPreference = request.CodecPreference,
+            AudioLanguage = request.AudioLanguage,
+            EmbedAudioCoverArt = request.EmbedAudioCoverArt,
+            PreferWatermarkFree = request.PreferWatermarkFree,
+            DownloadSubtitles = request.DownloadSubtitles,
+            SubtitleLanguages = request.SubtitleLanguages,
+            EmbedSubtitles = request.EmbedSubtitles,
+            SubtitleFormat = request.SubtitleFormat,
+            DownloadThumbnail = request.DownloadThumbnail,
+            ThumbnailFormat = request.ThumbnailFormat,
+            PreserveMetadata = request.PreserveMetadata,
+            ClipStartSeconds = request.ClipStartSeconds,
+            ClipEndSeconds = request.ClipEndSeconds,
+            OutputDirectory = request.OutputDirectory,
+            OrganizeByPlatform = request.OrganizeByPlatform,
+            OrganizeByAuthor = request.OrganizeByAuthor,
+            OrganizeByAlbum = request.OrganizeByAlbum,
+            OrganizeByDate = request.OrganizeByDate,
+            CreatePlaylistSubfolder = request.CreatePlaylistSubfolder,
+            PlaylistTitle = request.PlaylistTitle,
+            Album = request.Album,
+            PlaylistIndex = request.PlaylistIndex,
+            PlaylistCount = request.PlaylistCount,
+            FilenameTemplate = request.FilenameTemplate,
+            DuplicatePolicy = request.DuplicatePolicy,
+            SpeedLimitKbps = request.SpeedLimitKbps,
+            HardwareAcceleration = request.HardwareAcceleration,
+            FormatSelectorOverride = request.FormatSelectorOverride,
+            RequiresConversion = request.RequiresConversion,
+            QualityLabel = request.QualityLabel,
+            FormatLabel = request.FormatLabel,
+            CodecLabel = request.CodecLabel,
+            EstimatedBytes = request.EstimatedBytes,
+            ExtractorHint = request.ExtractorHint,
+            NeedsPreAnalysis = request.NeedsPreAnalysis,
+            TargetImageFormat = request.TargetImageFormat,
+            ImageQuality = request.ImageQuality,
+            PreserveImageMetadata = request.PreserveImageMetadata,
+            ExportGalleryAsZip = request.ExportGalleryAsZip,
+            KeepFilesAfterZip = request.KeepFilesAfterZip,
+            CollectionGroupId = request.CollectionGroupId,
+            IsHlsStream = request.IsHlsStream,
+            RefererUrl = request.RefererUrl,
+            RequestContext = safeCtx
+        };
+        return JsonSerializer.Serialize(cleanReq, JsonOptions);
+    }
+
+    private DownloadRequest DeserializeRequest(DownloadJob job)
+    {
+        DownloadRequest? parsed = null;
         if (!string.IsNullOrWhiteSpace(job.RequestJson))
         {
-            var parsed = JsonSerializer.Deserialize<DownloadRequest>(job.RequestJson, JsonOptions);
-            if (parsed is not null)
-                return parsed;
+            parsed = JsonSerializer.Deserialize<DownloadRequest>(job.RequestJson, JsonOptions);
         }
 
-        return new DownloadRequest
+        parsed ??= new DownloadRequest
         {
             Url = job.Url,
             Title = job.Title,
@@ -4022,6 +4148,92 @@ public sealed class DownloadManager : IDownloadManager
             PlatformName = job.PlatformName,
             OutputDirectory = AppSettings.GetDefaultDownloadsFolder()
         };
+
+        if (_ephemeralCookies.TryGetValue(job.Id, out var ephemeralCookie) && !string.IsNullOrWhiteSpace(ephemeralCookie))
+        {
+            var baseCtx = parsed.RequestContext ?? new MediaRequestContext { Referer = parsed.RefererUrl };
+            return new DownloadRequest
+            {
+                Url = parsed.Url,
+                Title = parsed.Title,
+                Author = parsed.Author,
+                PlatformId = parsed.PlatformId,
+                PlatformName = parsed.PlatformName,
+                ThumbnailUrl = parsed.ThumbnailUrl,
+                MediaId = parsed.MediaId,
+                UploadDate = parsed.UploadDate,
+                Duration = parsed.Duration,
+                MediaKind = parsed.MediaKind,
+                DirectMediaUrl = parsed.DirectMediaUrl,
+                DirectMediaExtension = parsed.DirectMediaExtension,
+                Mode = parsed.Mode,
+                VideoQuality = parsed.VideoQuality,
+                VideoContainer = parsed.VideoContainer,
+                AudioFormat = parsed.AudioFormat,
+                AudioBitrate = parsed.AudioBitrate,
+                PreserveOriginalAudioQuality = parsed.PreserveOriginalAudioQuality,
+                AudioSampleRate = parsed.AudioSampleRate,
+                AudioChannels = parsed.AudioChannels,
+                AudioVbrQuality = parsed.AudioVbrQuality,
+                NormalizeAudio = parsed.NormalizeAudio,
+                LoudnessTargetLufs = parsed.LoudnessTargetLufs,
+                SaveLyrics = parsed.SaveLyrics,
+                LyricsText = parsed.LyricsText,
+                LyricsExtension = parsed.LyricsExtension,
+                TrackNumber = parsed.TrackNumber,
+                TrackCount = parsed.TrackCount,
+                ReleaseYear = parsed.ReleaseYear,
+                Genre = parsed.Genre,
+                RssFeedId = parsed.RssFeedId,
+                RssEpisodeGuid = parsed.RssEpisodeGuid,
+                CodecPreference = parsed.CodecPreference,
+                AudioLanguage = parsed.AudioLanguage,
+                EmbedAudioCoverArt = parsed.EmbedAudioCoverArt,
+                PreferWatermarkFree = parsed.PreferWatermarkFree,
+                DownloadSubtitles = parsed.DownloadSubtitles,
+                SubtitleLanguages = parsed.SubtitleLanguages,
+                EmbedSubtitles = parsed.EmbedSubtitles,
+                SubtitleFormat = parsed.SubtitleFormat,
+                DownloadThumbnail = parsed.DownloadThumbnail,
+                ThumbnailFormat = parsed.ThumbnailFormat,
+                PreserveMetadata = parsed.PreserveMetadata,
+                ClipStartSeconds = parsed.ClipStartSeconds,
+                ClipEndSeconds = parsed.ClipEndSeconds,
+                OutputDirectory = parsed.OutputDirectory,
+                OrganizeByPlatform = parsed.OrganizeByPlatform,
+                OrganizeByAuthor = parsed.OrganizeByAuthor,
+                OrganizeByAlbum = parsed.OrganizeByAlbum,
+                OrganizeByDate = parsed.OrganizeByDate,
+                CreatePlaylistSubfolder = parsed.CreatePlaylistSubfolder,
+                PlaylistTitle = parsed.PlaylistTitle,
+                Album = parsed.Album,
+                PlaylistIndex = parsed.PlaylistIndex,
+                PlaylistCount = parsed.PlaylistCount,
+                FilenameTemplate = parsed.FilenameTemplate,
+                DuplicatePolicy = parsed.DuplicatePolicy,
+                SpeedLimitKbps = parsed.SpeedLimitKbps,
+                HardwareAcceleration = parsed.HardwareAcceleration,
+                FormatSelectorOverride = parsed.FormatSelectorOverride,
+                RequiresConversion = parsed.RequiresConversion,
+                QualityLabel = parsed.QualityLabel,
+                FormatLabel = parsed.FormatLabel,
+                CodecLabel = parsed.CodecLabel,
+                EstimatedBytes = parsed.EstimatedBytes,
+                ExtractorHint = parsed.ExtractorHint,
+                NeedsPreAnalysis = parsed.NeedsPreAnalysis,
+                TargetImageFormat = parsed.TargetImageFormat,
+                ImageQuality = parsed.ImageQuality,
+                PreserveImageMetadata = parsed.PreserveImageMetadata,
+                ExportGalleryAsZip = parsed.ExportGalleryAsZip,
+                KeepFilesAfterZip = parsed.KeepFilesAfterZip,
+                CollectionGroupId = parsed.CollectionGroupId,
+                IsHlsStream = parsed.IsHlsStream,
+                RefererUrl = parsed.RefererUrl,
+                RequestContext = baseCtx with { Cookie = ephemeralCookie }
+            };
+        }
+
+        return parsed;
     }
 
     private DownloadJob SnapshotJob(DownloadJob job)

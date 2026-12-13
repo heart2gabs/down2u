@@ -114,6 +114,12 @@ public static partial class ErrorClassifier
             lower.Contains("http error 403") ||
             lower.Contains("http error 451") ||
             lower.Contains("forbidden") ||
+            lower.Contains("cloudflare") ||
+            lower.Contains("turnstile") ||
+            lower.Contains("captcha") ||
+            lower.Contains("anti-bot") ||
+            lower.Contains("just a moment") ||
+            lower.Contains("attention required") ||
             lower.Contains("token expired") ||
             lower.Contains("signature expired") ||
             lower.Contains("url signature expired") ||

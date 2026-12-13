@@ -1,0 +1,34 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
+
+PackageIdentifier: heart2gabs.down2u
+PackageVersion: 3.0.0
+PackageLocale: en-US
+Publisher: heart2gabs
+PublisherUrl: https://github.com/heart2gabs
+PublisherSupportUrl: https://github.com/heart2gabs/down2u/issues
+PrivacyUrl: https://github.com/heart2gabs/down2u/blob/main/PRIVACY.md
+Author: heart2gabs
+PackageName: down2u
+PackageUrl: https://github.com/heart2gabs/down2u
+License: MIT
+LicenseUrl: https://github.com/heart2gabs/down2u/blob/main/LICENSE
+Copyright: Copyright (c) 2026 down2u
+ShortDescription: Download. Capture. Convert. Transform. All your media. One app. Entirely yours.
+Description: |-
+  down2u is a fast, native, 100% local Windows 10/11 universal media studio built with C# and .NET 10 (WPF + Windows 11 Mica).
+  v3.0 unites downloads (32 priority platforms + RSS podcasts + 1,700+ sites via yt-dlp & optional gallery-dl), offline video/audio/image conversion (FFmpeg + Magick.NET + TagLibSharp), offline Tools hub, on-demand local AI (Whisper.cpp, ONNX U2-Netp/BiRefNet, Tesseract 5.5 OCR, Real-ESRGAN, DeepFilterNet3), native multi-monitor Screen Capture & WASAPI Screen Recorder, chained 1-click Automations with isolated failed-step retry, anti-loop Watch Folders, persistent Download Scheduler, Bookmarks, granular unified JSON Backup/Restore, and down2u Companion v3.0 (Chromium & Firefox) with unified page media detection and an always-on clean-room MIT network stream detector.
+Moniker: down2u
+Tags:
+  - video-downloader
+  - audio-downloader
+  - screen-recorder
+  - screenshot
+  - yt-dlp
+  - ffmpeg
+  - media-converter
+  - automation
+  - windows
+  - open-source
+ReleaseNotesUrl: https://github.com/heart2gabs/down2u/releases/tag/v3.0.0
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0

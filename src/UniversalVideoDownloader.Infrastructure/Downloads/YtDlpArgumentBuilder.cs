@@ -47,15 +47,7 @@ public static class YtDlpArgumentBuilder
             args.Add("4");
         }
 
-        if (!string.IsNullOrWhiteSpace(request.RefererUrl))
-        {
-            var refCheck = UrlValidator.ValidateReferer(request.RefererUrl);
-            if (refCheck.IsValid && refCheck.NormalizedUri is not null)
-            {
-                args.Add("--referer");
-                args.Add(refCheck.NormalizedUri.AbsoluteUri);
-            }
-        }
+        AppendValidatedRequestContextArguments(args, request.RequestContext, request.RefererUrl);
 
         if (!string.IsNullOrWhiteSpace(ffmpegDirectory) && Directory.Exists(ffmpegDirectory))
         {
@@ -335,6 +327,48 @@ public static class YtDlpArgumentBuilder
         args.Add(request.Url);
 
         return args;
+    }
+
+    public static void AppendValidatedRequestContextArguments(
+        List<string> args,
+        MediaRequestContext? context,
+        string? legacyRefererUrl = null)
+    {
+        var effectiveReferer = !string.IsNullOrWhiteSpace(context?.Referer) ? context.Referer : legacyRefererUrl;
+        var check = MediaRequestContextValidator.Validate(
+            effectiveReferer,
+            context?.Origin,
+            context?.UserAgent,
+            context?.Cookie,
+            context?.PageTitle);
+
+        if (!check.IsValid || check.SanitizedContext is null)
+            return;
+
+        var ctx = check.SanitizedContext;
+        if (!string.IsNullOrWhiteSpace(ctx.Referer))
+        {
+            args.Add("--referer");
+            args.Add(ctx.Referer);
+        }
+
+        if (!string.IsNullOrWhiteSpace(ctx.UserAgent))
+        {
+            args.Add("--user-agent");
+            args.Add(ctx.UserAgent);
+        }
+
+        if (!string.IsNullOrWhiteSpace(ctx.Origin))
+        {
+            args.Add("--add-header");
+            args.Add($"Origin:{ctx.Origin}");
+        }
+
+        if (!string.IsNullOrWhiteSpace(ctx.Cookie))
+        {
+            args.Add("--add-header");
+            args.Add($"Cookie:{ctx.Cookie}");
+        }
     }
 
     public static bool SupportsEmbeddedCoverArt(AudioFormat format) =>

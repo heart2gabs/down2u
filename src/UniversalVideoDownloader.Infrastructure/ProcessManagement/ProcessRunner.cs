@@ -303,7 +303,7 @@ public sealed class ProcessRunner : IDisposable
 
     private static async Task ValidateTrailingMediaUrlsAsync(List<string> argList, CancellationToken cancellationToken)
     {
-        // Also validate any optional --referer argument strictly against SSRF & header injection (v2.3 HLS)
+        // Also validate any optional --referer, --user-agent, and --add-header arguments strictly against SSRF & header injection (v2.3/v3.0)
         for (var i = 0; i < argList.Count - 1; i++)
         {
             if (argList[i].Equals("--referer", StringComparison.OrdinalIgnoreCase))
@@ -315,6 +315,44 @@ public sealed class ProcessRunner : IDisposable
                 var refAddresses = await Dns.GetHostAddressesAsync(refValidation.NormalizedUri.IdnHost, cancellationToken).ConfigureAwait(false);
                 if (refAddresses.Length == 0 || !refAddresses.All(PublicNetworkAddress.IsAllowed))
                     throw new InvalidOperationException("Non-public referer host blocked.");
+            }
+            else if (argList[i].Equals("--user-agent", StringComparison.OrdinalIgnoreCase))
+            {
+                var ua = argList[i + 1];
+                if (ua.Length > MediaRequestContextValidator.MaxUserAgentLength ||
+                    MediaRequestContextValidator.ContainsControlOrLineBreak(ua))
+                {
+                    throw new InvalidOperationException("Invalid user-agent header.");
+                }
+            }
+            else if (argList[i].Equals("--add-header", StringComparison.OrdinalIgnoreCase))
+            {
+                var header = argList[i + 1];
+                if (MediaRequestContextValidator.ContainsControlOrLineBreak(header))
+                    throw new InvalidOperationException("Invalid HTTP header containing control characters.");
+
+                var colonIdx = header.IndexOf(':');
+                if (colonIdx <= 0)
+                    throw new InvalidOperationException("Malformed HTTP header.");
+
+                var headerName = header[..colonIdx].Trim();
+                var headerVal = header[(colonIdx + 1)..].Trim();
+                if (headerName.Equals("Origin", StringComparison.OrdinalIgnoreCase) ||
+                    headerName.Equals("Referer", StringComparison.OrdinalIgnoreCase))
+                {
+                    var urlValidation = UrlValidator.ValidateReferer(headerVal);
+                    if (!urlValidation.IsValid || urlValidation.NormalizedUri is null)
+                        throw new InvalidOperationException($"Invalid {headerName} header URL.");
+
+                    var headerAddresses = await Dns.GetHostAddressesAsync(urlValidation.NormalizedUri.IdnHost, cancellationToken).ConfigureAwait(false);
+                    if (headerAddresses.Length == 0 || !headerAddresses.All(PublicNetworkAddress.IsAllowed))
+                        throw new InvalidOperationException($"Non-public {headerName} host blocked.");
+                }
+                else if (headerName.Equals("Cookie", StringComparison.OrdinalIgnoreCase) &&
+                         headerVal.Length > MediaRequestContextValidator.MaxCookieLength)
+                {
+                    throw new InvalidOperationException("Cookie header exceeds allowed maximum length.");
+                }
             }
         }
 

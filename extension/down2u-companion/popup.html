@@ -6,19 +6,33 @@
   <title>down2u Companion</title>
   <link rel="stylesheet" href="popup.css" />
 </head>
-<body>
+<body data-mode="popup">
   <div class="container">
     <header class="header">
       <div class="brand">
         <img src="icons/logo-mark.png" alt="down2u" />
         <div>
           <div class="brand-name">down2u</div>
-          <div class="brand-slogan">From the internet, straight to you.</div>
+          <div class="brand-slogan">Download. Capture. Convert. Transform.</div>
         </div>
       </div>
-      <span id="status-pill" class="status-pill checking">Conectando...</span>
+      <div class="header-right">
+        <button type="button" id="btn-sidepanel" class="icon-btn" title="Painel lateral">◫</button>
+        <button type="button" id="btn-options" class="icon-btn" title="Opções">⚙</button>
+        <span id="status-pill" class="status-pill checking">Conectando...</span>
+      </div>
     </header>
 
+    <!-- v3.0 Primary Mode Tabs: Página | Streams -->
+    <nav id="top-nav" class="top-nav">
+      <button type="button" id="nav-page" class="top-tab active" data-view="page">Página</button>
+      <button type="button" id="nav-streams" class="top-tab" data-view="streams">
+        <span>Streams</span>
+        <span id="streams-count-pill" class="count-pill hidden">0</span>
+      </button>
+    </nav>
+
+    <!-- Page View (Unified Media + Compatible Site Format Picker) -->
     <main id="content" class="content">
       <div class="state-box">
         <div class="spinner"></div>
@@ -26,7 +40,60 @@
       </div>
     </main>
 
-    <!-- Feature #10: Live Downloads Queue Section -->
+    <!-- Unified Page DOM Media Section (Videos + Images + Audios) -->
+    <section id="page-media-section" class="page-media-section hidden">
+      <div id="page-media-summary" class="page-media-summary"></div>
+      <div class="pm-controls">
+        <div class="pm-filters">
+          <button type="button" class="chip active" data-pm-filter="all">Todos</button>
+          <button type="button" class="chip" data-pm-filter="video">Vídeos</button>
+          <button type="button" class="chip" data-pm-filter="image">Imagens</button>
+          <button type="button" class="chip" data-pm-filter="audio">Áudios</button>
+        </div>
+        <div class="pm-bulk">
+          <button type="button" id="pm-select-all" class="q-btn">Selecionar todos</button>
+          <button type="button" id="pm-download-selected" class="q-btn pri hidden">Baixar (0)</button>
+        </div>
+      </div>
+      <div id="page-media-list" class="pm-list"></div>
+    </section>
+
+    <!-- v3.0 Universal Network Stream Detector View -->
+    <section id="streams-section" class="streams-section hidden">
+      <div class="stream-scopes">
+        <button type="button" class="chip active" data-scope="tab">Aba atual</button>
+        <button type="button" class="chip" data-scope="session">Sessão atual</button>
+        <button type="button" class="chip" data-scope="previous">Sessões anteriores</button>
+      </div>
+
+      <div class="stream-toolbar">
+        <input type="text" id="stream-search" class="stream-search" placeholder="Filtrar URL, arquivo, tipo ou origem..." />
+        <select id="stream-copy-format" class="stream-select" title="Formato de cópia CLI">
+          <option value="yt-dlp">yt-dlp</option>
+          <option value="url">URL</option>
+          <option value="ffmpeg">FFmpeg</option>
+          <option value="streamlink">Streamlink</option>
+          <option value="n_m3u8dl_re">N_m3u8DL-RE</option>
+          <option value="hlsdl">hlsdl</option>
+          <option value="kodi">Kodi</option>
+          <option value="table">Tabela</option>
+          <option value="user1">Custom 1</option>
+          <option value="user2">Custom 2</option>
+          <option value="user3">Custom 3</option>
+        </select>
+      </div>
+
+      <div class="stream-quick-bar">
+        <button type="button" id="btn-pause-detect" class="q-btn">Pausar</button>
+        <button type="button" id="btn-copy-all" class="q-btn">Copiar visíveis</button>
+        <button type="button" id="btn-clear-streams" class="q-btn danger">Limpar</button>
+      </div>
+
+      <div id="stream-paused-banner" class="paused-banner hidden">Detecção de rede pausada.</div>
+      <div id="streams-list" class="streams-list"></div>
+    </section>
+
+    <!-- Live Downloads Queue Section -->
     <section id="queue-section" class="queue-section hidden">
       <div class="queue-header">
         <span class="queue-title">Fila ao vivo</span>
@@ -43,13 +110,11 @@
         <span>Mostrar botão flutuante nos vídeos</span>
       </label>
 
-      <!-- Feature #14: Disable only on current domain -->
       <label id="site-toggle-row" class="toggle-row hidden">
         <input type="checkbox" id="toggle-disable-site" />
         <span id="toggle-disable-site-label">Desativar só neste site</span>
       </label>
 
-      <!-- Feature #11: Configurable Keyboard Shortcuts -->
       <details class="shortcuts-box">
         <summary class="shortcuts-summary">Atalhos de teclado no player</summary>
         <div class="shortcuts-body">
@@ -74,6 +139,8 @@
       </details>
     </footer>
   </div>
+  <script src="i18n.js"></script>
+  <script src="stream-detector.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

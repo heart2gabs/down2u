@@ -726,7 +726,8 @@ public sealed class V205FeatureTests : IDisposable
         var pingJson = await pingResp.Content.ReadAsStringAsync();
         using var doc = JsonDocument.Parse(pingJson);
         Assert.Equal("down2u", doc.RootElement.GetProperty("app").GetString());
-        Assert.Equal(2, doc.RootElement.GetProperty("apiVersion").GetInt32());
+        Assert.Equal(3, doc.RootElement.GetProperty("apiVersion").GetInt32());
+        Assert.Equal(2, doc.RootElement.GetProperty("minApiVersion").GetInt32());
         Assert.True(doc.RootElement.GetProperty("ready").GetBoolean());
 
         // /api/queue enforces pairing token + X-Down2u-Client + Origin headers (BUG-014)

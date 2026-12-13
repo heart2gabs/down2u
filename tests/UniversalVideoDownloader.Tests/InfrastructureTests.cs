@@ -570,7 +570,7 @@ public sealed class InfrastructureTests : IDisposable
         using var client = new HttpClient();
         var baseUrl = $"http://127.0.0.1:{testPort}";
 
-        // 1. Valid Chromium & Firefox extension pings succeed with exact CORS echo & apiVersion 2
+        // 1. Valid Chromium & Firefox extension pings succeed with exact CORS echo & apiVersion 3 (backward-compat minApiVersion 2)
         using (var req = new HttpRequestMessage(HttpMethod.Get, $"{baseUrl}/api/ping"))
         {
             req.Headers.Add("Origin", "chrome-extension://testext123");
@@ -579,7 +579,8 @@ public sealed class InfrastructureTests : IDisposable
             Assert.Equal("chrome-extension://testext123", resp.Headers.GetValues("Access-Control-Allow-Origin").Single());
             var json = await resp.Content.ReadAsStringAsync();
             Assert.Contains("\"version\":\"2.0.0\"", json);
-            Assert.Contains("\"apiVersion\":2", json);
+            Assert.Contains("\"apiVersion\":3", json);
+            Assert.Contains("\"minApiVersion\":2", json);
         }
 
         using (var req = new HttpRequestMessage(HttpMethod.Get, $"{baseUrl}/api/ping"))

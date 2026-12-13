@@ -38,14 +38,29 @@ public sealed class YtDlpExtractor : IMediaExtractor
         Uri uri,
         PlatformDescriptor platform,
         CancellationToken cancellationToken = default) =>
-        ExtractAsync(uri, platform, MediaCategory.Auto, maxItems: null, refererUrl: null, cancellationToken);
+        ExtractAsync(uri, platform, MediaCategory.Auto, maxItems: null, requestContext: null, cancellationToken);
+
+    public Task<MediaAnalysisResult?> ExtractAsync(
+        Uri uri,
+        PlatformDescriptor platform,
+        MediaCategory hint,
+        int? maxItems,
+        string? refererUrl,
+        CancellationToken cancellationToken = default) =>
+        ExtractAsync(
+            uri,
+            platform,
+            hint,
+            maxItems,
+            string.IsNullOrWhiteSpace(refererUrl) ? null : new MediaRequestContext { Referer = refererUrl },
+            cancellationToken);
 
     public async Task<MediaAnalysisResult?> ExtractAsync(
         Uri uri,
         PlatformDescriptor platform,
         MediaCategory hint,
         int? maxItems,
-        string? refererUrl,
+        MediaRequestContext? requestContext,
         CancellationToken cancellationToken = default)
     {
         if (!_dependencies.TryResolveVerifiedTool("yt-dlp.exe", out var ytDlpPath))
@@ -56,22 +71,23 @@ public sealed class YtDlpExtractor : IMediaExtractor
                 "Verified yt-dlp executable was not found in tools directory.");
         }
 
-        string? validatedReferer = null;
-        if (!string.IsNullOrWhiteSpace(refererUrl))
+        MediaRequestContext? sanitizedContext = null;
+        if (requestContext is not null)
         {
-            var refCheck = UrlValidator.ValidateReferer(refererUrl);
-            if (!refCheck.IsValid || refCheck.NormalizedUri is null)
+            var ctxCheck = MediaRequestContextValidator.Validate(requestContext);
+            if (!ctxCheck.IsValid)
             {
                 throw new MediaExtractionException(
                     DownloadErrorKind.InvalidUrl,
                     "Error_InvalidReferer",
-                    $"Referer validation failed: {refCheck.ErrorReason}");
+                    $"Request context validation failed: {ctxCheck.ErrorReason}");
             }
-            validatedReferer = refCheck.NormalizedUri.AbsoluteUri;
+            sanitizedContext = ctxCheck.SanitizedContext;
         }
 
+        var validatedReferer = sanitizedContext?.Referer;
         var effectiveMaxItems = NormalizePlaylistMaxItems(maxItems);
-        var result = await RunDumpJsonAsync(ytDlpPath, uri.AbsoluteUri, validatedReferer, effectiveMaxItems, cancellationToken).ConfigureAwait(false);
+        var result = await RunDumpJsonAsync(ytDlpPath, uri.AbsoluteUri, sanitizedContext, effectiveMaxItems, cancellationToken).ConfigureAwait(false);
 
         // Public Vimeo pages often prompt for web-client cookies in yt-dlp while the official
         // public player endpoint (player.vimeo.com/video/<id>) serves public embeddable videos directly.
@@ -80,7 +96,7 @@ public sealed class YtDlpExtractor : IMediaExtractor
             TryBuildVimeoPlayerUrl(uri, out var vimeoPlayerUrl))
         {
             _logger.Info("YtDlpExtractor", $"Retrying public Vimeo video via official player endpoint: {vimeoPlayerUrl}");
-            var playerResult = await RunDumpJsonAsync(ytDlpPath, vimeoPlayerUrl, validatedReferer, effectiveMaxItems, cancellationToken).ConfigureAwait(false);
+            var playerResult = await RunDumpJsonAsync(ytDlpPath, vimeoPlayerUrl, sanitizedContext, effectiveMaxItems, cancellationToken).ConfigureAwait(false);
             if (playerResult.ExitCode == 0 && !string.IsNullOrWhiteSpace(playerResult.StandardOutput))
             {
                 result = playerResult;
@@ -112,7 +128,7 @@ public sealed class YtDlpExtractor : IMediaExtractor
 
             using var doc = JsonDocument.Parse(jsonLine);
             var root = doc.RootElement;
-            return ParseRootElement(root, uri, platform, validatedReferer, effectiveMaxItems);
+            return ParseRootElement(root, uri, platform, validatedReferer, effectiveMaxItems, sanitizedContext);
         }
         catch (MediaExtractionException)
         {
@@ -131,7 +147,8 @@ public sealed class YtDlpExtractor : IMediaExtractor
     public static IReadOnlyList<string> BuildDumpJsonArguments(
         string targetUrl,
         string? validatedReferer = null,
-        int? maxItems = null)
+        int? maxItems = null,
+        MediaRequestContext? requestContext = null)
     {
         var effectiveLimit = NormalizePlaylistMaxItems(maxItems);
         // Request one lookahead item (limit + 1) so truncated playlists without playlist_count are still detected (BUG-025)
@@ -147,15 +164,7 @@ public sealed class YtDlpExtractor : IMediaExtractor
             "--socket-timeout", "20"
         };
 
-        if (!string.IsNullOrWhiteSpace(validatedReferer))
-        {
-            var check = UrlValidator.ValidateReferer(validatedReferer);
-            if (check.IsValid && check.NormalizedUri is not null)
-            {
-                args.Add("--referer");
-                args.Add(check.NormalizedUri.AbsoluteUri);
-            }
-        }
+        Downloads.YtDlpArgumentBuilder.AppendValidatedRequestContextArguments(args, requestContext, validatedReferer);
 
         args.Add("--");
         args.Add(targetUrl);
@@ -165,11 +174,11 @@ public sealed class YtDlpExtractor : IMediaExtractor
     private Task<ProcessExecutionResult> RunDumpJsonAsync(
         string ytDlpPath,
         string targetUrl,
-        string? validatedReferer,
+        MediaRequestContext? requestContext,
         int effectiveMaxItems,
         CancellationToken cancellationToken)
     {
-        var args = BuildDumpJsonArguments(targetUrl, validatedReferer, effectiveMaxItems);
+        var args = BuildDumpJsonArguments(targetUrl, requestContext?.Referer, effectiveMaxItems, requestContext);
         return _runner.RunBufferedAsync(
             ytDlpPath,
             args,
@@ -197,7 +206,8 @@ public sealed class YtDlpExtractor : IMediaExtractor
         Uri originalUri,
         PlatformDescriptor platform,
         string? validatedReferer = null,
-        int? maxItems = null)
+        int? maxItems = null,
+        MediaRequestContext? requestContext = null)
     {
         var effectiveLimit = NormalizePlaylistMaxItems(maxItems);
         var type = GetString(root, "_type") ?? "video";
@@ -285,7 +295,7 @@ public sealed class YtDlpExtractor : IMediaExtractor
             }
         }
 
-        var singleItem = ParseSingleItem(root, originalUri, platform, 1, IsAudioPlatformOrMusicHost(originalUri, platform));
+        var singleItem = ParseSingleItem(root, originalUri, platform, 1, IsAudioPlatformOrMusicHost(originalUri, platform), fallbackPageTitle: requestContext?.PageTitle);
         if (singleItem is null)
         {
             throw new MediaExtractionException(DownloadErrorKind.MediaUnavailable, "Error_MediaUnavailable", "No playable items returned by extractor.");
@@ -303,7 +313,8 @@ public sealed class YtDlpExtractor : IMediaExtractor
             [singleItem],
             isAlbum: false,
             isHlsStream: isHls || singleItem.IsHlsStream,
-            refererUrl: validatedReferer);
+            refererUrl: validatedReferer,
+            requestContext: requestContext?.WithoutCookie());
     }
 
     private static bool DetectHlsFromJsonOrUri(JsonElement root, Uri originalUri)
@@ -422,7 +433,8 @@ public sealed class YtDlpExtractor : IMediaExtractor
         bool isHlsStream = false,
         string? refererUrl = null,
         bool hasMoreItems = false,
-        int loadedItemLimit = 0)
+        int loadedItemLimit = 0,
+        MediaRequestContext? requestContext = null)
     {
         var allFormats = items.SelectMany(i => i.Formats).ToList();
         var resolutions = allFormats
@@ -450,7 +462,8 @@ public sealed class YtDlpExtractor : IMediaExtractor
             LoadedItemLimit = loadedItemLimit,
             IsAlbum = isAlbum,
             IsHlsStream = isHlsStream,
-            RefererUrl = refererUrl
+            RefererUrl = refererUrl ?? requestContext?.Referer,
+            RequestContext = requestContext?.WithoutCookie()
         };
     }
 
@@ -462,7 +475,8 @@ public sealed class YtDlpExtractor : IMediaExtractor
         bool preferAudioKind = false,
         string? fallbackAlbum = null,
         string? fallbackAuthor = null,
-        string? fallbackThumb = null)
+        string? fallbackThumb = null,
+        string? fallbackPageTitle = null)
     {
         var itemUrl = GetString(el, "webpage_url") ?? GetString(el, "url") ?? fallbackUri.AbsoluteUri;
         // Flat playlist entries on YouTube sometimes return bare video IDs as url
@@ -475,7 +489,10 @@ public sealed class YtDlpExtractor : IMediaExtractor
                 itemUrl = fallbackUri.AbsoluteUri;
         }
 
-        var title = GetString(el, "track") ?? GetString(el, "title") ?? GetString(el, "fulltitle") ?? $"Media #{fallbackIndex}";
+        var rawTitle = GetString(el, "track") ?? GetString(el, "title") ?? GetString(el, "fulltitle");
+        var title = !string.IsNullOrWhiteSpace(fallbackPageTitle)
+            ? MediaRequestContextValidator.ResolveReadableTitle(rawTitle, fallbackPageTitle, itemUrl)
+            : (string.IsNullOrWhiteSpace(rawTitle) ? $"Media #{fallbackIndex}" : rawTitle);
         var author = GetString(el, "artist")
                      ?? GetString(el, "album_artist")
                      ?? GetString(el, "uploader")

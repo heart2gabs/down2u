@@ -1,5 +1,8 @@
 const isPromiseApi = typeof globalThis.browser !== "undefined";
 const ext = globalThis.browser ?? globalThis.chrome;
+const Detector = globalThis.Down2uStreamDetector || null;
+const I18n = globalThis.Down2uI18n || null;
+
 const statusPill = document.getElementById("status-pill");
 const contentEl = document.getElementById("content");
 const toastEl = document.getElementById("toast");
@@ -15,6 +18,28 @@ const scInBtn = document.getElementById("sc-in");
 const scOutBtn = document.getElementById("sc-out");
 const scDlBtn = document.getElementById("sc-dl");
 const scResetBtn = document.getElementById("sc-reset");
+
+// Optional v3.0 DOM nodes (strictly null-guarded so lightweight test harnesses keep passing)
+const btnOptions = document.getElementById("btn-options");
+const btnSidePanel = document.getElementById("btn-sidepanel");
+const navPageBtn = document.getElementById("nav-page");
+const navStreamsBtn = document.getElementById("nav-streams");
+const streamsCountPill = document.getElementById("streams-count-pill");
+const pageMediaSection = document.getElementById("page-media-section");
+const pageMediaSummaryEl = document.getElementById("page-media-summary");
+const pageMediaListEl = document.getElementById("page-media-list");
+const pmSelectAllBtn = document.getElementById("pm-select-all");
+const pmDownloadSelectedBtn = document.getElementById("pm-download-selected");
+const streamsSection = document.getElementById("streams-section");
+const streamSearchInput = document.getElementById("stream-search");
+const streamCopyFormatSelect = document.getElementById("stream-copy-format");
+const btnPauseDetect = document.getElementById("btn-pause-detect");
+const btnCopyAll = document.getElementById("btn-copy-all");
+const btnClearStreams = document.getElementById("btn-clear-streams");
+const streamPausedBanner = document.getElementById("stream-paused-banner");
+const streamsListEl = document.getElementById("streams-list");
+
+const isSidePanelMode = typeof document !== "undefined" && document.body?.dataset?.mode === "sidepanel";
 
 const DEFAULT_SHORTCUTS = {
   enabled: true,
@@ -53,16 +78,34 @@ const COMPATIBLE_DOMAINS = [
   "soundcloud.com", "bandcamp.com", "loom.com", "ted.com", "imgur.com", "coub.com"
 ];
 
+let activeMainView = isSidePanelMode ? "streams" : "page";
 let activeTabMode = "video";
 let selectedContainer = "Mp4";
 let currentUrl = null;
 let currentHost = null;
+let currentTab = null;
 let analysisData = null;
 let toastTimer = null;
 let queueInterval = null;
+let streamsInterval = null;
 let disabledDomains = [];
 let shortcuts = { ...DEFAULT_SHORTCUTS };
 let recordingButton = null;
+
+// v3.0 Page Media & Streams UI state
+let pageScanResult = null;
+let pageMediaFilter = "all";
+const selectedPageMediaUrls = new Set();
+let streamScope = "tab";
+let streamSearchQuery = "";
+let streamOptions = Detector ? { ...Detector.DEFAULT_STREAM_OPTIONS } : { copyFormat: "yt-dlp", detectionPaused: false };
+let visibleStreams = [];
+let bridgeOnline = false;
+
+function t(key, ...args) {
+  if (I18n && typeof I18n.t === "function") return I18n.t(key, ...args);
+  return key;
+}
 
 function normalizedHost(rawUrl) {
   try {
@@ -80,11 +123,27 @@ function isCompatibleUrl(rawUrl) {
   return COMPATIBLE_DOMAINS.some((d) => host === d || host.endsWith("." + d));
 }
 
+function formatBytesShort(bytes) {
+  if (typeof bytes !== "number" || !Number.isFinite(bytes) || bytes <= 0) return "";
+  if (bytes >= 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${bytes} B`;
+}
+
+function formatClock(ts) {
+  try {
+    return new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  } catch {
+    return "";
+  }
+}
+
 function renderShortcutButtons() {
-  toggleShortcuts.checked = shortcuts.enabled !== false;
-  scInBtn.textContent = shortcuts.markIn;
-  scOutBtn.textContent = shortcuts.markOut;
-  scDlBtn.textContent = shortcuts.downloadClip;
+  if (toggleShortcuts) toggleShortcuts.checked = shortcuts.enabled !== false;
+  if (scInBtn) scInBtn.textContent = shortcuts.markIn;
+  if (scOutBtn) scOutBtn.textContent = shortcuts.markOut;
+  if (scDlBtn) scDlBtn.textContent = shortcuts.downloadClip;
 }
 
 async function loadPrefs() {
@@ -94,37 +153,56 @@ async function loadPrefs() {
       disabledDomains: [],
       shortcuts: DEFAULT_SHORTCUTS
     });
-    toggleFloating.checked = res?.showFloatingButton !== false;
+    if (toggleFloating) toggleFloating.checked = res?.showFloatingButton !== false;
     disabledDomains = Array.isArray(res?.disabledDomains) ? res.disabledDomains : [];
     shortcuts = { ...DEFAULT_SHORTCUTS, ...(res?.shortcuts || {}) };
     renderShortcutButtons();
   } catch {
-    toggleFloating.checked = true;
+    if (toggleFloating) toggleFloating.checked = true;
+  }
+
+  try {
+    const optRes = await ext.runtime.sendMessage({ type: "DOWN2U_GET_OPTIONS" });
+    if (optRes?.ok && optRes.options) {
+      streamOptions = optRes.options;
+      if (I18n) I18n.setLocale(streamOptions.language || "auto");
+      if (streamCopyFormatSelect && streamOptions.copyFormat) {
+        streamCopyFormatSelect.value = streamOptions.copyFormat;
+      }
+    }
+  } catch {
+    // Ignore when background doesn't support options message in minimal mock
   }
 }
 
-toggleFloating.addEventListener("change", () => {
-  ext.storage.local.set({ showFloatingButton: toggleFloating.checked });
-});
+if (toggleFloating) {
+  toggleFloating.addEventListener("change", () => {
+    ext.storage.local.set({ showFloatingButton: toggleFloating.checked });
+  });
+}
 
-toggleDisableSite.addEventListener("change", () => {
-  if (!currentHost) return;
-  if (toggleDisableSite.checked) {
-    if (!disabledDomains.includes(currentHost)) {
-      disabledDomains = [...disabledDomains, currentHost];
+if (toggleDisableSite) {
+  toggleDisableSite.addEventListener("change", () => {
+    if (!currentHost) return;
+    if (toggleDisableSite.checked) {
+      if (!disabledDomains.includes(currentHost)) {
+        disabledDomains = [...disabledDomains, currentHost];
+      }
+    } else {
+      disabledDomains = disabledDomains.filter((d) => d !== currentHost);
     }
-  } else {
-    disabledDomains = disabledDomains.filter((d) => d !== currentHost);
-  }
-  ext.storage.local.set({ disabledDomains });
-});
+    ext.storage.local.set({ disabledDomains });
+  });
+}
 
-toggleShortcuts.addEventListener("change", () => {
-  shortcuts = { ...shortcuts, enabled: toggleShortcuts.checked };
-  ext.storage.local.set({ shortcuts });
-});
+if (toggleShortcuts) {
+  toggleShortcuts.addEventListener("change", () => {
+    shortcuts = { ...shortcuts, enabled: toggleShortcuts.checked };
+    ext.storage.local.set({ shortcuts });
+  });
+}
 
-for (const btn of [scInBtn, scOutBtn, scDlBtn]) {
+for (const btn of [scInBtn, scOutBtn, scDlBtn].filter(Boolean)) {
   btn.addEventListener("click", () => {
     if (recordingButton) {
       recordingButton.classList.remove("recording");
@@ -136,40 +214,219 @@ for (const btn of [scInBtn, scOutBtn, scDlBtn]) {
   });
 }
 
-window.addEventListener("keydown", (e) => {
-  if (!recordingButton) return;
-  e.preventDefault();
-  e.stopPropagation();
+if (typeof window !== "undefined" && window.addEventListener) {
+  window.addEventListener("keydown", (e) => {
+    if (!recordingButton) return;
+    e.preventDefault();
+    e.stopPropagation();
 
-  if (e.key === "Escape") {
+    if (e.key === "Escape") {
+      recordingButton.classList.remove("recording");
+      recordingButton = null;
+      renderShortcutButtons();
+      return;
+    }
+
+    if (["Control", "Alt", "Shift", "Meta"].includes(e.key)) return;
+    const parts = [];
+    if (e.ctrlKey) parts.push("Ctrl");
+    if (e.altKey) parts.push("Alt");
+    if (e.shiftKey) parts.push("Shift");
+    if (parts.length === 0) return;
+    const key = e.key.length === 1 ? e.key.toUpperCase() : e.key;
+    parts.push(key);
+
+    const field = recordingButton.dataset.key;
+    shortcuts = { ...shortcuts, [field]: parts.join("+") };
+    ext.storage.local.set({ shortcuts });
     recordingButton.classList.remove("recording");
     recordingButton = null;
     renderShortcutButtons();
-    return;
+  });
+}
+
+if (scResetBtn) {
+  scResetBtn.addEventListener("click", () => {
+    shortcuts = { ...DEFAULT_SHORTCUTS };
+    ext.storage.local.set({ shortcuts });
+    renderShortcutButtons();
+  });
+}
+
+if (btnOptions) {
+  btnOptions.addEventListener("click", () => {
+    if (ext.runtime?.openOptionsPage) {
+      ext.runtime.openOptionsPage();
+    } else if (ext.tabs?.create) {
+      void createTabCompat({ url: ext.runtime.getURL("options.html") });
+    }
+  });
+}
+
+if (btnSidePanel) {
+  btnSidePanel.addEventListener("click", async () => {
+    try {
+      const winId = currentTab?.windowId;
+      await ext.runtime.sendMessage({ type: "DOWN2U_OPEN_SIDEPANEL", windowId: winId });
+      if (typeof window !== "undefined" && !isSidePanelMode) window.close();
+    } catch {
+      showToast("Painel lateral indisponível neste navegador.", true);
+    }
+  });
+}
+
+function setActiveMainView(view) {
+  activeMainView = view === "streams" ? "streams" : "page";
+  if (navPageBtn) navPageBtn.classList.toggle("active", activeMainView === "page");
+  if (navStreamsBtn) navStreamsBtn.classList.toggle("active", activeMainView === "streams");
+  if (contentEl) contentEl.classList.toggle("hidden", activeMainView !== "page");
+  if (pageMediaSection) {
+    const hasDomMedia = pageScanResult && ((pageScanResult.videos?.length || 0) + (pageScanResult.images?.length || 0) + (pageScanResult.audios?.length || 0) > 0);
+    pageMediaSection.classList.toggle("hidden", activeMainView !== "page" || !hasDomMedia);
+  }
+  if (streamsSection) streamsSection.classList.toggle("hidden", activeMainView !== "streams");
+
+  if (activeMainView === "streams") {
+    void refreshStreams();
+  }
+}
+
+if (navPageBtn) navPageBtn.addEventListener("click", () => setActiveMainView("page"));
+if (navStreamsBtn) navStreamsBtn.addEventListener("click", () => setActiveMainView("streams"));
+
+if (typeof document !== "undefined" && document.querySelectorAll) {
+  for (const btn of document.querySelectorAll("[data-scope]")) {
+    btn.addEventListener("click", () => {
+      streamScope = btn.dataset.scope || "tab";
+      for (const b of document.querySelectorAll("[data-scope]")) {
+        b.classList.toggle("active", b === btn);
+      }
+      void refreshStreams();
+    });
   }
 
-  if (["Control", "Alt", "Shift", "Meta"].includes(e.key)) return;
-  const parts = [];
-  if (e.ctrlKey) parts.push("Ctrl");
-  if (e.altKey) parts.push("Alt");
-  if (e.shiftKey) parts.push("Shift");
-  if (parts.length === 0) return; // Require at least one modifier key so normal typing never collides
-  const key = e.key.length === 1 ? e.key.toUpperCase() : e.key;
-  parts.push(key);
+  for (const btn of document.querySelectorAll("[data-pm-filter]")) {
+    btn.addEventListener("click", () => {
+      pageMediaFilter = btn.dataset.pmFilter || "all";
+      for (const b of document.querySelectorAll("[data-pm-filter]")) {
+        b.classList.toggle("active", b === btn);
+      }
+      renderPageMediaSection();
+    });
+  }
+}
 
-  const field = recordingButton.dataset.key;
-  shortcuts = { ...shortcuts, [field]: parts.join("+") };
-  ext.storage.local.set({ shortcuts });
-  recordingButton.classList.remove("recording");
-  recordingButton = null;
-  renderShortcutButtons();
-});
+if (streamSearchInput) {
+  streamSearchInput.addEventListener("input", () => {
+    streamSearchQuery = streamSearchInput.value || "";
+    void refreshStreams();
+  });
+}
 
-scResetBtn.addEventListener("click", () => {
-  shortcuts = { ...DEFAULT_SHORTCUTS };
-  ext.storage.local.set({ shortcuts });
-  renderShortcutButtons();
-});
+if (streamCopyFormatSelect) {
+  streamCopyFormatSelect.addEventListener("change", async () => {
+    const fmt = streamCopyFormatSelect.value || "yt-dlp";
+    streamOptions = { ...streamOptions, copyFormat: fmt };
+    await ext.runtime.sendMessage({ type: "DOWN2U_SAVE_OPTIONS", options: streamOptions });
+  });
+}
+
+if (btnPauseDetect) {
+  btnPauseDetect.addEventListener("click", async () => {
+    const res = await ext.runtime.sendMessage({ type: "DOWN2U_TOGGLE_PAUSE_DETECTION" });
+    if (res?.ok && res.options) {
+      streamOptions = res.options;
+      void refreshStreams();
+    }
+  });
+}
+
+if (btnCopyAll) {
+  btnCopyAll.addEventListener("click", async () => {
+    if (!visibleStreams.length) return;
+    const fmt = streamCopyFormatSelect?.value || streamOptions.copyFormat || "yt-dlp";
+    const lines = visibleStreams.map((entry) =>
+      Detector ? Detector.generateCliCommand(entry, fmt, streamOptions) : entry.url
+    );
+    await copyTextWithFeedback(lines.join("\n"));
+  });
+}
+
+if (btnClearStreams) {
+  btnClearStreams.addEventListener("click", async () => {
+    await ext.runtime.sendMessage({
+      type: "DOWN2U_CLEAR_STREAMS",
+      scope: streamScope,
+      tabId: currentTab?.id,
+      incognito: Boolean(currentTab?.incognito)
+    });
+    void refreshStreams();
+  });
+}
+
+if (pmSelectAllBtn) {
+  pmSelectAllBtn.addEventListener("click", () => {
+    const visible = getFilteredPageMediaItems();
+    const allSelected = visible.length > 0 && visible.every((it) => selectedPageMediaUrls.has(it.url));
+    if (allSelected) {
+      for (const it of visible) selectedPageMediaUrls.delete(it.url);
+    } else {
+      for (const it of visible) selectedPageMediaUrls.add(it.url);
+    }
+    renderPageMediaSection();
+  });
+}
+
+if (pmDownloadSelectedBtn) {
+  pmDownloadSelectedBtn.addEventListener("click", async () => {
+    const all = getAllPageMediaItems();
+    const chosen = all.filter((it) => selectedPageMediaUrls.has(it.url));
+    if (chosen.length === 0) return;
+    const context = currentUrl ? { referer: currentUrl, pageTitle: currentTab?.title || "" } : undefined;
+    const resp = await ext.runtime.sendMessage({
+      type: "DOWN2U_DOWNLOAD_BATCH",
+      payload: {
+        items: chosen.map((it) => ({
+          url: it.url,
+          title: it.title || currentTab?.title || "",
+          mode: it.type === "image" ? "ImageOrCarousel" : it.type === "audio" ? "AudioOnly" : "QuickMp4",
+          mediaKind: it.type === "image" ? "Image" : it.type === "audio" ? "Audio" : "Video"
+        })),
+        context
+      }
+    });
+    if (resp?.ok) {
+      selectedPageMediaUrls.clear();
+      renderPageMediaSection();
+      showToast(t("batchSentToast", resp.data?.count || chosen.length));
+      void refreshQueue();
+    } else if (resp?.offline) {
+      setOfflineUi();
+    } else if (resp?.pairingRequired) {
+      setPairingUi();
+    } else {
+      showToast(resp?.error || "Erro ao enviar lote.", true);
+    }
+  });
+}
+
+async function copyTextWithFeedback(text) {
+  try {
+    if (navigator?.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+    }
+    showToast(t("copiedToast"));
+  } catch {
+    showToast("Não foi possível copiar para a área de transferência.", true);
+  }
+}
 
 function showToast(msg, isError = false) {
   clearTimeout(toastTimer);
@@ -230,6 +487,364 @@ async function sendDownload(payload) {
     showToast((resp && resp.error) || "Erro ao enviar download.", true);
   }
 }
+
+async function saveCurrentBookmark(url, title) {
+  const resp = await ext.runtime.sendMessage({
+    type: "DOWN2U_SAVE_BOOKMARK",
+    payload: { url, title }
+  });
+  if (resp?.ok) {
+    showToast(t("bookmarkedToast"));
+  } else if (resp?.offline) {
+    setOfflineUi();
+  } else if (resp?.pairingRequired) {
+    setPairingUi();
+  } else {
+    showToast(resp?.error || "Erro ao salvar favorito.", true);
+  }
+}
+
+function buildStreamBridgeContext(entry) {
+  if (streamOptions.sendHeadersToApp === false) return undefined;
+  const ctx = {};
+  if (entry.headers?.referer) ctx.referer = entry.headers.referer;
+  if (entry.headers?.origin) ctx.origin = entry.headers.origin;
+  if (entry.headers?.userAgent) ctx.userAgent = entry.headers.userAgent;
+  if (streamOptions.includeCookieInHeaders !== false && entry.headers?.cookie) {
+    ctx.cookie = entry.headers.cookie;
+  }
+  if (entry.tabTitle) ctx.pageTitle = entry.tabTitle;
+  return Object.keys(ctx).length > 0 ? ctx : undefined;
+}
+
+// ==================== STREAMS TAB RENDERER ====================
+
+async function refreshStreams() {
+  if (!streamsListEl) return;
+  try {
+    const res = await ext.runtime.sendMessage({
+      type: "DOWN2U_GET_STREAMS",
+      scope: streamScope,
+      tabId: currentTab?.id,
+      incognito: Boolean(currentTab?.incognito),
+      query: streamSearchQuery,
+      limit: streamOptions.maxVisiblePopup || 50
+    });
+    if (!res?.ok) return;
+    streamOptions = { ...streamOptions, ...(res.options || {}) };
+    visibleStreams = Array.isArray(res.items) ? res.items : [];
+
+    if (streamsCountPill) {
+      streamsCountPill.textContent = String(visibleStreams.length);
+      streamsCountPill.classList.toggle("hidden", visibleStreams.length === 0);
+    }
+    if (btnPauseDetect) {
+      btnPauseDetect.textContent = res.paused ? t("resumeDetection") : t("pauseDetection");
+    }
+    if (streamPausedBanner) {
+      streamPausedBanner.classList.toggle("hidden", !res.paused);
+    }
+    renderStreamsList();
+  } catch {
+    // Ignore errors in minimal mock contexts
+  }
+}
+
+function renderStreamsList() {
+  if (!streamsListEl) return;
+  streamsListEl.textContent = "";
+
+  if (visibleStreams.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "state-box";
+    const tx = document.createElement("div");
+    tx.className = "state-text";
+    tx.textContent = t("noStreamsDetected");
+    empty.appendChild(tx);
+    streamsListEl.appendChild(empty);
+    return;
+  }
+
+  const fmt = streamCopyFormatSelect?.value || streamOptions.copyFormat || "yt-dlp";
+
+  for (const entry of visibleStreams) {
+    const card = document.createElement("div");
+    card.className = `stream-card ${entry.isMaster ? "master" : ""}`.trim();
+
+    const top = document.createElement("div");
+    top.className = "stream-card-top";
+    const badges = document.createElement("div");
+    badges.className = "stream-badges";
+
+    const fmtBadge = document.createElement("span");
+    fmtBadge.className = "badge";
+    fmtBadge.textContent = entry.format || entry.category || "MEDIA";
+    badges.appendChild(fmtBadge);
+
+    if (entry.isMaster) {
+      const mb = document.createElement("span");
+      mb.className = "badge-master";
+      mb.textContent = t("masterBadge");
+      badges.appendChild(mb);
+    }
+
+    if (entry.possibleDrm) {
+      const db = document.createElement("span");
+      db.className = "badge-drm";
+      db.textContent = t("possibleDrmBadge");
+      badges.appendChild(db);
+    }
+
+    const delBtn = document.createElement("button");
+    delBtn.className = "q-btn danger";
+    delBtn.textContent = "×";
+    delBtn.title = t("actionRemove");
+    delBtn.addEventListener("click", async () => {
+      await ext.runtime.sendMessage({ type: "DOWN2U_DELETE_STREAM", id: entry.id, scope: streamScope });
+      void refreshStreams();
+    });
+    top.append(badges, delBtn);
+
+    const nameEl = document.createElement("div");
+    nameEl.className = "stream-name";
+    nameEl.textContent = entry.filename || entry.url;
+    nameEl.title = entry.url;
+
+    const meta = document.createElement("div");
+    meta.className = "stream-meta";
+    const leftMeta = document.createElement("span");
+    const sourceText = streamOptions.useTabTitleAsSource && entry.tabTitle ? entry.tabTitle : entry.hostname;
+    const sizeText = formatBytesShort(entry.contentLength);
+    leftMeta.textContent = sizeText ? `${sizeText} · ${sourceText}` : sourceText;
+    const rightMeta = document.createElement("span");
+    rightMeta.textContent = formatClock(entry.timestamp);
+    meta.append(leftMeta, rightMeta);
+
+    const actions = document.createElement("div");
+    actions.className = "stream-actions";
+
+    if (bridgeOnline) {
+      const analyzeBtn = document.createElement("button");
+      analyzeBtn.className = "q-btn pri";
+      analyzeBtn.textContent = t("actionAnalyzeApp");
+      analyzeBtn.addEventListener("click", async () => {
+        const ctx = buildStreamBridgeContext(entry);
+        const r = await ext.runtime.sendMessage({ type: "DOWN2U_OPEN_ANALYZE", url: entry.url, context: ctx });
+        if (r?.ok) showToast(t("sentToAppToast"));
+        else showToast(r?.error || "Erro ao abrir no down2u.", true);
+      });
+      actions.appendChild(analyzeBtn);
+
+      if (entry.category === "subtitles") {
+        const subBtn = document.createElement("button");
+        subBtn.className = "q-btn";
+        subBtn.textContent = t("actionQuickSub");
+        subBtn.addEventListener("click", () =>
+          sendDownload({
+            url: entry.url,
+            mode: "SubtitlesOnly",
+            subtitleFormat: "Srt",
+            context: buildStreamBridgeContext(entry)
+          })
+        );
+        actions.appendChild(subBtn);
+      } else {
+        const mp4Btn = document.createElement("button");
+        mp4Btn.className = "q-btn";
+        mp4Btn.textContent = t("actionQuickMp4");
+        mp4Btn.addEventListener("click", () =>
+          sendDownload({
+            url: entry.url,
+            mode: "QuickMp4",
+            videoQuality: "Best",
+            videoContainer: "Mp4",
+            context: buildStreamBridgeContext(entry)
+          })
+        );
+        const audioBtn = document.createElement("button");
+        audioBtn.className = "q-btn";
+        audioBtn.textContent = t("actionQuickAudio");
+        audioBtn.addEventListener("click", () =>
+          sendDownload({
+            url: entry.url,
+            mode: "AudioOnly",
+            audioFormat: "Mp3",
+            audioBitrate: "Kbps320",
+            context: buildStreamBridgeContext(entry)
+          })
+        );
+        actions.append(mp4Btn, audioBtn);
+      }
+    }
+
+    if (!entry.isManifest) {
+      const dlBtn = document.createElement("button");
+      dlBtn.className = "q-btn";
+      dlBtn.textContent = t("actionDirectDownload");
+      dlBtn.addEventListener("click", async () => {
+        const r = await ext.runtime.sendMessage({ type: "DOWN2U_DIRECT_DOWNLOAD", entry });
+        if (r?.ok) showToast("Download iniciado no navegador ✓");
+        else showToast(r?.error || "Falha no download direto.", true);
+      });
+      actions.appendChild(dlBtn);
+    }
+
+    const copyBtn = document.createElement("button");
+    copyBtn.className = "q-btn";
+    copyBtn.textContent = `${t("actionCopy")} (${fmt})`;
+    copyBtn.addEventListener("click", async () => {
+      const cmd = Detector ? Detector.generateCliCommand(entry, fmt, streamOptions) : entry.url;
+      await copyTextWithFeedback(cmd);
+    });
+    actions.appendChild(copyBtn);
+
+    card.append(top, nameEl, meta, actions);
+    streamsListEl.appendChild(card);
+  }
+}
+
+// ==================== UNIFIED PAGE MEDIA (VIDEOS + IMAGES + AUDIOS) ====================
+
+function getAllPageMediaItems() {
+  if (!pageScanResult) return [];
+  return [
+    ...(pageScanResult.videos || []),
+    ...(pageScanResult.images || []),
+    ...(pageScanResult.audios || [])
+  ];
+}
+
+function getFilteredPageMediaItems() {
+  const all = getAllPageMediaItems();
+  if (pageMediaFilter === "all") return all;
+  return all.filter((it) => it.type === pageMediaFilter);
+}
+
+async function scanActiveTabMedia() {
+  if (!pageMediaSection || !currentTab || typeof currentTab.id !== "number" || !ext.tabs?.sendMessage) return;
+  try {
+    const res = await ext.tabs.sendMessage(currentTab.id, { type: "DOWN2U_SCAN_PAGE_MEDIA" });
+    if (res && (res.videos || res.images || res.audios)) {
+      pageScanResult = res;
+      renderPageMediaSection();
+    }
+  } catch {
+    // Restricted page (chrome://, about:, etc.)
+    pageScanResult = null;
+  }
+}
+
+function renderPageMediaSection() {
+  if (!pageMediaSection || !pageMediaListEl || !pageMediaSummaryEl) return;
+  const vCount = pageScanResult?.videos?.length || 0;
+  const iCount = pageScanResult?.images?.length || 0;
+  const aCount = pageScanResult?.audios?.length || 0;
+  const total = vCount + iCount + aCount;
+
+  if (total === 0 || activeMainView !== "page") {
+    pageMediaSection.classList.add("hidden");
+    return;
+  }
+
+  pageMediaSection.classList.remove("hidden");
+  pageMediaSummaryEl.textContent = t("pageMediaSummary", vCount, iCount, aCount);
+
+  if (pmDownloadSelectedBtn) {
+    pmDownloadSelectedBtn.classList.toggle("hidden", selectedPageMediaUrls.size === 0);
+    pmDownloadSelectedBtn.textContent = t("downloadSelected", selectedPageMediaUrls.size);
+  }
+
+  pageMediaListEl.textContent = "";
+  const items = getFilteredPageMediaItems().slice(0, 40);
+  const context = currentUrl ? { referer: currentUrl, pageTitle: currentTab?.title || "" } : undefined;
+
+  for (const it of items) {
+    const row = document.createElement("div");
+    row.className = "pm-item";
+
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.checked = selectedPageMediaUrls.has(it.url);
+    cb.addEventListener("change", () => {
+      if (cb.checked) selectedPageMediaUrls.add(it.url);
+      else selectedPageMediaUrls.delete(it.url);
+      if (pmDownloadSelectedBtn) {
+        pmDownloadSelectedBtn.classList.toggle("hidden", selectedPageMediaUrls.size === 0);
+        pmDownloadSelectedBtn.textContent = t("downloadSelected", selectedPageMediaUrls.size);
+      }
+    });
+
+    let thumb;
+    if (it.thumb) {
+      thumb = document.createElement("img");
+      thumb.className = "pm-thumb";
+      thumb.src = it.thumb;
+      thumb.alt = "";
+    } else {
+      thumb = document.createElement("div");
+      thumb.className = "pm-thumb-ph";
+      thumb.textContent = it.type === "audio" ? "AUD" : it.type === "video" ? "VID" : "IMG";
+    }
+
+    const info = document.createElement("div");
+    info.className = "pm-info";
+    const ttl = document.createElement("div");
+    ttl.className = "pm-title";
+    ttl.textContent = it.title || it.url;
+    ttl.title = it.url;
+    const mt = document.createElement("div");
+    mt.className = "pm-meta";
+    mt.textContent = it.width > 0 && it.height > 0 ? `${it.type.toUpperCase()} · ${it.width}×${it.height}` : it.type.toUpperCase();
+    info.append(ttl, mt);
+
+    const acts = document.createElement("div");
+    acts.className = "pm-actions";
+
+    const dlBtn = document.createElement("button");
+    dlBtn.className = "q-btn pri";
+    dlBtn.textContent = "↓";
+    dlBtn.title = "Baixar com down2u";
+    dlBtn.addEventListener("click", async () => {
+      if (it.type === "image") {
+        const r = await ext.runtime.sendMessage({
+          type: "DOWN2U_DOWNLOAD_BATCH",
+          payload: { items: [{ url: it.url, title: it.title, mode: "ImageOrCarousel", mediaKind: "Image" }], context }
+        });
+        if (r?.ok) showToast(t("sentToAppToast"));
+      } else {
+        await sendDownload({
+          url: it.url,
+          mode: it.type === "audio" ? "AudioOnly" : "QuickMp4",
+          audioFormat: "Mp3",
+          audioBitrate: "Kbps320",
+          context
+        });
+      }
+    });
+    acts.appendChild(dlBtn);
+
+    if (it.type === "image") {
+      const pngBtn = document.createElement("button");
+      pngBtn.className = "q-btn";
+      pngBtn.textContent = "PNG";
+      pngBtn.title = "Converter para PNG com down2u";
+      pngBtn.addEventListener("click", async () => {
+        const r = await ext.runtime.sendMessage({
+          type: "DOWN2U_CONVERT_IMAGE",
+          payload: { url: it.url, targetFormat: "Png", title: it.title, context }
+        });
+        if (r?.ok) showToast(t("sentToAppToast"));
+        else showToast(r?.error || "Erro ao converter imagem.", true);
+      });
+      acts.appendChild(pngBtn);
+    }
+
+    row.append(cb, thumb, info, acts);
+    pageMediaListEl.appendChild(row);
+  }
+}
+
+// ==================== LIVE QUEUE ====================
 
 function translateStatus(status) {
   const map = {
@@ -352,6 +967,8 @@ function stopQueuePolling() {
   }
 }
 
+// ==================== FORMAT PICKER (COMPATIBLE PLATFORMS) ====================
+
 function renderFormats() {
   if (!analysisData) return;
   const d = analysisData;
@@ -359,9 +976,18 @@ function renderFormats() {
 
   const meta = document.createElement("div");
   meta.className = "meta-card";
-  const t = document.createElement("div");
-  t.className = "meta-title";
-  t.textContent = d.title || currentUrl;
+  const topRow = document.createElement("div");
+  topRow.className = "bookmark-row";
+  const tEl = document.createElement("div");
+  tEl.className = "meta-title";
+  tEl.textContent = d.title || currentUrl;
+  const bmBtn = document.createElement("button");
+  bmBtn.className = "q-btn";
+  bmBtn.textContent = "☆";
+  bmBtn.title = t("actionBookmark");
+  bmBtn.addEventListener("click", () => saveCurrentBookmark(d.originalUrl || currentUrl, d.title || currentTab?.title || currentUrl));
+  topRow.append(tEl, bmBtn);
+
   const sub = document.createElement("div");
   sub.className = "meta-sub";
   const badge = document.createElement("span");
@@ -386,10 +1012,9 @@ function renderFormats() {
     au.textContent = d.author;
     sub.appendChild(au);
   }
-  meta.append(t, sub);
+  meta.append(topRow, sub);
   contentEl.appendChild(meta);
 
-  // Feature #15: Smart Playlist / Carousel detection
   if ((d.isCollection && d.itemCount > 1) || d.isLikelyPlaylist) {
     const banner = document.createElement("div");
     banner.className = "playlist-banner";
@@ -570,7 +1195,6 @@ async function createTabCompat(createProperties) {
     throw new Error("API de abas indisponível.");
   }
   if (isPromiseApi) {
-    // Firefox Promise API rejects unexpected callback arguments (BUG-030)
     return await ext.tabs.create(createProperties);
   }
   return await new Promise((resolve, reject) => {
@@ -626,11 +1250,12 @@ async function launchDesktopAppFromPopup() {
 }
 
 function setOfflineUi() {
+  bridgeOnline = false;
   stopQueuePolling();
   queueSection.classList.add("hidden");
   statusPill.className = "status-pill offline";
   statusPill.textContent = "Offline";
-  renderState("Abra o down2u no computador para analisar e baixar vídeos diretamente do navegador.", [
+  renderState("Abra o down2u no computador para analisar e baixar mídias diretamente (o detector de Streams funciona mesmo offline).", [
     {
       label: "Abrir down2u",
       primary: true,
@@ -649,9 +1274,11 @@ function setOfflineUi() {
     },
     { label: "Reconectar", primary: false, onClick: () => init(false) }
   ]);
+  void refreshStreams();
 }
 
 function setIncompatibleVersionUi(ping) {
+  bridgeOnline = false;
   stopQueuePolling();
   queueSection.classList.add("hidden");
   statusPill.className = "status-pill offline";
@@ -665,6 +1292,7 @@ function setIncompatibleVersionUi(ping) {
 }
 
 function setPairingUi(version = "") {
+  bridgeOnline = false;
   stopQueuePolling();
   queueSection.classList.add("hidden");
   statusPill.className = "status-pill pairing";
@@ -755,6 +1383,25 @@ async function analyzeActiveUrl() {
 
 async function init(forceAnalyze = false) {
   await loadPrefs();
+
+  try {
+    if (ext.tabs?.query) {
+      const [tab] = await ext.tabs.query({ active: true, currentWindow: true });
+      currentTab = tab || null;
+      currentUrl = tab?.url || "";
+      currentHost = normalizedHost(currentUrl);
+    }
+  } catch {
+    currentTab = null;
+    currentUrl = "";
+    currentHost = null;
+  }
+
+  void refreshStreams();
+  if (!streamsInterval && streamsListEl) {
+    streamsInterval = setInterval(refreshStreams, 2000);
+  }
+
   renderLoading("Conectando ao down2u...");
   const ping = await ext.runtime.sendMessage({ type: "DOWN2U_PING" });
   if (!ping || !ping.online) {
@@ -772,30 +1419,35 @@ async function init(forceAnalyze = false) {
     return;
   }
 
+  bridgeOnline = true;
   statusPill.className = "status-pill online";
-  statusPill.textContent = `v${ping.version || "2.0.0"} · Ativo`;
+  statusPill.textContent = `v${ping.version || "3.0.0"} · Ativo`;
   startQueuePolling();
+  void refreshStreams();
+  void scanActiveTabMedia();
 
-  const [tab] = await ext.tabs.query({ active: true, currentWindow: true });
-  currentUrl = tab?.url || "";
-  currentHost = normalizedHost(currentUrl);
-
-  if (currentHost) {
+  if (currentHost && siteToggleRow) {
     siteToggleRow.classList.remove("hidden");
     toggleDisableSiteLabel.textContent = `Desativar só em ${currentHost}`;
     toggleDisableSite.checked = disabledDomains.includes(currentHost);
-  } else {
+  } else if (siteToggleRow) {
     siteToggleRow.classList.add("hidden");
   }
 
+  if (isSidePanelMode) {
+    setActiveMainView("streams");
+    return;
+  }
+
   if (!/^https?:\/\//i.test(currentUrl)) {
-    renderState("Abra um site de vídeo compatível (YouTube, TikTok, Instagram, X, Vimeo, Twitch, etc.) para baixar.");
+    renderState("Abra um site de mídia compatível ou use a aba Streams para capturar fluxos de rede em qualquer página.");
     return;
   }
 
   if (!forceAnalyze && !isCompatibleUrl(currentUrl)) {
-    renderState("Este site não está na lista de plataformas de vídeo com detecção automática.", [
-      { label: "Analisar mesmo assim", primary: false, onClick: analyzeActiveUrl }
+    renderState("Use a aba Streams para fluxos de rede detectados, selecione imagens abaixo ou analise esta página diretamente.", [
+      { label: "Analisar no down2u", primary: true, onClick: analyzeActiveUrl },
+      { label: "☆ Salvar favorito", primary: false, onClick: () => saveCurrentBookmark(currentUrl, currentTab?.title || currentUrl) }
     ]);
     return;
   }
@@ -803,5 +1455,11 @@ async function init(forceAnalyze = false) {
   await analyzeActiveUrl();
 }
 
-window.addEventListener("unload", stopQueuePolling);
-init(false);
+if (typeof window !== "undefined" && window.addEventListener) {
+  window.addEventListener("unload", () => {
+    stopQueuePolling();
+    if (streamsInterval) clearInterval(streamsInterval);
+  });
+}
+
+void init(false);

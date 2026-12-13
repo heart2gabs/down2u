@@ -13,6 +13,8 @@ public interface IMediaExtractor
         ExtractAsync(uri, platform, cancellationToken);
     Task<MediaAnalysisResult?> ExtractAsync(Uri uri, PlatformDescriptor platform, MediaCategory hint, int? maxItems, string? refererUrl, CancellationToken cancellationToken = default) =>
         ExtractAsync(uri, platform, hint, maxItems, cancellationToken);
+    Task<MediaAnalysisResult?> ExtractAsync(Uri uri, PlatformDescriptor platform, MediaCategory hint, int? maxItems, MediaRequestContext? requestContext, CancellationToken cancellationToken = default) =>
+        ExtractAsync(uri, platform, hint, maxItems, requestContext?.Referer, cancellationToken);
 }
 
 public interface IMediaAnalysisService
@@ -22,6 +24,8 @@ public interface IMediaAnalysisService
         AnalyzeAsync(rawUrl, cancellationToken);
     Task<MediaAnalysisResult> AnalyzeAsync(string rawUrl, MediaCategory hint, int? maxItems, string? refererUrl, CancellationToken cancellationToken = default) =>
         AnalyzeAsync(rawUrl, hint, maxItems, cancellationToken);
+    Task<MediaAnalysisResult> AnalyzeAsync(string rawUrl, MediaCategory hint, int? maxItems, MediaRequestContext? requestContext, CancellationToken cancellationToken = default) =>
+        AnalyzeAsync(rawUrl, hint, maxItems, requestContext?.Referer, cancellationToken);
 }
 
 public interface IDownloadManager
@@ -566,4 +570,134 @@ public interface IScreenRecorderService : IDisposable
     void Resume();
     Task<ScreenRecordingResult> StopAsync();
     Task<ScreenRecordingResult> CancelAsync();
+}
+
+// ==================== v3.0 AUTOMATIONS, WATCH FOLDERS, BOOKMARKS, SCHEDULER & BACKUP INTERFACES ====================
+
+public interface IAutomationRepository
+{
+    Task InitializeAsync(CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<AutomationPipeline>> GetPipelinesAsync(CancellationToken cancellationToken = default);
+    Task<AutomationPipeline?> GetPipelineByIdAsync(string id, CancellationToken cancellationToken = default);
+    Task UpsertPipelineAsync(AutomationPipeline pipeline, CancellationToken cancellationToken = default);
+    Task DeletePipelineAsync(string id, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<AutomationRun>> GetRunsAsync(int limit = 100, CancellationToken cancellationToken = default);
+    Task<AutomationRun?> GetRunByIdAsync(string id, CancellationToken cancellationToken = default);
+    Task UpsertRunAsync(AutomationRun run, CancellationToken cancellationToken = default);
+    Task DeleteRunAsync(string id, CancellationToken cancellationToken = default);
+    Task ClearCompletedRunsAsync(CancellationToken cancellationToken = default);
+}
+
+public interface IWatchFolderRepository
+{
+    Task InitializeAsync(CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<WatchFolderRule>> GetAllAsync(CancellationToken cancellationToken = default);
+    Task<WatchFolderRule?> GetByIdAsync(string id, CancellationToken cancellationToken = default);
+    Task UpsertAsync(WatchFolderRule rule, CancellationToken cancellationToken = default);
+    Task UpdateLastProcessedAsync(string id, DateTime processedUtc, CancellationToken cancellationToken = default);
+    Task DeleteAsync(string id, CancellationToken cancellationToken = default);
+}
+
+public interface IBookmarksRepository
+{
+    Task InitializeAsync(CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<BookmarkItem>> QueryAsync(
+        string? search = null,
+        string? folderTag = null,
+        int limit = 500,
+        CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<string>> GetFolderTagsAsync(CancellationToken cancellationToken = default);
+    Task<BookmarkItem?> FindByUrlAsync(string url, CancellationToken cancellationToken = default);
+    Task<BookmarkItem?> GetByIdAsync(string id, CancellationToken cancellationToken = default);
+    Task UpsertAsync(BookmarkItem bookmark, CancellationToken cancellationToken = default);
+    Task DeleteAsync(string id, CancellationToken cancellationToken = default);
+    Task DeleteBatchAsync(IEnumerable<string> ids, CancellationToken cancellationToken = default);
+}
+
+public interface IScheduledDownloadsRepository
+{
+    Task InitializeAsync(CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<ScheduledDownloadItem>> GetAllAsync(CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<ScheduledDownloadItem>> GetDuePendingAsync(DateTime nowUtc, CancellationToken cancellationToken = default);
+    Task<ScheduledDownloadItem?> GetByIdAsync(string id, CancellationToken cancellationToken = default);
+    Task UpsertAsync(ScheduledDownloadItem item, CancellationToken cancellationToken = default);
+    Task DeleteAsync(string id, CancellationToken cancellationToken = default);
+}
+
+public interface IAutomationEngine : IDisposable
+{
+    event EventHandler<AutomationRun>? RunAdded;
+    event EventHandler<AutomationRun>? RunUpdated;
+    event EventHandler<AutomationRun>? RunCompleted;
+    event EventHandler<AutomationRun>? RunFailed;
+    event EventHandler? PipelinesChanged;
+
+    Task InitializeAsync(CancellationToken cancellationToken = default);
+    IReadOnlyList<AutomationRun> GetRunsSnapshot();
+    Task<IReadOnlyList<AutomationPipeline>> GetPipelinesAsync(CancellationToken cancellationToken = default);
+    Task<AutomationPipeline> SavePipelineAsync(AutomationPipeline pipeline, CancellationToken cancellationToken = default);
+    Task DeletePipelineAsync(string pipelineId, CancellationToken cancellationToken = default);
+    IReadOnlyList<string> GetMissingOptionalComponents(AutomationPipeline pipeline);
+    Task<AutomationRun> StartRunAsync(
+        string pipelineId,
+        string inputSource,
+        string? outputDirectoryOverride = null,
+        CancellationToken cancellationToken = default);
+    Task<AutomationRun?> RetryFailedStepAsync(string runId, CancellationToken cancellationToken = default);
+    Task CancelRunAsync(string runId);
+    Task DeleteRunAsync(string runId, CancellationToken cancellationToken = default);
+    Task ClearCompletedRunsAsync(CancellationToken cancellationToken = default);
+    Task ShutdownAsync();
+}
+
+public interface IWatchFolderService : IDisposable
+{
+    event EventHandler? RulesChanged;
+    event EventHandler<(WatchFolderRule Rule, string FilePath, AutomationRun Run)>? FileTriggered;
+
+    Task InitializeAsync(CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<WatchFolderRule>> GetRulesAsync(CancellationToken cancellationToken = default);
+    (bool IsValid, string? ErrorKey) ValidateRule(WatchFolderRule rule, AutomationPipeline? targetPipeline);
+    Task<WatchFolderRule> SaveRuleAsync(WatchFolderRule rule, CancellationToken cancellationToken = default);
+    Task SetRuleEnabledAsync(string ruleId, bool enabled, CancellationToken cancellationToken = default);
+    Task DeleteRuleAsync(string ruleId, CancellationToken cancellationToken = default);
+    void RegisterGeneratedOutputPath(string? filePath);
+    bool IsGeneratedOutputPath(string? filePath);
+    void StopAll();
+}
+
+public interface IDownloadSchedulerService : IDisposable
+{
+    event EventHandler? SchedulesChanged;
+    event EventHandler<(ScheduledDownloadItem Item, DownloadJob Job)>? ScheduleTriggered;
+    event EventHandler<PostQueueAction>? PostScheduleActionRequested;
+
+    Task InitializeAsync(CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<ScheduledDownloadItem>> GetAllAsync(CancellationToken cancellationToken = default);
+    Task<ScheduledDownloadItem> ScheduleAsync(
+        DownloadRequest request,
+        DateTime scheduledForUtc,
+        ScheduleRecurrence recurrence = ScheduleRecurrence.Once,
+        PostQueueAction postQueueAction = PostQueueAction.None,
+        int speedLimitKbps = 0,
+        CancellationToken cancellationToken = default);
+    Task<bool> RunNowAsync(string scheduleId, CancellationToken cancellationToken = default);
+    Task CancelAsync(string scheduleId, CancellationToken cancellationToken = default);
+    Task DeleteAsync(string scheduleId, CancellationToken cancellationToken = default);
+    Task<int> ProcessDueSchedulesAsync(DateTime? utcNowOverride = null, CancellationToken cancellationToken = default);
+}
+
+public interface IBackupService
+{
+    Task ExportBackupAsync(
+        string destinationPath,
+        BackupSelectionOptions? selection = null,
+        CancellationToken cancellationToken = default);
+    Task<BackupInspectionResult> InspectBackupAsync(
+        string sourcePath,
+        CancellationToken cancellationToken = default);
+    Task<BackupRestoreSummary> ImportBackupAsync(
+        string sourcePath,
+        BackupSelectionOptions? selection = null,
+        CancellationToken cancellationToken = default);
 }
