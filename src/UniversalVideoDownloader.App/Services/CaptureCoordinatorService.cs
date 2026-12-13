@@ -201,6 +201,7 @@ public sealed class CaptureCoordinatorService : IDisposable
             }
 
             var windows = _captureService.EnumerateVisibleWindows(Environment.ProcessId);
+            var monitors = _captureService.GetMonitors();
             var presets = await LoadAllBeautifulPresetsAsync();
 
             var overlay = new CaptureOverlayWindow(
@@ -208,7 +209,8 @@ public sealed class CaptureCoordinatorService : IDisposable
                 windows,
                 CaptureOverlayMode.ScreenshotRegion,
                 _settingsService.Current.Capture,
-                presets);
+                presets,
+                monitors: monitors);
 
             var confirmed = overlay.ShowDialog() == true;
             var res = overlay.Result;
@@ -417,7 +419,8 @@ public sealed class CaptureCoordinatorService : IDisposable
             }
 
             var cap = _settingsService.Current.Capture ?? CaptureSettings.CreateDefault();
-            var picker = new ColorPickerOverlay(desktop.Image, cap.DefaultColorFormat, _sessionColorHistory);
+            var monitors = _captureService.GetMonitors();
+            var picker = new ColorPickerOverlay(desktop.Image, cap.DefaultColorFormat, _sessionColorHistory, monitors);
             var ok = picker.ShowDialog() == true;
 
             if (cap.DefaultColorFormat != picker.SelectedFormatMode)
@@ -459,12 +462,14 @@ public sealed class CaptureCoordinatorService : IDisposable
             }
 
             var windows = _captureService.EnumerateVisibleWindows(Environment.ProcessId);
+            var monitors = _captureService.GetMonitors();
             var overlay = new CaptureOverlayWindow(
                 desktop.Image,
                 windows,
                 CaptureOverlayMode.OcrRegion,
                 _settingsService.Current.Capture,
-                []);
+                [],
+                monitors: monitors);
 
             var ok = overlay.ShowDialog() == true;
             var res = overlay.Result;
@@ -580,12 +585,14 @@ public sealed class CaptureCoordinatorService : IDisposable
             }
 
             var windows = _captureService.EnumerateVisibleWindows(Environment.ProcessId);
+            var monitors = _captureService.GetMonitors();
             var overlay = new CaptureOverlayWindow(
                 desktop.Image,
                 windows,
                 CaptureOverlayMode.ScrollingRegion,
                 _settingsService.Current.Capture,
-                []);
+                [],
+                monitors: monitors);
 
             var ok = overlay.ShowDialog() == true;
             var res = overlay.Result;
@@ -693,7 +700,8 @@ public sealed class CaptureCoordinatorService : IDisposable
                 CaptureOverlayMode.RecordingRegion,
                 _settingsService.Current.Capture,
                 [],
-                allow120Fps: allow120);
+                allow120Fps: allow120,
+                monitors: monitors);
 
             var ok = overlay.ShowDialog() == true;
             var res = overlay.Result;

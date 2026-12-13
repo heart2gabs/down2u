@@ -45,14 +45,16 @@
             </Border>
         </Canvas>
 
-        <!-- Bottom Hint & Session History Bar -->
-        <Border VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="0,0,0,28"
-                Padding="12,8" CornerRadius="10" Background="#EE161820"
-                BorderBrush="#33CBD8F5" BorderThickness="1">
-            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                <TextBlock x:Name="FormatHintText" FontSize="11.5" Foreground="#E2E8F0" VerticalAlignment="Center" />
-                <StackPanel x:Name="HistorySwatchesPanel" Orientation="Horizontal" Margin="12,0,0,0" VerticalAlignment="Center" />
-            </StackPanel>
-        </Border>
+        <!-- Bottom Hint & Session History Bar (positioned on active monitor) -->
+        <Canvas x:Name="InteractiveHudCanvas">
+            <Border x:Name="HintHistoryBar"
+                    Padding="12,8" CornerRadius="10" Background="#EE161820"
+                    BorderBrush="#33CBD8F5" BorderThickness="1">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock x:Name="FormatHintText" FontSize="11.5" Foreground="#E2E8F0" VerticalAlignment="Center" />
+                    <StackPanel x:Name="HistorySwatchesPanel" Orientation="Horizontal" Margin="12,0,0,0" VerticalAlignment="Center" />
+                </StackPanel>
+            </Border>
+        </Canvas>
     </Grid>
 </Window>

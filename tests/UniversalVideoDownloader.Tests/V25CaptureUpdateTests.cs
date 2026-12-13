@@ -158,6 +158,98 @@ public sealed class V25CaptureUpdateTests : IDisposable
         Assert.False(CaptureCoordinateHelper.CanRepeatRegion(roundTrip, [mon1, mon2Rotated], out _));
     }
 
+    [Fact]
+    public void CaptureCoordinateHelper_FullscreenAndLShapedMultiMonitor_KeepsToolbarAndBadgeStrictlyInsideActiveMonitor()
+    {
+        // Reproduces an asymmetric portrait + landscape layout with dead virtual-desktop voids above/below DISPLAY1
+        var display1 = new MonitorInfo
+        {
+            DeviceName = @"\\.\DISPLAY1",
+            PhysicalBounds = new CaptureRegion(0, 0, 1920, 1080),
+            WorkArea = new CaptureRegion(0, 0, 1920, 1032),
+            DpiX = 96,
+            DpiY = 96,
+            IsPrimary = true
+        };
+        var display2 = new MonitorInfo
+        {
+            DeviceName = @"\\.\DISPLAY2",
+            PhysicalBounds = new CaptureRegion(-1080, -727, 1080, 1920),
+            WorkArea = new CaptureRegion(-1080, -727, 1080, 1872),
+            DpiX = 96,
+            DpiY = 96,
+            IsPrimary = false
+        };
+
+        var monitors = new[] { display1, display2 };
+        var vb = CaptureCoordinateHelper.ComputeVirtualDesktopBounds(monitors); // (-1080, -727, 3000, 1920)
+        Assert.Equal(-1080, vb.X);
+        Assert.Equal(-727, vb.Y);
+        Assert.Equal(3000, vb.Width);
+        Assert.Equal(1920, vb.Height);
+
+        // 1. Fullscreen selection on DISPLAY1 (canvas coords: X=1080..3000, Y=727..1807, WorkBottom=1759)
+        var d1SelPhys = new CaptureRegion(0, 0, 1920, 1080);
+        var host1 = CaptureCoordinateHelper.FindPrimaryMonitorForRegion(monitors, d1SelPhys);
+        Assert.Equal(display1.DeviceName, host1?.DeviceName);
+
+        var (d1Left, d1Top, d1W, d1H) = CaptureCoordinateHelper.PhysicalRegionToOverlayDipRect(display1.PhysicalBounds, vb, 1, 1);
+        var (_, d1WorkTop, _, d1WorkH) = CaptureCoordinateHelper.PhysicalRegionToOverlayDipRect(display1.WorkArea, vb, 1, 1);
+        var d1WorkBottom = d1WorkTop + d1WorkH;
+
+        const double barW = 580;
+        const double barH = 114;
+        var (tbLeft, tbTop) = CaptureCoordinateHelper.ComputeFloatingToolbarPlacement(
+            d1Left, d1Top, d1W, d1H,
+            barW, barH,
+            d1Left, d1Top, d1W, d1H,
+            d1WorkBottom);
+
+        // Must NEVER escape into dead voids above (Y < 727) or below (Y + barH > 1807) DISPLAY1
+        Assert.InRange(tbLeft, d1Left + 12, d1Left + d1W - barW - 12);
+        Assert.InRange(tbTop, d1Top + 12, d1WorkBottom - barH);
+
+        // Dimensions badge in fullscreen on DISPLAY1 must also stay inside DISPLAY1 (not Y = 695 in the dead void)
+        var (badgeLeft, badgeTop) = CaptureCoordinateHelper.ComputeDimensionsBadgePlacement(
+            d1Left, d1Top, 120, 26,
+            d1Left, d1Top, d1W, d1H);
+        Assert.InRange(badgeLeft, d1Left + 8, d1Left + d1W - 128);
+        Assert.InRange(badgeTop, d1Top + 8, d1Top + d1H - 34);
+
+        // 2. Partial selection near bottom of DISPLAY1 -> flips ABOVE selection, still inside DISPLAY1
+        var (aboveLeft, aboveTop) = CaptureCoordinateHelper.ComputeFloatingToolbarPlacement(
+            d1Left + 200, d1Top + 600, 800, 460,
+            barW, barH,
+            d1Left, d1Top, d1W, d1H,
+            d1WorkBottom);
+        Assert.Equal(d1Left + 200, aboveLeft);
+        Assert.Equal(d1Top + 600 - barH - 10, aboveTop);
+        Assert.True(aboveTop >= d1Top + 12);
+
+        // 3. Partial selection in upper/middle of DISPLAY1 -> stays directly BELOW selection
+        var (belowLeft, belowTop) = CaptureCoordinateHelper.ComputeFloatingToolbarPlacement(
+            d1Left + 100, d1Top + 100, 700, 400,
+            barW, barH,
+            d1Left, d1Top, d1W, d1H,
+            d1WorkBottom);
+        Assert.Equal(d1Left + 100, belowLeft);
+        Assert.Equal(d1Top + 500 + 10, belowTop);
+
+        // 4. Cross-monitor selection predominantly on DISPLAY2 -> hosted strictly inside DISPLAY2
+        var crossRegion = new CaptureRegion(-900, 100, 1100, 600); // 900px on DISPLAY2, 200px on DISPLAY1
+        var hostCross = CaptureCoordinateHelper.FindPrimaryMonitorForRegion(monitors, crossRegion);
+        Assert.Equal(display2.DeviceName, hostCross?.DeviceName);
+
+        var (d2Left, d2Top, d2W, d2H) = CaptureCoordinateHelper.PhysicalRegionToOverlayDipRect(display2.PhysicalBounds, vb, 1, 1);
+        var (crossLeft, crossTop) = CaptureCoordinateHelper.ComputeFloatingToolbarPlacement(
+            d2Left, d2Top, d2W, d2H,
+            barW, barH,
+            d2Left, d2Top, d2W, d2H,
+            d2Top + 1872);
+        Assert.InRange(crossLeft, d2Left + 12, d2Left + d2W - barW - 12);
+        Assert.InRange(crossTop, d2Top + 12, d2Top + 1872 - barH);
+    }
+
     // ==================== 2. HOTKEY PARSER, CONFLICT DETECTION, FILENAME SANITIZER & SETTINGS ====================
 
     [Fact]

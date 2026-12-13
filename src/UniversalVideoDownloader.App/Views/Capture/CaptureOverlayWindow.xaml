@@ -150,7 +150,7 @@
                         <Slider x:Name="OpacitySlider" Width="64" Minimum="0.2" Maximum="1.0" Value="1.0"
                                 VerticalAlignment="Center" Margin="0,0,10,0" ValueChanged="OpacitySlider_OnValueChanged" />
 
-                        <ComboBox x:Name="BeautifulPresetCombo" Width="156" MinHeight="26" Padding="6,2" FontSize="11"
+                        <ComboBox x:Name="BeautifulPresetCombo" Width="178" MinHeight="26" Padding="6,2" FontSize="11"
                                   ToolTip="{DynamicResource Capture_BeautifulPresetTip}" />
                     </WrapPanel>
 
@@ -214,13 +214,13 @@
                             Foreground="#CBD5E1" Click="DiscardAction_OnClick" Content="{DynamicResource Action_Cancel}" />
                 </StackPanel>
             </Border>
-        </Canvas>
 
-        <!-- Top Center Helper Banner (shown before selection starts) -->
-        <Border x:Name="InstructionBanner" VerticalAlignment="Top" HorizontalAlignment="Center" Margin="0,24,0,0"
-                Padding="14,8" CornerRadius="10" Background="#EE14161D" BorderBrush="#36CBD8F5" BorderThickness="1"
-                IsHitTestVisible="False">
-            <TextBlock x:Name="InstructionText" FontSize="12.5" FontWeight="Medium" Foreground="#F3F4F8" />
-        </Border>
+            <!-- Top Center Helper Banner (positioned on the active monitor before selection starts) -->
+            <Border x:Name="InstructionBanner" Padding="14,8" CornerRadius="10"
+                    Background="#EE14161D" BorderBrush="#36CBD8F5" BorderThickness="1"
+                    IsHitTestVisible="False">
+                <TextBlock x:Name="InstructionText" FontSize="12.5" FontWeight="Medium" Foreground="#F3F4F8" />
+            </Border>
+        </Canvas>
     </Grid>
 </Window>

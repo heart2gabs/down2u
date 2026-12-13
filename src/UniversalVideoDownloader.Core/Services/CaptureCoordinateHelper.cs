@@ -50,6 +50,160 @@ public static class CaptureCoordinateHelper
             .FirstOrDefault();
     }
 
+    /// <summary>
+    /// Selects the physical monitor that best hosts floating overlay UI anchored to
+    /// <paramref name="region"/> — preferring the monitor with the largest intersection area
+    /// (falling back to the nearest monitor to the region's center).
+    /// </summary>
+    public static MonitorInfo? FindPrimaryMonitorForRegion(IReadOnlyList<MonitorInfo> monitors, CaptureRegion region)
+    {
+        if (monitors is null || monitors.Count == 0)
+            return null;
+
+        var norm = region.Normalize();
+        var centerX = norm.X + norm.Width / 2;
+        var centerY = norm.Y + norm.Height / 2;
+
+        MonitorInfo? best = null;
+        long bestArea = -1;
+        long bestDist = long.MaxValue;
+
+        foreach (var m in monitors)
+        {
+            var inter = norm.Intersect(m.PhysicalBounds);
+            var area = inter.IsEmpty ? 0L : (long)inter.Width * inter.Height;
+            var dist = DistanceSquaredToRect(centerX, centerY, m.PhysicalBounds);
+
+            if (area > bestArea ||
+                (area == bestArea && best is not null && m.IsPrimary && !best.IsPrimary) ||
+                (area == bestArea && (best is null || m.IsPrimary == best.IsPrimary) && dist < bestDist))
+            {
+                best = m;
+                bestArea = area;
+                bestDist = dist;
+            }
+        }
+
+        return best ?? FindMonitorAtPhysicalPoint(monitors, centerX, centerY);
+    }
+
+    /// <summary>
+    /// Computes a guaranteed-visible floating toolbar position strictly inside the active
+    /// monitor (or editor viewport) container, preventing the toolbar from landing in dead
+    /// multi-monitor virtual-desktop voids or off-screen when capturing fullscreen.
+    /// Placement priority: below selection → above selection → docked inside near the bottom
+    /// (above the taskbar work area when space allows).
+    /// </summary>
+    public static (double Left, double Top) ComputeFloatingToolbarPlacement(
+        double selectionLeft,
+        double selectionTop,
+        double selectionWidth,
+        double selectionHeight,
+        double toolbarWidth,
+        double toolbarHeight,
+        double containerLeft,
+        double containerTop,
+        double containerWidth,
+        double containerHeight,
+        double workAreaBottom,
+        double margin = 12.0,
+        double gap = 10.0)
+    {
+        var cW = Math.Max(1.0, containerWidth);
+        var cH = Math.Max(1.0, containerHeight);
+        var cRight = containerLeft + cW;
+        var cBottom = containerTop + cH;
+
+        var barW = Math.Max(1.0, toolbarWidth);
+        var barH = Math.Max(1.0, toolbarHeight);
+
+        var minLeft = containerLeft + margin;
+        var maxLeft = Math.Max(minLeft, cRight - barW - margin);
+        var minTop = containerTop + margin;
+        var maxTop = Math.Max(minTop, cBottom - barH - margin);
+
+        var selRight = selectionLeft + Math.Max(0.0, selectionWidth);
+        var selBottom = selectionTop + Math.Max(0.0, selectionHeight);
+
+        var aLeft = Math.Max(selectionLeft, containerLeft);
+        var aTop = Math.Max(selectionTop, containerTop);
+        var aRight = Math.Min(selRight, cRight);
+        var aBottom = Math.Min(selBottom, cBottom);
+        if (aRight <= aLeft || aBottom <= aTop)
+        {
+            aLeft = containerLeft;
+            aTop = containerTop;
+            aRight = cRight;
+            aBottom = cBottom;
+        }
+
+        // 1. Prefer directly below the selection if it fits cleanly inside this monitor
+        var belowTop = aBottom + gap;
+        if (belowTop + barH <= cBottom - margin)
+        {
+            var left = Math.Clamp(aLeft, minLeft, maxLeft);
+            return (left, Math.Clamp(belowTop, minTop, maxTop));
+        }
+
+        // 2. Otherwise try directly above the selection if it fits inside this monitor
+        var aboveTop = aTop - barH - gap;
+        if (aboveTop >= containerTop + margin)
+        {
+            var left = Math.Clamp(aLeft, minLeft, maxLeft);
+            return (left, Math.Clamp(aboveTop, minTop, maxTop));
+        }
+
+        // 3. Fullscreen or tall selection: dock inside near the bottom-center (clearing the taskbar when possible)
+        var effectiveWorkBottom = Math.Clamp(workAreaBottom, containerTop, cBottom);
+        var preferredBottom = (Math.Min(aBottom, effectiveWorkBottom) - aTop >= barH + margin * 2)
+            ? Math.Min(aBottom, effectiveWorkBottom)
+            : aBottom;
+
+        var insideTop = preferredBottom - barH - Math.Max(margin, 16.0);
+        var centeredLeft = aLeft + (aRight - aLeft - barW) / 2.0;
+
+        return (
+            Math.Clamp(centeredLeft, minLeft, maxLeft),
+            Math.Clamp(insideTop, minTop, maxTop));
+    }
+
+    /// <summary>
+    /// Computes a guaranteed-visible position for the live selection dimensions badge strictly
+    /// within the active monitor (or editor viewport) bounds.
+    /// </summary>
+    public static (double Left, double Top) ComputeDimensionsBadgePlacement(
+        double selectionLeft,
+        double selectionTop,
+        double badgeWidth,
+        double badgeHeight,
+        double containerLeft,
+        double containerTop,
+        double containerWidth,
+        double containerHeight,
+        double margin = 8.0)
+    {
+        var cRight = containerLeft + Math.Max(1.0, containerWidth);
+        var cBottom = containerTop + Math.Max(1.0, containerHeight);
+        var bw = Math.Max(1.0, badgeWidth);
+        var bh = Math.Max(1.0, badgeHeight);
+
+        var minLeft = containerLeft + margin;
+        var maxLeft = Math.Max(minLeft, cRight - bw - margin);
+        var minTop = containerTop + margin;
+        var maxTop = Math.Max(minTop, cBottom - bh - margin);
+
+        var anchorLeft = Math.Max(selectionLeft, containerLeft);
+        var anchorTop = Math.Max(selectionTop, containerTop);
+
+        var top = anchorTop - bh - 6.0;
+        if (top < minTop)
+            top = anchorTop + margin;
+
+        return (
+            Math.Clamp(anchorLeft, minLeft, maxLeft),
+            Math.Clamp(top, minTop, maxTop));
+    }
+
     public static (double LogicalX, double LogicalY) PhysicalToLogical(
         int physicalX,
         int physicalY,

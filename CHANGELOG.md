@@ -4,6 +4,16 @@ All notable changes to **down2u** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.5.2] - 2026-12-13
+
+### Fixed — Capture Overlay Fullscreen Toolbar & Beautiful Preset Selector
+- **Multi-Monitor & Fullscreen Floating Toolbar Visibility (`CaptureCoordinateHelper`, `CaptureOverlayWindow`, `ColorPickerOverlay`, `CaptureCoordinatorService`)**:
+  - Anchored the capture editor toolbar (`EditorToolbar`), recording setup bar (`RecordingSetupBar`), confirmation bar (`RegionConfirmBar`), dimensions badge, top instruction banner, pixel magnifier, inline text box, and color picker HUD strictly inside the active physical monitor bounds rather than the full virtual-desktop bounding box — fixing invisible toolbars and badges on fullscreen captures in asymmetric multi-monitor layouts (e.g., portrait + landscape monitors with dead virtual-desktop voids).
+  - Prevented mouse clicks on floating toolbar padding/labels from bubbling to `OverlayCanvas` and accidentally hiding the toolbar or resetting the selection.
+- **Beautiful Screenshot Preset Dropdown (`CaptureOverlayWindow`, `ControlStyles.xaml`)**:
+  - Replaced `ValueTuple<string, string>` (`DisplayMemberPath="Item2"`, which WPF cannot bind because tuple items are fields) with a typed `BeautifulPresetOption` record exposing public `Id`/`Name` properties and `ToString()`, fixing blank dropdown options and the raw `(, No frame (Original))` display text.
+  - Widened `BeautifulPresetCombo` to prevent label clipping and removed the dotted focus visual on `ComboBoxItem` hover.
+
 ## [2.5.1] - 2026-12-13
 
 ### Fixed — Comprehensive Technical Audit Hardening (38/38 Findings Resolved: P0–P4)

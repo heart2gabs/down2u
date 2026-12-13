@@ -18,6 +18,7 @@ public partial class ColorPickerOverlay : Window
     private readonly CaptureImageBuffer _desktopBuffer;
     private readonly BitmapSource _desktopBitmap;
     private readonly List<ColorSample> _sessionHistory;
+    private readonly IReadOnlyList<MonitorInfo> _monitors;
     private ColorFormatMode _activeFormat;
     private ColorSample _currentSample = ColorConverterHelper.FromRgb(0, 0, 0);
 
@@ -31,13 +32,15 @@ public partial class ColorPickerOverlay : Window
     public ColorPickerOverlay(
         CaptureImageBuffer desktopBuffer,
         ColorFormatMode initialFormat,
-        List<ColorSample> sessionHistory)
+        List<ColorSample> sessionHistory,
+        IReadOnlyList<MonitorInfo>? monitors = null)
     {
         InitializeComponent();
         _desktopBuffer = desktopBuffer;
         _desktopBitmap = CaptureBitmapHelper.ToFrozenBitmapSource(desktopBuffer);
         _activeFormat = initialFormat;
         _sessionHistory = sessionHistory;
+        _monitors = monitors ?? [];
 
         DesktopImage.Source = _desktopBitmap;
 
@@ -57,6 +60,10 @@ public partial class ColorPickerOverlay : Window
             if (NativeCaptureInterop.GetCursorPos(out var pt))
             {
                 UpdateCursorSample(pt.X - _desktopBuffer.ScreenRegion.X, pt.Y - _desktopBuffer.ScreenRegion.Y);
+            }
+            else
+            {
+                PositionHintBar(GetActiveMonitorDipRect(0, 0));
             }
         };
     }
@@ -134,12 +141,53 @@ public partial class ColorPickerOverlay : Window
             bufX * ActualWidth / Math.Max(1, _desktopBuffer.Width),
             bufY * ActualHeight / Math.Max(1, _desktopBuffer.Height));
 
+        var monRect = GetActiveMonitorDipRect(_desktopBuffer.ScreenRegion.X + bufX, _desktopBuffer.ScreenRegion.Y + bufY);
         var left = pt.X + 24;
         var top = pt.Y + 24;
-        if (left + 190 > ActualWidth) left = pt.X - 202;
-        if (top + 200 > ActualHeight) top = pt.Y - 208;
-        Canvas.SetLeft(LoupeCard, Math.Max(8, left));
-        Canvas.SetTop(LoupeCard, Math.Max(8, top));
+        if (left + 190 > monRect.Right - 8) left = pt.X - 202;
+        if (top + 200 > monRect.Bottom - 8) top = pt.Y - 208;
+        var minLeft = monRect.Left + 8;
+        var maxLeft = Math.Max(minLeft, monRect.Right - 186);
+        var minTop = monRect.Top + 8;
+        var maxTop = Math.Max(minTop, monRect.Bottom - 200);
+        Canvas.SetLeft(LoupeCard, Math.Clamp(left, minLeft, maxLeft));
+        Canvas.SetTop(LoupeCard, Math.Clamp(top, minTop, maxTop));
+
+        PositionHintBar(monRect);
+    }
+
+    private Rect GetActiveMonitorDipRect(int physX, int physY)
+    {
+        var full = new Rect(0, 0, Math.Max(1.0, ActualWidth), Math.Max(1.0, ActualHeight));
+        if (_monitors.Count == 0 || ActualWidth <= 0 || ActualHeight <= 0)
+            return full;
+
+        var mon = CaptureCoordinateHelper.FindMonitorAtPhysicalPoint(_monitors, physX, physY)
+                  ?? _monitors.FirstOrDefault(m => m.IsPrimary)
+                  ?? _monitors[0];
+        var scaleX = ActualWidth / Math.Max(1.0, _desktopBuffer.Width);
+        var scaleY = ActualHeight / Math.Max(1.0, _desktopBuffer.Height);
+        var r = new Rect(
+            (mon.PhysicalBounds.X - _desktopBuffer.ScreenRegion.X) * scaleX,
+            (mon.PhysicalBounds.Y - _desktopBuffer.ScreenRegion.Y) * scaleY,
+            mon.PhysicalBounds.Width * scaleX,
+            mon.PhysicalBounds.Height * scaleY);
+        r.Intersect(full);
+        return r.IsEmpty || r.Width < 1 || r.Height < 1 ? full : r;
+    }
+
+    private void PositionHintBar(Rect monRect)
+    {
+        HintHistoryBar.MaxWidth = Math.Max(220, monRect.Width - 24);
+        HintHistoryBar.Measure(new Size(HintHistoryBar.MaxWidth, 80));
+        var bw = HintHistoryBar.DesiredSize.Width > 0 ? HintHistoryBar.DesiredSize.Width : 300;
+        var bh = HintHistoryBar.DesiredSize.Height > 0 ? HintHistoryBar.DesiredSize.Height : 38;
+        var minLeft = monRect.Left + 12;
+        var maxLeft = Math.Max(minLeft, monRect.Right - bw - 12);
+        var minTop = monRect.Top + 12;
+        var maxTop = Math.Max(minTop, monRect.Bottom - bh - 28);
+        Canvas.SetLeft(HintHistoryBar, Math.Clamp(monRect.Left + (monRect.Width - bw) / 2.0, minLeft, maxLeft));
+        Canvas.SetTop(HintHistoryBar, maxTop);
     }
 
     private void Window_OnMouseLeftButtonDown(object sender, MouseButtonEventArgs e)

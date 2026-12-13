@@ -57,9 +57,15 @@ public sealed class CaptureOverlayResult
 
 public partial class CaptureOverlayWindow : Window
 {
+    private sealed record BeautifulPresetOption(string Id, string Name)
+    {
+        public override string ToString() => Name;
+    }
+
     private readonly CaptureImageBuffer _desktopBuffer;
     private readonly BitmapSource _desktopBitmap;
     private readonly IReadOnlyList<WindowCaptureTarget> _visibleWindows;
+    private readonly IReadOnlyList<MonitorInfo> _monitors;
     private readonly CaptureOverlayMode _mode;
     private readonly CaptureSettings _captureSettings;
     private readonly IReadOnlyList<BeautifulScreenshotPreset> _beautifulPresets;
@@ -108,12 +114,14 @@ public partial class CaptureOverlayWindow : Window
         CaptureOverlayMode mode,
         CaptureSettings captureSettings,
         IReadOnlyList<BeautifulScreenshotPreset> beautifulPresets,
-        bool allow120Fps = false)
+        bool allow120Fps = false,
+        IReadOnlyList<MonitorInfo>? monitors = null)
     {
         InitializeComponent();
         _desktopBuffer = desktopBuffer;
         _desktopBitmap = CaptureBitmapHelper.ToFrozenBitmapSource(desktopBuffer);
         _visibleWindows = visibleWindows;
+        _monitors = monitors ?? [];
         _mode = mode;
         _captureSettings = captureSettings;
         _beautifulPresets = beautifulPresets;
@@ -123,6 +131,10 @@ public partial class CaptureOverlayWindow : Window
         Cursor = mode == CaptureOverlayMode.EditExistingBuffer ? Cursors.Arrow : Cursors.Cross;
 
         InitializeToolbarControls();
+
+        EditorToolbar.SizeChanged += FloatingToolbar_OnSizeChanged;
+        RecordingSetupBar.SizeChanged += FloatingToolbar_OnSizeChanged;
+        RegionConfirmBar.SizeChanged += FloatingToolbar_OnSizeChanged;
 
         SourceInitialized += (_, _) =>
         {
@@ -151,6 +163,7 @@ public partial class CaptureOverlayWindow : Window
             Focus();
             ConfigureModeInstructions();
             UpdateDimMask();
+            PositionInstructionBanner();
 
             if (_mode == CaptureOverlayMode.EditExistingBuffer)
             {
@@ -158,7 +171,7 @@ public partial class CaptureOverlayWindow : Window
                 var marginX = Math.Max(24, (ActualWidth - Math.Min(ActualWidth - 48, _desktopBuffer.Width)) / 2);
                 var marginY = 24.0;
                 var w = Math.Max(60, ActualWidth - marginX * 2);
-                var h = Math.Max(60, ActualHeight - 150);
+                var h = Math.Max(60, ActualHeight - 165);
                 _selectionDip = new Rect(marginX, marginY, w, h);
                 _hasSelection = true;
                 DesktopImage.Stretch = Stretch.Uniform;
@@ -202,11 +215,11 @@ public partial class CaptureOverlayWindow : Window
         FontSizeCombo.SelectedItem = 18.0;
 
         var loc = LocalizationService.Instance;
-        var presetOptions = new List<(string Id, string Name)> { (string.Empty, loc["Capture_BeautifulNone"]) };
+        var presetOptions = new List<BeautifulPresetOption> { new(string.Empty, loc["Capture_BeautifulNone"]) };
         foreach (var p in _beautifulPresets)
-            presetOptions.Add((p.Id, p.Name));
+            presetOptions.Add(new BeautifulPresetOption(p.Id, p.Name));
         BeautifulPresetCombo.ItemsSource = presetOptions;
-        BeautifulPresetCombo.DisplayMemberPath = "Item2";
+        BeautifulPresetCombo.DisplayMemberPath = nameof(BeautifulPresetOption.Name);
         BeautifulPresetCombo.SelectedIndex = 0;
 
         // Recording setup options
@@ -279,8 +292,39 @@ public partial class CaptureOverlayWindow : Window
 
     // ==================== MOUSE INTERACTION ====================
 
+    private bool IsDescendantOf(DependencyObject? source, DependencyObject ancestor)
+    {
+        var current = source;
+        while (current is not null)
+        {
+            if (ReferenceEquals(current, ancestor))
+                return true;
+
+            current = current is Visual or System.Windows.Media.Media3D.Visual3D
+                ? VisualTreeHelper.GetParent(current)
+                : LogicalTreeHelper.GetParent(current);
+        }
+        return false;
+    }
+
+    private bool IsSourceInsideFloatingToolbar(DependencyObject? source) =>
+        IsDescendantOf(source, EditorToolbar) ||
+        IsDescendantOf(source, RecordingSetupBar) ||
+        IsDescendantOf(source, RegionConfirmBar);
+
     private void OverlayCanvas_OnMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
+        var origSource = e.OriginalSource as DependencyObject;
+        if (IsDescendantOf(origSource, InlineTextBoxHost))
+            return;
+
+        if (IsSourceInsideFloatingToolbar(origSource))
+        {
+            // Keep clicks on toolbar padding/labels from clearing selection or dragging underneath
+            e.Handled = true;
+            return;
+        }
+
         if (InlineTextBoxHost.Visibility == Visibility.Visible)
         {
             CommitInlineText();
@@ -544,10 +588,18 @@ public partial class CaptureOverlayWindow : Window
         {
             UpdateMagnifier(pos);
             UpdateWindowHover(pos);
+            if (InstructionBanner.Visibility == Visibility.Visible)
+                PositionInstructionBanner(pos);
         }
         else if (_hasSelection)
         {
             MagnifierCard.Visibility = Visibility.Collapsed;
+            var origSource = e.OriginalSource as DependencyObject;
+            if (IsSourceInsideFloatingToolbar(origSource) || IsDescendantOf(origSource, InlineTextBoxHost))
+            {
+                Cursor = Cursors.Arrow;
+                return;
+            }
             var edges = HitTestSelectionEdges(pos);
             Cursor = edges switch
             {
@@ -585,6 +637,7 @@ public partial class CaptureOverlayWindow : Window
                     _hasSelection = false;
                     UpdateSelectionVisuals();
                     InstructionBanner.Visibility = Visibility.Visible;
+                    PositionInstructionBanner(e.GetPosition(OverlayCanvas));
                     return;
                 }
             }
@@ -664,6 +717,13 @@ public partial class CaptureOverlayWindow : Window
 
     private void OverlayCanvas_OnMouseRightButtonDown(object sender, MouseButtonEventArgs e)
     {
+        var origSource = e.OriginalSource as DependencyObject;
+        if (IsSourceInsideFloatingToolbar(origSource) || IsDescendantOf(origSource, InlineTextBoxHost))
+        {
+            e.Handled = true;
+            return;
+        }
+
         if (_hasSelection && _mode != CaptureOverlayMode.EditExistingBuffer)
         {
             // Right-click resets selection cleanly without exiting overlay
@@ -673,6 +733,7 @@ public partial class CaptureOverlayWindow : Window
             HideToolbars();
             UpdateSelectionVisuals();
             InstructionBanner.Visibility = Visibility.Visible;
+            PositionInstructionBanner(e.GetPosition(OverlayCanvas));
             Cursor = Cursors.Cross;
         }
         else
@@ -749,6 +810,92 @@ public partial class CaptureOverlayWindow : Window
         }
     }
 
+    private (Rect Bounds, double WorkAreaBottom) GetMonitorDipBounds(MonitorInfo? monitor)
+    {
+        var fullViewport = new Rect(0, 0, Math.Max(1.0, ActualWidth), Math.Max(1.0, ActualHeight));
+        if (_mode == CaptureOverlayMode.EditExistingBuffer || monitor is null || ActualWidth <= 0 || ActualHeight <= 0)
+            return (fullViewport, fullViewport.Bottom);
+
+        var monRect = PhysicalRegionToDipRect(monitor.PhysicalBounds);
+        monRect.Intersect(fullViewport);
+        if (monRect.IsEmpty || monRect.Width < 1 || monRect.Height < 1)
+            return (fullViewport, fullViewport.Bottom);
+
+        var workBottom = monRect.Bottom;
+        if (!monitor.WorkArea.IsEmpty)
+        {
+            var workRect = PhysicalRegionToDipRect(monitor.WorkArea);
+            workBottom = Math.Clamp(workRect.Bottom, monRect.Top, monRect.Bottom);
+        }
+
+        return (monRect, workBottom);
+    }
+
+    private (Rect Bounds, double WorkAreaBottom) GetActiveMonitorDipBoundsForSelection()
+    {
+        if (_mode == CaptureOverlayMode.EditExistingBuffer || _monitors.Count == 0)
+            return GetMonitorDipBounds(null);
+
+        var selPhys = DipSelectionToPhysicalRegion();
+        var mon = CaptureCoordinateHelper.FindPrimaryMonitorForRegion(_monitors, selPhys)
+                  ?? _monitors.FirstOrDefault(m => m.IsPrimary)
+                  ?? _monitors[0];
+        return GetMonitorDipBounds(mon);
+    }
+
+    private (Rect Bounds, double WorkAreaBottom) GetActiveMonitorDipBoundsForDipPoint(Point dipPos)
+    {
+        if (_mode == CaptureOverlayMode.EditExistingBuffer || _monitors.Count == 0 || ActualWidth <= 0 || ActualHeight <= 0)
+            return GetMonitorDipBounds(null);
+
+        var scaleX = _desktopBuffer.Width / Math.Max(1.0, ActualWidth);
+        var scaleY = _desktopBuffer.Height / Math.Max(1.0, ActualHeight);
+        var physX = _desktopBuffer.ScreenRegion.X + (int)Math.Round(dipPos.X * scaleX);
+        var physY = _desktopBuffer.ScreenRegion.Y + (int)Math.Round(dipPos.Y * scaleY);
+        var mon = CaptureCoordinateHelper.FindMonitorAtPhysicalPoint(_monitors, physX, physY)
+                  ?? _monitors.FirstOrDefault(m => m.IsPrimary)
+                  ?? _monitors[0];
+        return GetMonitorDipBounds(mon);
+    }
+
+    private void PositionInstructionBanner(Point? dipPos = null)
+    {
+        if (ActualWidth <= 0 || ActualHeight <= 0)
+            return;
+
+        Rect monRect;
+        if (_mode == CaptureOverlayMode.EditExistingBuffer || _monitors.Count == 0)
+        {
+            monRect = new Rect(0, 0, ActualWidth, ActualHeight);
+        }
+        else if (dipPos is { } pt)
+        {
+            monRect = GetActiveMonitorDipBoundsForDipPoint(pt).Bounds;
+        }
+        else if (NativeCaptureInterop.GetCursorPos(out var cur))
+        {
+            var mon = CaptureCoordinateHelper.FindMonitorAtPhysicalPoint(_monitors, cur.X, cur.Y)
+                      ?? _monitors.FirstOrDefault(m => m.IsPrimary)
+                      ?? _monitors[0];
+            monRect = GetMonitorDipBounds(mon).Bounds;
+        }
+        else
+        {
+            var mon = _monitors.FirstOrDefault(m => m.IsPrimary) ?? _monitors[0];
+            monRect = GetMonitorDipBounds(mon).Bounds;
+        }
+
+        InstructionBanner.MaxWidth = Math.Max(240, monRect.Width - 32);
+        InstructionBanner.Measure(new Size(InstructionBanner.MaxWidth, 120));
+        var bw = InstructionBanner.DesiredSize.Width > 0 ? InstructionBanner.DesiredSize.Width : 320;
+        var left = monRect.Left + (monRect.Width - bw) / 2.0;
+        var minLeft = monRect.Left + 12;
+        var maxLeft = Math.Max(minLeft, monRect.Right - bw - 12);
+
+        Canvas.SetLeft(InstructionBanner, Math.Clamp(left, minLeft, maxLeft));
+        Canvas.SetTop(InstructionBanner, monRect.Top + 24);
+    }
+
     private void UpdateMagnifier(Point dipPos)
     {
         var bufX = (int)Math.Clamp(Math.Round(dipPos.X / Math.Max(1.0, ActualWidth) * _desktopBuffer.Width), 0, _desktopBuffer.Width - 1);
@@ -772,12 +919,17 @@ public partial class CaptureOverlayWindow : Window
         MagnifierInfoText.Text = $"{_desktopBuffer.ScreenRegion.X + bufX}, {_desktopBuffer.ScreenRegion.Y + bufY} · {hex}";
 
         MagnifierCard.Visibility = Visibility.Visible;
+        var (monRect, _) = GetActiveMonitorDipBoundsForDipPoint(dipPos);
         var left = dipPos.X + 20;
         var top = dipPos.Y + 20;
-        if (left + 168 > ActualWidth) left = dipPos.X - 176;
-        if (top + 135 > ActualHeight) top = dipPos.Y - 142;
-        Canvas.SetLeft(MagnifierCard, Math.Max(8, left));
-        Canvas.SetTop(MagnifierCard, Math.Max(8, top));
+        if (left + 168 > monRect.Right - 8) left = dipPos.X - 176;
+        if (top + 135 > monRect.Bottom - 8) top = dipPos.Y - 142;
+        var minLeft = monRect.Left + 8;
+        var maxLeft = Math.Max(minLeft, monRect.Right - 164);
+        var minTop = monRect.Top + 8;
+        var maxTop = Math.Max(minTop, monRect.Bottom - 135);
+        Canvas.SetLeft(MagnifierCard, Math.Clamp(left, minLeft, maxLeft));
+        Canvas.SetTop(MagnifierCard, Math.Clamp(top, minTop, maxTop));
     }
 
     private void UpdateSelectionVisuals()
@@ -801,9 +953,21 @@ public partial class CaptureOverlayWindow : Window
         var phys = DipSelectionToPhysicalRegion();
         DimensionsText.Text = $"{phys.Width} × {phys.Height} px";
         DimensionsBadge.Visibility = Visibility.Visible;
-        Canvas.SetLeft(DimensionsBadge, Math.Clamp(_selectionDip.X, 8, Math.Max(8, ActualWidth - 130)));
-        var badgeTop = _selectionDip.Y - 32;
-        Canvas.SetTop(DimensionsBadge, badgeTop >= 8 ? badgeTop : _selectionDip.Y + 8);
+        DimensionsBadge.Measure(new Size(260, 48));
+        var badgeW = DimensionsBadge.DesiredSize.Width > 0 ? DimensionsBadge.DesiredSize.Width : 120;
+        var badgeH = DimensionsBadge.DesiredSize.Height > 0 ? DimensionsBadge.DesiredSize.Height : 26;
+        var (monRect, _) = GetActiveMonitorDipBoundsForSelection();
+        var (badgeLeft, badgeTop) = CaptureCoordinateHelper.ComputeDimensionsBadgePlacement(
+            _selectionDip.X,
+            _selectionDip.Y,
+            badgeW,
+            badgeH,
+            monRect.Left,
+            monRect.Top,
+            monRect.Width,
+            monRect.Height);
+        Canvas.SetLeft(DimensionsBadge, badgeLeft);
+        Canvas.SetTop(DimensionsBadge, badgeTop);
 
         RenderAnnotationsOverlay();
     }
@@ -845,20 +1009,50 @@ public partial class CaptureOverlayWindow : Window
         };
 
         bar.Visibility = Visibility.Visible;
-        bar.Measure(new Size(ActualWidth, ActualHeight));
-        var barW = bar.DesiredSize.Width > 0 ? bar.DesiredSize.Width : 540;
-        var barH = bar.DesiredSize.Height > 0 ? bar.DesiredSize.Height : 112;
+        PositionToolbar(bar, useActualSize: false);
+    }
 
-        var left = Math.Clamp(_selectionDip.X, 12, Math.Max(12, ActualWidth - barW - 12));
-        var top = _selectionDip.Bottom + 10;
-        if (top + barH > ActualHeight - 12)
+    private void FloatingToolbar_OnSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (_hasSelection && sender is FrameworkElement bar && bar.Visibility == Visibility.Visible)
         {
-            top = _selectionDip.Top - barH - 10;
+            PositionToolbar(bar, useActualSize: true);
         }
-        if (top < 12)
+    }
+
+    private void PositionToolbar(FrameworkElement bar, bool useActualSize)
+    {
+        var (monRect, workAreaBottom) = GetActiveMonitorDipBoundsForSelection();
+        var maxAllowedW = Math.Max(260.0, monRect.Width - 24.0);
+        var maxAllowedH = Math.Max(120.0, monRect.Height - 24.0);
+        bar.MaxWidth = maxAllowedW;
+
+        double barW;
+        double barH;
+        if (useActualSize && bar.ActualWidth > 0 && bar.ActualHeight > 0)
         {
-            top = Math.Max(12, ActualHeight - barH - 18);
+            barW = Math.Min(bar.ActualWidth, maxAllowedW);
+            barH = Math.Min(bar.ActualHeight, maxAllowedH);
         }
+        else
+        {
+            bar.Measure(new Size(maxAllowedW, maxAllowedH));
+            barW = bar.DesiredSize.Width > 0 ? Math.Min(bar.DesiredSize.Width, maxAllowedW) : Math.Min(560.0, maxAllowedW);
+            barH = bar.DesiredSize.Height > 0 ? Math.Min(bar.DesiredSize.Height, maxAllowedH) : 114.0;
+        }
+
+        var (left, top) = CaptureCoordinateHelper.ComputeFloatingToolbarPlacement(
+            _selectionDip.X,
+            _selectionDip.Y,
+            _selectionDip.Width,
+            _selectionDip.Height,
+            barW,
+            barH,
+            monRect.Left,
+            monRect.Top,
+            monRect.Width,
+            monRect.Height,
+            workAreaBottom);
 
         Canvas.SetLeft(bar, left);
         Canvas.SetTop(bar, top);
@@ -1116,8 +1310,13 @@ public partial class CaptureOverlayWindow : Window
         InlineTextBox.Text = string.Empty;
         InlineTextBox.FontSize = _activeFontSize;
         InlineTextBox.Foreground = CreateBrush(_activeColorHex, _activeOpacity);
-        Canvas.SetLeft(InlineTextBoxHost, dipPos.X);
-        Canvas.SetTop(InlineTextBoxHost, dipPos.Y);
+        var (monRect, _) = GetActiveMonitorDipBoundsForDipPoint(dipPos);
+        var minLeft = monRect.Left + 8;
+        var maxLeft = Math.Max(minLeft, monRect.Right - 160);
+        var minTop = monRect.Top + 8;
+        var maxTop = Math.Max(minTop, monRect.Bottom - 44);
+        Canvas.SetLeft(InlineTextBoxHost, Math.Clamp(dipPos.X, minLeft, maxLeft));
+        Canvas.SetTop(InlineTextBoxHost, Math.Clamp(dipPos.Y, minTop, maxTop));
         InlineTextBoxHost.Visibility = Visibility.Visible;
         InlineTextBox.Focus();
     }
@@ -1209,9 +1408,9 @@ public partial class CaptureOverlayWindow : Window
         CommitInlineText();
 
         BeautifulScreenshotPreset? chosenPreset = null;
-        if (BeautifulPresetCombo.SelectedItem is ValueTuple<string, string> tuple && !string.IsNullOrEmpty(tuple.Item1))
+        if (BeautifulPresetCombo.SelectedItem is BeautifulPresetOption opt && !string.IsNullOrEmpty(opt.Id))
         {
-            chosenPreset = _beautifulPresets.FirstOrDefault(p => p.Id.Equals(tuple.Item1, StringComparison.OrdinalIgnoreCase));
+            chosenPreset = _beautifulPresets.FirstOrDefault(p => p.Id.Equals(opt.Id, StringComparison.OrdinalIgnoreCase));
         }
 
         var selectedFps = 30;
