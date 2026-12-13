@@ -168,6 +168,8 @@ public sealed partial class AutomationsViewModel : ObservableObject
     private readonly IDownloadSchedulerService _schedulerService;
     private readonly ISettingsService _settingsService;
     private readonly ShellService _shell;
+    private readonly SemaphoreSlim _refreshGate = new(1, 1);
+    private int _refreshPending;
 
     public BookmarksViewModel Bookmarks { get; }
 
@@ -300,43 +302,86 @@ public sealed partial class AutomationsViewModel : ObservableObject
 
     public async Task RefreshAllAsync()
     {
-        await RefreshPipelinesAsync();
-        LoadRunsSnapshot();
-        await RefreshWatchFoldersAsync();
-        await RefreshSchedulesAsync();
-        await Bookmarks.RefreshAsync();
+        Interlocked.Exchange(ref _refreshPending, 1);
+        while (true)
+        {
+            if (!await _refreshGate.WaitAsync(0).ConfigureAwait(false))
+                return;
+
+            try
+            {
+                while (Interlocked.Exchange(ref _refreshPending, 0) != 0)
+                {
+                    await RefreshPipelinesAsync().ConfigureAwait(false);
+                    LoadRunsSnapshot();
+                    await RefreshWatchFoldersAsync().ConfigureAwait(false);
+                    await RefreshSchedulesAsync().ConfigureAwait(false);
+                    await Bookmarks.RefreshAsync().ConfigureAwait(false);
+                }
+            }
+            catch
+            {
+                // Non-fatal refresh failure
+            }
+            finally
+            {
+                _refreshGate.Release();
+            }
+
+            if (Volatile.Read(ref _refreshPending) == 0)
+                return;
+        }
     }
 
     public async Task RefreshPipelinesAsync()
     {
-        var list = await _engine.GetPipelinesAsync();
-        Application.Current?.Dispatcher.Invoke(() =>
+        try
         {
-            var prevSelectedId = SelectedPipelineToRun?.Id;
-            var prevWatchId = NewWatchPipeline?.Id;
-            Pipelines.Clear();
-            foreach (var p in list)
+            var list = await _engine.GetPipelinesAsync().ConfigureAwait(false);
+            var cards = list.Select(p => new AutomationPipelineCardViewModel(p, _engine.GetMissingOptionalComponents(p))).ToList();
+            await RunOnUiAsync(() =>
             {
-                var missing = _engine.GetMissingOptionalComponents(p);
-                Pipelines.Add(new AutomationPipelineCardViewModel(p, missing));
-            }
-            SelectedPipelineToRun = Pipelines.FirstOrDefault(p => p.Id == prevSelectedId) ?? Pipelines.FirstOrDefault();
-            NewWatchPipeline = Pipelines.FirstOrDefault(p => p.Id == prevWatchId)
-                               ?? Pipelines.FirstOrDefault(p => !p.AcceptsUrlInput)
-                               ?? Pipelines.FirstOrDefault();
-        });
+                var prevSelectedId = SelectedPipelineToRun?.Id;
+                var prevWatchId = NewWatchPipeline?.Id;
+                Pipelines.Clear();
+                foreach (var c in cards)
+                    Pipelines.Add(c);
+                SelectedPipelineToRun = Pipelines.FirstOrDefault(p => p.Id == prevSelectedId) ?? Pipelines.FirstOrDefault();
+                NewWatchPipeline = Pipelines.FirstOrDefault(p => p.Id == prevWatchId)
+                                   ?? Pipelines.FirstOrDefault(p => !p.AcceptsUrlInput)
+                                   ?? Pipelines.FirstOrDefault();
+            }).ConfigureAwait(false);
+        }
+        catch
+        {
+            // Non-fatal pipelines load failure
+        }
     }
 
     public void LoadRunsSnapshot()
     {
         var snap = _engine.GetRunsSnapshot();
-        Application.Current?.Dispatcher.Invoke(() =>
+        var disp = Application.Current?.Dispatcher;
+        void Apply()
         {
             Runs.Clear();
             foreach (var r in snap)
                 Runs.Add(new AutomationRunItemViewModel(r));
             UpdateRunMetrics();
-        });
+        }
+        if (disp is null || disp.CheckAccess()) Apply();
+        else disp.BeginInvoke(Apply);
+    }
+
+    private static Task RunOnUiAsync(Action action)
+    {
+        var disp = Application.Current?.Dispatcher;
+        if (disp is null || disp.CheckAccess())
+        {
+            action();
+            return Task.CompletedTask;
+        }
+        return disp.InvokeAsync(action).Task;
     }
 
     private void UpsertRunOnUi(AutomationRun run)
@@ -495,20 +540,27 @@ public sealed partial class AutomationsViewModel : ObservableObject
 
     public async Task RefreshWatchFoldersAsync()
     {
-        var rules = await _watchFolderService.GetRulesAsync();
-        var pipelines = await _engine.GetPipelinesAsync();
-        var nameMap = pipelines.ToDictionary(p => p.Id, p => p.Name, StringComparer.OrdinalIgnoreCase);
-
-        Application.Current?.Dispatcher.Invoke(() =>
+        try
         {
-            WatchFolders.Clear();
-            foreach (var r in rules)
+            var rules = await _watchFolderService.GetRulesAsync().ConfigureAwait(false);
+            var pipelines = await _engine.GetPipelinesAsync().ConfigureAwait(false);
+            var nameMap = pipelines.ToDictionary(p => p.Id, p => p.Name, StringComparer.OrdinalIgnoreCase);
+
+            await RunOnUiAsync(() =>
             {
-                var pName = nameMap.TryGetValue(r.PipelineId, out var n) ? n : r.PipelineId;
-                WatchFolders.Add(new WatchFolderItemViewModel(r, pName));
-            }
-            OnPropertyChanged(nameof(HasNoWatchFolders));
-        });
+                WatchFolders.Clear();
+                foreach (var r in rules)
+                {
+                    var pName = nameMap.TryGetValue(r.PipelineId, out var n) ? n : r.PipelineId;
+                    WatchFolders.Add(new WatchFolderItemViewModel(r, pName));
+                }
+                OnPropertyChanged(nameof(HasNoWatchFolders));
+            }).ConfigureAwait(false);
+        }
+        catch
+        {
+            // Non-fatal watch folders load failure
+        }
     }
 
     [RelayCommand]
@@ -570,14 +622,21 @@ public sealed partial class AutomationsViewModel : ObservableObject
 
     public async Task RefreshSchedulesAsync()
     {
-        var items = await _schedulerService.GetAllAsync();
-        Application.Current?.Dispatcher.Invoke(() =>
+        try
         {
-            Schedules.Clear();
-            foreach (var it in items)
-                Schedules.Add(new ScheduledDownloadItemViewModel(it));
-            OnPropertyChanged(nameof(HasNoSchedules));
-        });
+            var items = await _schedulerService.GetAllAsync().ConfigureAwait(false);
+            await RunOnUiAsync(() =>
+            {
+                Schedules.Clear();
+                foreach (var it in items)
+                    Schedules.Add(new ScheduledDownloadItemViewModel(it));
+                OnPropertyChanged(nameof(HasNoSchedules));
+            }).ConfigureAwait(false);
+        }
+        catch
+        {
+            // Non-fatal schedules load failure
+        }
     }
 
     [RelayCommand]

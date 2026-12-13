@@ -26,11 +26,13 @@
             </DrawingBrush.Drawing>
         </DrawingBrush>
     </UserControl.Resources>
-    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="36,24,36,28">
-        <StackPanel>
-
-            <!-- ==================== CATALOG VIEW ==================== -->
-            <StackPanel Visibility="{Binding IsCatalogVisible, Converter={StaticResource BoolToVis}}">
+    <Grid>
+        <!-- ==================== CATALOG VIEW ==================== -->
+        <ScrollViewer x:Name="CatalogScrollViewer"
+                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                      Padding="36,24,36,28"
+                      Visibility="{Binding IsCatalogVisible, Converter={StaticResource BoolToVis}}">
+            <StackPanel>
                 <TextBlock Text="{DynamicResource Tools_Title}" Style="{StaticResource PageTitleText}" />
                 <TextBlock Text="{DynamicResource Tools_Subtitle}" Style="{StaticResource SecondaryText}"
                            Margin="0,5,0,18" TextWrapping="Wrap" />
@@ -140,9 +142,14 @@
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
             </StackPanel>
+        </ScrollViewer>
 
-            <!-- ==================== ACTIVE TOOL CONTEXTUAL HEADER ==================== -->
-            <StackPanel Visibility="{Binding IsCatalogVisible, Converter={StaticResource InverseBoolToVis}}">
+        <!-- ==================== ACTIVE TOOL CONTEXTUAL HEADER ==================== -->
+        <ScrollViewer x:Name="ActiveToolScrollViewer"
+                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                      Padding="36,24,36,28"
+                      Visibility="{Binding IsCatalogVisible, Converter={StaticResource InverseBoolToVis}}">
+            <StackPanel>
                 <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
                     <Button Style="{StaticResource GhostButton}" Padding="8,4" MinHeight="30"
                             Command="{Binding BackToCatalogCommand}">
@@ -1655,6 +1662,6 @@
                     </Border>
                 </StackPanel>
             </StackPanel>
-        </StackPanel>
-    </ScrollViewer>
+        </ScrollViewer>
+    </Grid>
 </UserControl>

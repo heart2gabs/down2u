@@ -39,11 +39,11 @@
             </StackPanel>
         </Border>
 
-        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <!-- ==================== GENERAL TAB ==================== -->
+        <ScrollViewer x:Name="GeneralScrollViewer" Grid.Row="2"
+                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                      Visibility="{Binding IsGeneralTab, Converter={StaticResource BoolToVis}}">
             <StackPanel Margin="0,0,12,0">
-
-                <!-- ==================== GENERAL TAB ==================== -->
-                <StackPanel Visibility="{Binding IsGeneralTab, Converter={StaticResource BoolToVis}}">
 
                     <!-- Language -->
                     <Border Style="{StaticResource SurfacePanel}" Padding="20,16" Margin="0,0,0,12">
@@ -308,10 +308,14 @@
                                        Visibility="{Binding AppUpdateCheckMessage, Converter={StaticResource StringToVis}}" />
                         </StackPanel>
                     </Border>
-                </StackPanel>
+            </StackPanel>
+        </ScrollViewer>
 
-                <!-- ==================== DOWNLOADS TAB ==================== -->
-                <StackPanel Visibility="{Binding IsDownloadsTab, Converter={StaticResource BoolToVis}}">
+        <!-- ==================== DOWNLOADS TAB ==================== -->
+        <ScrollViewer x:Name="DownloadsScrollViewer" Grid.Row="2"
+                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                      Visibility="{Binding IsDownloadsTab, Converter={StaticResource BoolToVis}}">
+            <StackPanel Margin="0,0,12,0">
 
                     <!-- Default Output Folder (2-row layout prevents clipping + quick Open Folder button) -->
                     <Border Style="{StaticResource SurfacePanel}" Padding="20,16" Margin="0,0,0,12">
@@ -654,10 +658,14 @@
                             </WrapPanel>
                         </StackPanel>
                     </Border>
-                </StackPanel>
+            </StackPanel>
+        </ScrollViewer>
 
-                <!-- ==================== COMPONENTS & AI TAB (v2.4) ==================== -->
-                <StackPanel Visibility="{Binding IsComponentsTab, Converter={StaticResource BoolToVis}}">
+        <!-- ==================== COMPONENTS & AI TAB (v2.4) ==================== -->
+        <ScrollViewer x:Name="ComponentsScrollViewer" Grid.Row="2"
+                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                      Visibility="{Binding IsComponentsTab, Converter={StaticResource BoolToVis}}">
+            <StackPanel Margin="0,0,12,0">
 
                     <!-- Privacy & Global AI Execution Settings -->
                     <Border Style="{StaticResource SurfacePanel}" Padding="20,18" Margin="0,0,0,12">
@@ -839,10 +847,14 @@
                     <Border Style="{StaticResource SurfacePanel}" Padding="16,12" Margin="0,4,0,20">
                         <TextBlock Text="{DynamicResource AiComp_SecurityFooterNote}" Style="{StaticResource CaptionText}" TextWrapping="Wrap" />
                     </Border>
-                </StackPanel>
+            </StackPanel>
+        </ScrollViewer>
 
-                <!-- ==================== ADVANCED TAB ==================== -->
-                <StackPanel Visibility="{Binding IsAdvancedTab, Converter={StaticResource BoolToVis}}">
+        <!-- ==================== ADVANCED TAB ==================== -->
+        <ScrollViewer x:Name="AdvancedScrollViewer" Grid.Row="2"
+                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                      Visibility="{Binding IsAdvancedTab, Converter={StaticResource BoolToVis}}">
+            <StackPanel Margin="0,0,12,0">
 
                     <!-- Dependencies Location & Versions -->
                     <Border Style="{StaticResource SurfacePanel}" Padding="20,18" Margin="0,0,0,12">
@@ -1071,10 +1083,14 @@
                                    Foreground="{DynamicResource TextTertiaryBrush}" VerticalAlignment="Center"
                                    TextTrimming="CharacterEllipsis" />
                     </StackPanel>
-                </StackPanel>
+            </StackPanel>
+        </ScrollViewer>
 
-                <!-- ==================== CAPTURE TAB (v2.5) ==================== -->
-                <StackPanel Visibility="{Binding IsCaptureTab, Converter={StaticResource BoolToVis}}">
+        <!-- ==================== CAPTURE TAB (v2.5) ==================== -->
+        <ScrollViewer x:Name="CaptureScrollViewer" Grid.Row="2"
+                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                      Visibility="{Binding IsCaptureTab, Converter={StaticResource BoolToVis}}">
+            <StackPanel Margin="0,0,12,0">
 
                     <!-- Master Module Enable + Startup Sync -->
                     <Border Style="{StaticResource SurfacePanel}" Padding="20,16" Margin="0,0,0,12">
@@ -1335,8 +1351,6 @@
                             </Grid>
                         </StackPanel>
                     </Border>
-                </StackPanel>
-
             </StackPanel>
         </ScrollViewer>
     </Grid>

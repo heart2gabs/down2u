@@ -2,7 +2,7 @@
 ; Per-user installation (no admin privileges required), multi-language (pt-BR, en-US, es-ES)
 
 #define MyAppName "down2u"
-#define MyAppVersion "3.0.0"
+#define MyAppVersion "3.0.1"
 #define MyAppPublisher "down2u"
 #define MyAppExeName "down2u.exe"
 

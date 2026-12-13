@@ -4,6 +4,17 @@ All notable changes to **down2u** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.1] - 2026-12-13
+
+### Fixed — Automations Freeze Hotfix & Independent Per-Tab Scrolling
+- **Automations Tab UI Freeze (`BookmarksViewModel`, `AutomationsViewModel`)**:
+  - Eliminated the exponential refresh reentrancy loop triggered when opening the **Automations** (`Automações`) tab: clearing `FolderTags` caused the TwoWay-bound `ComboBox.SelectedItem` (`SelectedFolderTag`) to reset to `null` and then back to `"all"`, firing two recursive `RefreshAsync()` calls per refresh and flooding the ThreadPool and WPF Dispatcher.
+  - Added `_suppressFilterRefresh` guarding, `_refreshVersion` result coalescing, `SequenceEqual` short-circuiting on unchanged tag lists, and `_refreshGate` + `_refreshPending` coalescing in `AutomationsViewModel.RefreshAllAsync()`.
+  - Replaced all synchronous `Dispatcher.Invoke(...)` calls in `AutomationsViewModel` and `BookmarksViewModel` with async `Dispatcher.InvokeAsync` / `BeginInvoke`.
+- **Isolated Per-Tab & Per-Sub-Tab Scrolling with Automatic Reset-to-Top (`ScrollResetHelper`, `MainWindow`, all 7 primary views)**:
+  - Split shared `ScrollViewer` containers into dedicated, physically isolated `ScrollViewer`s for every sub-tab in **Settings** (`GeneralScrollViewer`, `DownloadsScrollViewer`, `CaptureScrollViewer`, `ComponentsScrollViewer`, `AdvancedScrollViewer`), **Automations** (`PipelinesScrollViewer`, `WatchFoldersScrollViewer`, `SchedulesScrollViewer`, `BookmarksScrollViewer`), and **Tools** (`CatalogScrollViewer`, `ActiveToolScrollViewer`).
+  - Wired `ScrollResetHelper.ResetAllScrollViewers` across all 7 primary views (`HomeView`, `DownloadsView`, `HistoryView`, `ConverterView`, `ToolsView`, `AutomationsView`, `SettingsView`) and `MainWindow` so scrolling in one tab or sub-tab never affects another, and switching tabs or sub-tabs always resets the scroll position cleanly to the top (`VerticalOffset = 0`).
+
 ## [3.0.0] - 2026-12-13
 
 ### Added — Universal Media Update: Automations, Watch Folders, Scheduler, Bookmarks & Companion v3.0

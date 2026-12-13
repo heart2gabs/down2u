@@ -6,7 +6,7 @@
              xmlns:svc="clr-namespace:UniversalVideoDownloader.App.Services"
              xmlns:controls="clr-namespace:UniversalVideoDownloader.App.Controls"
              mc:Ignorable="d">
-    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="36,24,36,28">
+    <ScrollViewer x:Name="MainScrollViewer" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="36,24,36,28">
         <StackPanel>
 
             <!-- Header -->

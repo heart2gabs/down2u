@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -9,9 +10,34 @@ namespace UniversalVideoDownloader.App.Views;
 
 public partial class HistoryView : UserControl
 {
+    private HistoryViewModel? _boundVm;
+
     public HistoryView()
     {
         InitializeComponent();
+        DataContextChanged += OnDataContextChanged;
+        IsVisibleChanged += (_, _) => ResetAllScrolls();
+    }
+
+    private void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (_boundVm is not null)
+            _boundVm.PropertyChanged -= OnViewModelPropertyChanged;
+
+        _boundVm = e.NewValue as HistoryViewModel;
+        if (_boundVm is not null)
+            _boundVm.PropertyChanged += OnViewModelPropertyChanged;
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(HistoryViewModel.SelectedCategoryFilter))
+            ResetAllScrolls();
+    }
+
+    public void ResetAllScrolls()
+    {
+        ScrollResetHelper.ResetAllScrollViewers(this);
     }
 
     public void FocusSearch()

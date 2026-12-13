@@ -35,7 +35,7 @@
     </UserControl.Resources>
 
     <Grid>
-        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="36,24,36,36"
+        <ScrollViewer x:Name="MainScrollViewer" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="36,24,36,36"
                       IsEnabled="{Binding IsPlatformsDialogOpen, Converter={StaticResource InverseBool}}">
             <StackPanel MaxWidth="820" HorizontalAlignment="Stretch">
 
@@ -1742,7 +1742,7 @@
                         <TextBlock Text="{DynamicResource Home_PlatformsDialogSubtitle}" Style="{StaticResource SecondaryText}" Margin="0,3,0,0" TextWrapping="Wrap" />
                     </StackPanel>
 
-                    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                    <ScrollViewer x:Name="PlatformsDialogScrollViewer" Grid.Row="1" VerticalScrollBarVisibility="Auto">
                         <ItemsControl ItemsSource="{Binding PriorityPlatforms}">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>

@@ -40,6 +40,8 @@ public sealed partial class BookmarksViewModel : ObservableObject
     private readonly IDownloadManager _downloadManager;
     private readonly ISettingsService _settingsService;
     private readonly ShellService _shell;
+    private bool _suppressFilterRefresh;
+    private int _refreshVersion;
 
     public event EventHandler<string>? OpenInHomeRequested;
     public event EventHandler<(string Url, string Title)>? ScheduleBookmarkRequested;
@@ -49,7 +51,7 @@ public sealed partial class BookmarksViewModel : ObservableObject
     public ObservableCollection<string> FolderTags { get; } = [];
 
     [ObservableProperty] private string _searchQuery = string.Empty;
-    [ObservableProperty] private string _selectedFolderTag = "all";
+    [ObservableProperty] private string? _selectedFolderTag = "all";
     [ObservableProperty] private string _newUrl = string.Empty;
     [ObservableProperty] private string _newTitle = string.Empty;
     [ObservableProperty] private string _newFolderTag = string.Empty;
@@ -76,64 +78,116 @@ public sealed partial class BookmarksViewModel : ObservableObject
 
     public async Task RefreshAsync()
     {
-        IsLoading = true;
+        var version = Interlocked.Increment(ref _refreshVersion);
+        await RunOnUiAsync(() => IsLoading = true).ConfigureAwait(false);
         try
         {
-            var tagFilter = string.Equals(SelectedFolderTag, "all", StringComparison.OrdinalIgnoreCase)
+            var currentTag = SelectedFolderTag;
+            var currentQuery = SearchQuery;
+            var tagFilter = string.IsNullOrWhiteSpace(currentTag) ||
+                            string.Equals(currentTag, "all", StringComparison.OrdinalIgnoreCase)
                 ? null
-                : SelectedFolderTag;
-            var rows = await _repo.QueryAsync(SearchQuery, tagFilter, limit: 500);
-            var tags = await _repo.GetFolderTagsAsync();
+                : currentTag;
+
+            var rows = await _repo.QueryAsync(currentQuery, tagFilter, limit: 500).ConfigureAwait(false);
+            var tags = await _repo.GetFolderTagsAsync().ConfigureAwait(false);
 
             var dupInputs = rows.Select(r => (r.Id, (string?)r.Url, (string?)null, (string?)r.PlatformId)).ToList();
             var duplicates = dupInputs.Count > 0
-                ? await _historyRepo.FindDuplicatesBatchAsync(dupInputs)
+                ? await _historyRepo.FindDuplicatesBatchAsync(dupInputs).ConfigureAwait(false)
                 : new Dictionary<string, HistoryEntry>();
 
+            if (version != Volatile.Read(ref _refreshVersion))
+                return;
+
             var loc = LocalizationService.Instance;
-            Application.Current?.Dispatcher.Invoke(() =>
+            var desiredTags = new List<string>(tags.Count + 1) { "all" };
+            desiredTags.AddRange(tags);
+
+            await RunOnUiAsync(() =>
             {
-                Items.Clear();
-                foreach (var row in rows)
+                if (version != Volatile.Read(ref _refreshVersion))
+                    return;
+
+                _suppressFilterRefresh = true;
+                try
                 {
-                    var vm = new BookmarkItemViewModel(row);
-                    if (duplicates.TryGetValue(row.Id, out var hist))
+                    Items.Clear();
+                    foreach (var row in rows)
                     {
-                        vm.IsAlreadyDownloaded = true;
-                        vm.DownloadedBadgeText = loc.Format("Bookmarks_AlreadyDownloaded", hist.DownloadedAtUtc.ToLocalTime().ToString("dd/MM/yyyy"));
+                        var vm = new BookmarkItemViewModel(row);
+                        if (duplicates.TryGetValue(row.Id, out var hist))
+                        {
+                            vm.IsAlreadyDownloaded = true;
+                            vm.DownloadedBadgeText = loc.Format("Bookmarks_AlreadyDownloaded", hist.DownloadedAtUtc.ToLocalTime().ToString("dd/MM/yyyy"));
+                        }
+                        vm.PropertyChanged += (_, e) =>
+                        {
+                            if (e.PropertyName == nameof(BookmarkItemViewModel.IsSelected))
+                                UpdateSelectedCount();
+                        };
+                        Items.Add(vm);
                     }
-                    vm.PropertyChanged += (_, e) =>
+
+                    var prevTag = SelectedFolderTag;
+                    var tagsChanged = !FolderTags.SequenceEqual(desiredTags, StringComparer.Ordinal);
+                    if (tagsChanged)
                     {
-                        if (e.PropertyName == nameof(BookmarkItemViewModel.IsSelected))
-                            UpdateSelectedCount();
-                    };
-                    Items.Add(vm);
+                        FolderTags.Clear();
+                        foreach (var tag in desiredTags)
+                            FolderTags.Add(tag);
+                    }
+
+                    var resolvedTag = FolderTags.FirstOrDefault(t => string.Equals(t, prevTag, StringComparison.OrdinalIgnoreCase)) ?? "all";
+                    if (!string.Equals(SelectedFolderTag, resolvedTag, StringComparison.Ordinal))
+                        SelectedFolderTag = resolvedTag;
+                    else if (tagsChanged)
+                        OnPropertyChanged(nameof(SelectedFolderTag));
+
+                    UpdateSelectedCount();
+                    OnPropertyChanged(nameof(IsEmpty));
                 }
-
-                var prevTag = SelectedFolderTag;
-                FolderTags.Clear();
-                FolderTags.Add("all");
-                foreach (var tag in tags)
-                    FolderTags.Add(tag);
-
-                var resolvedTag = FolderTags.FirstOrDefault(t => string.Equals(t, prevTag, StringComparison.OrdinalIgnoreCase)) ?? "all";
-                if (!string.Equals(SelectedFolderTag, resolvedTag, StringComparison.Ordinal))
-                    SelectedFolderTag = resolvedTag;
-                else
-                    OnPropertyChanged(nameof(SelectedFolderTag));
-
-                UpdateSelectedCount();
-                OnPropertyChanged(nameof(IsEmpty));
-            });
+                finally
+                {
+                    _suppressFilterRefresh = false;
+                }
+            }).ConfigureAwait(false);
+        }
+        catch
+        {
+            // Non-fatal bookmarks query error (e.g. during initial DB migration)
         }
         finally
         {
-            IsLoading = false;
+            if (version == Volatile.Read(ref _refreshVersion))
+            {
+                await RunOnUiAsync(() => IsLoading = false).ConfigureAwait(false);
+            }
         }
     }
 
-    partial void OnSearchQueryChanged(string value) => _ = RefreshAsync();
-    partial void OnSelectedFolderTagChanged(string value) => _ = RefreshAsync();
+    partial void OnSearchQueryChanged(string value)
+    {
+        if (_suppressFilterRefresh) return;
+        _ = RefreshAsync();
+    }
+
+    partial void OnSelectedFolderTagChanged(string? value)
+    {
+        if (_suppressFilterRefresh || string.IsNullOrWhiteSpace(value)) return;
+        _ = RefreshAsync();
+    }
+
+    private static Task RunOnUiAsync(Action action)
+    {
+        var disp = Application.Current?.Dispatcher;
+        if (disp is null || disp.CheckAccess())
+        {
+            action();
+            return Task.CompletedTask;
+        }
+        return disp.InvokeAsync(action).Task;
+    }
 
     private void UpdateSelectedCount()
     {

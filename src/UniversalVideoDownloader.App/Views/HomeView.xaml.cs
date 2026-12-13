@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -11,18 +12,44 @@ namespace UniversalVideoDownloader.App.Views;
 public partial class HomeView : UserControl
 {
     private RecentDownloadItemViewModel? _selectedRecentItem;
+    private HomeViewModel? _boundVm;
 
     public HomeView()
     {
         InitializeComponent();
         PreviewKeyDown += HomeView_OnPreviewKeyDown;
         SizeChanged += HomeView_OnSizeChanged;
+        DataContextChanged += OnDataContextChanged;
+        IsVisibleChanged += (_, _) => ResetAllScrolls();
         Loaded += (_, _) => UpdateResponsiveHeroSubActionLayout(ActualWidth);
         Unloaded += (_, _) =>
         {
             if (DataContext is HomeViewModel vm)
                 vm.StopAudioPreview();
         };
+    }
+
+    private void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (_boundVm is not null)
+            _boundVm.PropertyChanged -= OnViewModelPropertyChanged;
+
+        _boundVm = e.NewValue as HomeViewModel;
+        if (_boundVm is not null)
+            _boundVm.PropertyChanged += OnViewModelPropertyChanged;
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(HomeViewModel.IsPlatformsDialogOpen))
+            ScrollResetHelper.ResetScrollViewer(PlatformsDialogScrollViewer);
+    }
+
+    public void ResetAllScrolls()
+    {
+        ScrollResetHelper.ResetScrollViewer(MainScrollViewer);
+        ScrollResetHelper.ResetScrollViewer(PlatformsDialogScrollViewer);
+        ScrollResetHelper.ResetAllScrollViewers(this);
     }
 
     private void HomeView_OnSizeChanged(object sender, SizeChangedEventArgs e)

@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
@@ -22,6 +23,7 @@ public partial class ConverterView : UserControl
         _positionTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
         _positionTimer.Tick += PositionTimer_OnTick;
         DataContextChanged += OnDataContextChanged;
+        IsVisibleChanged += (_, _) => ResetAllScrolls();
         Unloaded += (_, _) => ReleaseMediaElement();
     }
 
@@ -31,6 +33,7 @@ public partial class ConverterView : UserControl
         {
             _boundVm.PreviewSourceChanged -= OnPreviewSourceChanged;
             _boundVm.ReleasePreviewMediaRequested -= OnReleasePreviewMediaRequested;
+            _boundVm.PropertyChanged -= OnViewModelPropertyChanged;
         }
 
         _boundVm = e.NewValue as ConverterViewModel;
@@ -38,7 +41,20 @@ public partial class ConverterView : UserControl
         {
             _boundVm.PreviewSourceChanged += OnPreviewSourceChanged;
             _boundVm.ReleasePreviewMediaRequested += OnReleasePreviewMediaRequested;
+            _boundVm.PropertyChanged += OnViewModelPropertyChanged;
         }
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(ConverterViewModel.SelectedConverterCategory))
+            ResetAllScrolls();
+    }
+
+    public void ResetAllScrolls()
+    {
+        ScrollResetHelper.ResetScrollViewer(MainScrollViewer);
+        ScrollResetHelper.ResetAllScrollViewers(this);
     }
 
     private void OnPreviewSourceChanged(object? sender, string? filePath)

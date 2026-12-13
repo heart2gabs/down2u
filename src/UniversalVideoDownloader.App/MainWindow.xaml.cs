@@ -122,6 +122,7 @@ public partial class MainWindow : Window
         _notifications = notifications;
 
         DataContext = viewModel;
+        _viewModel.PropertyChanged += OnMainViewModelPropertyChanged;
         RestoreWindowPlacement();
 
         Loaded += OnLoaded;
@@ -584,8 +585,28 @@ public partial class MainWindow : Window
 
     private void OnClosed(object? sender, EventArgs e)
     {
+        _viewModel.PropertyChanged -= OnMainViewModelPropertyChanged;
         _hwndSource?.RemoveHook(WndProc);
         _hwndSource = null;
+    }
+
+    private void OnMainViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(MainViewModel.SelectedTabIndex))
+        {
+            Dispatcher.BeginInvoke(ResetAllTabScrollPositions);
+        }
+    }
+
+    private void ResetAllTabScrollPositions()
+    {
+        HomeViewControl?.ResetAllScrolls();
+        DownloadsViewControl?.ResetAllScrolls();
+        HistoryViewControl?.ResetAllScrolls();
+        ConverterViewControl?.ResetAllScrolls();
+        ToolsViewControl?.ResetAllScrolls();
+        AutomationsViewControl?.ResetAllScrolls();
+        SettingsViewControl?.ResetAllScrolls();
     }
 
     private void MainWindow_OnClosing(object? sender, CancelEventArgs e)

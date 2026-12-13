@@ -1101,6 +1101,73 @@ public sealed class V30UniversalMediaTests : IDisposable
         }
     }
 
+    [Fact]
+    public void AutomationsAndBookmarksViewModels_PreventDispatcherDeadlockAndFilterReentrancy()
+    {
+        var repoRoot = FindRepositoryRoot();
+        var vmDir = Path.Combine(repoRoot, "src", "UniversalVideoDownloader.App", "ViewModels");
+        var automationsVm = File.ReadAllText(Path.Combine(vmDir, "AutomationsViewModel.cs"));
+        var bookmarksVm = File.ReadAllText(Path.Combine(vmDir, "BookmarksViewModel.cs"));
+
+        // Never use synchronous Dispatcher.Invoke in async ViewModel refresh paths
+        Assert.DoesNotContain("Dispatcher.Invoke(", automationsVm, StringComparison.Ordinal);
+        Assert.DoesNotContain("Dispatcher.Invoke(", bookmarksVm, StringComparison.Ordinal);
+
+        // BookmarksViewModel must suppress TwoWay ComboBox SelectedItem reset reentrancy while mutating FolderTags
+        Assert.Contains("_suppressFilterRefresh", bookmarksVm, StringComparison.Ordinal);
+        Assert.Contains("if (_suppressFilterRefresh || string.IsNullOrWhiteSpace(value)) return;", bookmarksVm, StringComparison.Ordinal);
+        Assert.Contains("_refreshVersion", bookmarksVm, StringComparison.Ordinal);
+
+        // AutomationsViewModel must coalesce overlapping RefreshAllAsync calls without dropping trailing refreshes
+        Assert.Contains("_refreshGate", automationsVm, StringComparison.Ordinal);
+        Assert.Contains("_refreshPending", automationsVm, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void EveryTabAndSubTab_HasIsolatedScrollViewerAndResetsScrollToTopOnSwitch()
+    {
+        var repoRoot = FindRepositoryRoot();
+        var appDir = Path.Combine(repoRoot, "src", "UniversalVideoDownloader.App");
+        var viewsDir = Path.Combine(appDir, "Views");
+
+        // SettingsView: 5 independent ScrollViewers (General, Downloads, Components, Advanced, Capture)
+        var settingsXaml = File.ReadAllText(Path.Combine(viewsDir, "SettingsView.xaml"));
+        foreach (var name in new[] { "GeneralScrollViewer", "DownloadsScrollViewer", "ComponentsScrollViewer", "AdvancedScrollViewer", "CaptureScrollViewer" })
+            Assert.Contains($"x:Name=\"{name}\"", settingsXaml, StringComparison.Ordinal);
+
+        // AutomationsView: 4 independent ScrollViewers (Pipelines, WatchFolders, Schedules, Bookmarks)
+        var automationsXaml = File.ReadAllText(Path.Combine(viewsDir, "AutomationsView.xaml"));
+        foreach (var name in new[] { "PipelinesScrollViewer", "WatchFoldersScrollViewer", "SchedulesScrollViewer", "BookmarksScrollViewer" })
+            Assert.Contains($"x:Name=\"{name}\"", automationsXaml, StringComparison.Ordinal);
+
+        // ToolsView: independent ScrollViewers for Catalog vs Active Tool detail
+        var toolsXaml = File.ReadAllText(Path.Combine(viewsDir, "ToolsView.xaml"));
+        Assert.Contains("x:Name=\"CatalogScrollViewer\"", toolsXaml, StringComparison.Ordinal);
+        Assert.Contains("x:Name=\"ActiveToolScrollViewer\"", toolsXaml, StringComparison.Ordinal);
+
+        // Every primary tab view resets its scroll containers on visibility/sub-tab changes
+        foreach (var viewCs in new[]
+        {
+            "HomeView.xaml.cs",
+            "DownloadsView.xaml.cs",
+            "HistoryView.xaml.cs",
+            "ConverterView.xaml.cs",
+            "ToolsView.xaml.cs",
+            "AutomationsView.xaml.cs",
+            "SettingsView.xaml.cs"
+        })
+        {
+            var code = File.ReadAllText(Path.Combine(viewsDir, viewCs));
+            Assert.Contains("ResetAllScrolls()", code, StringComparison.Ordinal);
+            Assert.Contains("IsVisibleChanged", code, StringComparison.Ordinal);
+        }
+
+        // MainWindow resets tab scrolls when switching primary sidebar tabs
+        var mainWindowCs = File.ReadAllText(Path.Combine(appDir, "MainWindow.xaml.cs"));
+        Assert.Contains("ResetAllTabScrollPositions", mainWindowCs, StringComparison.Ordinal);
+        Assert.Contains("nameof(MainViewModel.SelectedTabIndex)", mainWindowCs, StringComparison.Ordinal);
+    }
+
     // ==================== TEST STUBS ====================
 
     private sealed class FakeDownloadManager : IDownloadManager

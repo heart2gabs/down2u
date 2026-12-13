@@ -1,16 +1,43 @@
+using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using UniversalVideoDownloader.App.Services;
 using UniversalVideoDownloader.App.ViewModels;
 
 namespace UniversalVideoDownloader.App.Views;
 
 public partial class DownloadsView : UserControl
 {
+    private DownloadsViewModel? _boundVm;
+
     public DownloadsView()
     {
         InitializeComponent();
+        DataContextChanged += OnDataContextChanged;
+        IsVisibleChanged += (_, _) => ResetAllScrolls();
+    }
+
+    private void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (_boundVm is not null)
+            _boundVm.PropertyChanged -= OnViewModelPropertyChanged;
+
+        _boundVm = e.NewValue as DownloadsViewModel;
+        if (_boundVm is not null)
+            _boundVm.PropertyChanged += OnViewModelPropertyChanged;
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(DownloadsViewModel.ActiveFilter))
+            ResetAllScrolls();
+    }
+
+    public void ResetAllScrolls()
+    {
+        ScrollResetHelper.ResetAllScrollViewers(this);
     }
 
     public void FocusSearch()

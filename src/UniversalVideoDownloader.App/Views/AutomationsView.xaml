@@ -4,8 +4,14 @@
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              mc:Ignorable="d">
-    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="36,24,36,32">
-        <StackPanel MaxWidth="920" HorizontalAlignment="Stretch">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Pinned Header & Segmented Subsections -->
+        <StackPanel Grid.Row="0" MaxWidth="920" HorizontalAlignment="Stretch" Margin="36,24,36,0">
             <!-- Header -->
             <TextBlock Text="{DynamicResource Automations_Title}" Style="{StaticResource PageTitleText}" />
             <TextBlock Text="{DynamicResource Automations_Subtitle}" Style="{StaticResource SecondaryText}"
@@ -33,9 +39,14 @@
                                  Content="{DynamicResource Automations_TabBookmarks}" />
                 </WrapPanel>
             </Border>
+        </StackPanel>
 
-            <!-- ==================== SECTION 1: PIPELINES (FLUXOS) ==================== -->
-            <StackPanel Visibility="{Binding IsPipelinesSection, Converter={StaticResource BoolToVis}}">
+        <!-- ==================== SECTION 1: PIPELINES (FLUXOS) ==================== -->
+        <ScrollViewer x:Name="PipelinesScrollViewer" Grid.Row="1"
+                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                      Padding="36,0,36,32"
+                      Visibility="{Binding IsPipelinesSection, Converter={StaticResource BoolToVis}}">
+            <StackPanel MaxWidth="920" HorizontalAlignment="Stretch">
                 <!-- Quick 1-Click Pipeline Runner -->
                 <Border Style="{StaticResource SurfacePanel}" Padding="18,16" Margin="0,0,0,14">
                     <StackPanel>
@@ -263,9 +274,14 @@
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
             </StackPanel>
+        </ScrollViewer>
 
-            <!-- ==================== SECTION 2: WATCH FOLDERS ==================== -->
-            <StackPanel Visibility="{Binding IsWatchFoldersSection, Converter={StaticResource BoolToVis}}">
+        <!-- ==================== SECTION 2: WATCH FOLDERS ==================== -->
+        <ScrollViewer x:Name="WatchFoldersScrollViewer" Grid.Row="1"
+                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                      Padding="36,0,36,32"
+                      Visibility="{Binding IsWatchFoldersSection, Converter={StaticResource BoolToVis}}">
+            <StackPanel MaxWidth="920" HorizontalAlignment="Stretch">
                 <Border Style="{StaticResource SurfacePanel}" Padding="18,16" Margin="0,0,0,14">
                     <StackPanel>
                         <TextBlock Text="{DynamicResource WatchFolder_AddTitle}" Style="{StaticResource SectionHeadingText}" />
@@ -347,9 +363,14 @@
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
             </StackPanel>
+        </ScrollViewer>
 
-            <!-- ==================== SECTION 3: SCHEDULES (AGENDAMENTOS) ==================== -->
-            <StackPanel Visibility="{Binding IsSchedulesSection, Converter={StaticResource BoolToVis}}">
+        <!-- ==================== SECTION 3: SCHEDULES (AGENDAMENTOS) ==================== -->
+        <ScrollViewer x:Name="SchedulesScrollViewer" Grid.Row="1"
+                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                      Padding="36,0,36,32"
+                      Visibility="{Binding IsSchedulesSection, Converter={StaticResource BoolToVis}}">
+            <StackPanel MaxWidth="920" HorizontalAlignment="Stretch">
                 <Border Style="{StaticResource SurfacePanel}" Padding="18,16" Margin="0,0,0,14">
                     <StackPanel>
                         <TextBlock Text="{DynamicResource Schedule_AddTitle}" Style="{StaticResource SectionHeadingText}" />
@@ -464,9 +485,14 @@
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
             </StackPanel>
+        </ScrollViewer>
 
-            <!-- ==================== SECTION 4: BOOKMARKS (FAVORITOS) ==================== -->
-            <StackPanel DataContext="{Binding Bookmarks}" Visibility="{Binding DataContext.IsBookmarksSection, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource BoolToVis}}">
+        <!-- ==================== SECTION 4: BOOKMARKS (FAVORITOS) ==================== -->
+        <ScrollViewer x:Name="BookmarksScrollViewer" Grid.Row="1"
+                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                      Padding="36,0,36,32"
+                      Visibility="{Binding IsBookmarksSection, Converter={StaticResource BoolToVis}}">
+            <StackPanel DataContext="{Binding Bookmarks}" MaxWidth="920" HorizontalAlignment="Stretch">
                 <!-- Add Bookmark Card -->
                 <Border Style="{StaticResource SurfacePanel}" Padding="18,16" Margin="0,0,0,14">
                     <StackPanel>
@@ -570,6 +596,6 @@
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
             </StackPanel>
-        </StackPanel>
-    </ScrollViewer>
+        </ScrollViewer>
+    </Grid>
 </UserControl>

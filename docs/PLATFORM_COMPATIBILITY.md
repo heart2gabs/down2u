@@ -2,7 +2,7 @@
 
 > **Princípio de Transparência e Legalidade**: Este software trabalha exclusivamente com **conteúdos públicos ou autorizados**, respeitando direitos autorais, termos de acesso e controles das plataformas. **Não** contorna DRM (Widevine/PlayReady/FairPlay), paywalls, CAPTCHAs ou conteúdos privados.
 
-- **Versão corrente do aplicativo:** `down2u v3.0.0` (referenciada em `Directory.Build.props`).
+- **Versão corrente do aplicativo:** `down2u v3.0.1` (referenciada em `Directory.Build.props`).
 - **Última verificação ao vivo das plataformas:** **13/12/2026** (aferição inicial em `v2.3.0` com `yt-dlp 2026.12.06`, revalidação em `v2.5.0` e consolidação em `v3.0.0` com `yt-dlp 2026.12.12`, `FFmpeg` GPL win64/winarm64, `gallery-dl 1.32.22`, `DirectImageExtractor`, `RssPodcastExtractor`, `MediaRequestContext` via `CompanionBridgeServer` v3 e extratores públicos dedicados).
 - **Revisão de aliases e registro (`PlatformRegistry`):** **13/12/2026** (todos os domínios e atalhos documentados abaixo — incluindo `snd.sc` para SoundCloud e `*.wixmp.com` para DeviantArt — possuem mapeamento verificado por teste de contrato em `PlatformRegistry.Detect`).
 
