@@ -68,6 +68,10 @@
                                          IsChecked="{Binding IsFilterAi, Mode=OneWay}"
                                          Command="{Binding SelectCategoryFilterCommand}" CommandParameter="ai"
                                          Content="{DynamicResource Tools_FilterAi}" />
+                            <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="ToolsCat" Padding="11,5" Margin="3,0,0,0"
+                                         IsChecked="{Binding IsFilterCapture, Mode=OneWay}"
+                                         Command="{Binding SelectCategoryFilterCommand}" CommandParameter="capture"
+                                         Content="{DynamicResource Tools_CategoryCapture}" />
                         </StackPanel>
                     </Border>
                 </WrapPanel>
@@ -1549,6 +1553,106 @@
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
+                </StackPanel>
+                <!-- ==================== TOOL v2.5: BEAUTIFUL SCREENSHOT STUDIO ==================== -->
+                <StackPanel DataContext="{Binding BeautifulScreenshot}"
+                            Visibility="{Binding DataContext.IsBeautifulScreenshotActive, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource BoolToVis}}">
+                    <Border Style="{StaticResource SurfacePanel}" Padding="18,16" Margin="0,0,0,12">
+                        <StackPanel>
+                            <WrapPanel Margin="0,0,0,12" VerticalAlignment="Center">
+                                <Button Style="{StaticResource SecondaryButton}" Margin="0,0,10,6"
+                                        Command="{Binding PickImageCommand}" Content="{DynamicResource Capture_BeautifulPickImage}" />
+                                <TextBlock Text="{Binding InputImageName}" Style="{StaticResource SecondaryText}"
+                                           VerticalAlignment="Center" Margin="0,0,10,6"
+                                           Visibility="{Binding HasImage, Converter={StaticResource BoolToVis}}" />
+                            </WrapPanel>
+
+                            <!-- Preset Selector & Custom Preset Management -->
+                            <WrapPanel Margin="0,0,0,12" VerticalAlignment="Center">
+                                <StackPanel Margin="0,0,12,6">
+                                    <TextBlock Text="{DynamicResource Capture_BeautifulPresetLabel}" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                                    <ComboBox Width="210" ItemsSource="{Binding Presets}" SelectedItem="{Binding SelectedPreset}" DisplayMemberPath="Name" />
+                                </StackPanel>
+                                <StackPanel Margin="0,0,12,6">
+                                    <TextBlock Text="{DynamicResource Capture_BeautifulRatioLabel}" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                                    <ComboBox Width="116" ItemsSource="{Binding AspectRatios}" SelectedItem="{Binding AspectRatio}">
+                                        <ComboBox.ItemTemplate>
+                                            <DataTemplate><TextBlock Text="{Binding Converter={StaticResource EnumLabel}}" /></DataTemplate>
+                                        </ComboBox.ItemTemplate>
+                                    </ComboBox>
+                                </StackPanel>
+                                <StackPanel Margin="0,0,12,6">
+                                    <TextBlock Text="{DynamicResource Capture_FormatLabel}" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                                    <ComboBox Width="96" ItemsSource="{Binding OutputFormats}" SelectedItem="{Binding OutputFormat}">
+                                        <ComboBox.ItemTemplate>
+                                            <DataTemplate><TextBlock Text="{Binding Converter={StaticResource EnumLabel}}" /></DataTemplate>
+                                        </ComboBox.ItemTemplate>
+                                    </ComboBox>
+                                </StackPanel>
+                                <CheckBox IsChecked="{Binding UseGradient}" VerticalAlignment="Bottom" Margin="0,0,12,12"
+                                          Content="{DynamicResource Capture_BeautifulUseGradient}" />
+                            </WrapPanel>
+
+                            <!-- Fine Styling Controls -->
+                            <WrapPanel Margin="0,0,0,12" VerticalAlignment="Center">
+                                <StackPanel Margin="0,0,12,6" Width="112">
+                                    <TextBlock Text="{DynamicResource Capture_BeautifulColor1}" Style="{StaticResource CaptionText}" Margin="0,0,0,3" />
+                                    <TextBox Text="{Binding StartColorHex, UpdateSourceTrigger=PropertyChanged}" />
+                                </StackPanel>
+                                <StackPanel Margin="0,0,12,6" Width="112" Visibility="{Binding UseGradient, Converter={StaticResource BoolToVis}}">
+                                    <TextBlock Text="{DynamicResource Capture_BeautifulColor2}" Style="{StaticResource CaptionText}" Margin="0,0,0,3" />
+                                    <TextBox Text="{Binding EndColorHex, UpdateSourceTrigger=PropertyChanged}" />
+                                </StackPanel>
+                                <StackPanel Margin="0,0,14,6" Width="120">
+                                    <TextBlock Text="{DynamicResource Capture_BeautifulPadding}" Style="{StaticResource CaptionText}" Margin="0,0,0,3" />
+                                    <Slider Minimum="0" Maximum="180" Value="{Binding PaddingX}" />
+                                </StackPanel>
+                                <StackPanel Margin="0,0,14,6" Width="120">
+                                    <TextBlock Text="{DynamicResource Capture_BeautifulCorners}" Style="{StaticResource CaptionText}" Margin="0,0,0,3" />
+                                    <Slider Minimum="0" Maximum="40" Value="{Binding CornerRadius}" />
+                                </StackPanel>
+                                <StackPanel Margin="0,0,0,6" Width="120">
+                                    <TextBlock Text="{DynamicResource Capture_BeautifulShadow}" Style="{StaticResource CaptionText}" Margin="0,0,0,3" />
+                                    <Slider Minimum="0" Maximum="60" Value="{Binding ShadowBlur}" />
+                                </StackPanel>
+                            </WrapPanel>
+
+                            <!-- Save / Delete Custom Preset -->
+                            <WrapPanel Margin="0,0,0,12" VerticalAlignment="Center">
+                                <TextBox Width="200" Margin="0,0,8,6" Text="{Binding NewPresetName, UpdateSourceTrigger=PropertyChanged}"
+                                         Tag="{DynamicResource Capture_PresetNamePlaceholder}" />
+                                <Button Style="{StaticResource SecondaryButton}" Margin="0,0,8,6" Padding="10,5" MinHeight="32"
+                                        Command="{Binding SaveCustomPresetCommand}" Content="{DynamicResource Capture_SavePresetBtn}" />
+                                <Button Style="{StaticResource GhostButton}" Margin="0,0,0,6" Padding="10,5" MinHeight="32"
+                                        Visibility="{Binding CanDeleteSelectedPreset, Converter={StaticResource BoolToVis}}"
+                                        Command="{Binding DeleteCustomPresetCommand}" Content="{DynamicResource Action_Delete}" />
+                            </WrapPanel>
+
+                            <!-- Actions -->
+                            <WrapPanel VerticalAlignment="Center">
+                                <Button Style="{StaticResource PrimaryButton}" Margin="0,0,8,6"
+                                        IsEnabled="{Binding HasImage}" Command="{Binding CopyBeautifiedCommand}"
+                                        Content="{DynamicResource Capture_ActionCopy}" />
+                                <Button Style="{StaticResource SecondaryButton}" Margin="0,0,8,6"
+                                        IsEnabled="{Binding HasImage}" Command="{Binding SaveBeautifiedCommand}"
+                                        Content="{DynamicResource Capture_ActionSave}" />
+                                <Button Style="{StaticResource GhostButton}" Margin="0,0,0,6"
+                                        Visibility="{Binding HasOutput, Converter={StaticResource BoolToVis}}"
+                                        Command="{Binding OpenOutputFolderCommand}" Content="{DynamicResource Action_OpenFolder}" />
+                            </WrapPanel>
+
+                            <TextBlock Text="{Binding StatusMessage}" Style="{StaticResource CaptionText}" Margin="0,4,0,0"
+                                       Foreground="{DynamicResource SuccessBrush}"
+                                       Visibility="{Binding StatusMessage, Converter={StaticResource StringToVis}}" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Live Preview Card -->
+                    <Border Style="{StaticResource SurfacePanel}" Padding="16" MinHeight="260"
+                            Visibility="{Binding HasImage, Converter={StaticResource BoolToVis}}">
+                        <Image Source="{Binding PreviewBitmap}" MaxHeight="440" Stretch="Uniform"
+                               RenderOptions.BitmapScalingMode="HighQuality" />
+                    </Border>
                 </StackPanel>
             </StackPanel>
         </StackPanel>

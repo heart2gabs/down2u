@@ -33,6 +33,7 @@ public sealed class ToolCatalogItemViewModel
         "video" => LocalizationService.Instance["Category_Video"],
         "audio" => LocalizationService.Instance["Category_Audio"],
         "image" => LocalizationService.Instance["Category_Image"],
+        "capture" => LocalizationService.Instance["Tools_CategoryCapture"],
         _ => LocalizationService.Instance["Tools_CategoryOrg"]
     };
 }
@@ -58,6 +59,7 @@ public sealed partial class ToolsViewModel : ObservableObject
     private CancellationTokenSource? _toolCts;
 
     public event EventHandler<(MediaCategory Category, LocalConversionPreset? Preset, ImageConversionOperation? ImageOp)>? RouteToConverterRequested;
+    public event EventHandler<string>? CaptureActionRequested;
     public event EventHandler<(IReadOnlyList<string> Paths, int StartIndex)>? OpenMediaViewerRequested;
     public event EventHandler<(string Message, bool IsError)>? TransientNoticeRequested;
 
@@ -69,6 +71,7 @@ public sealed partial class ToolsViewModel : ObservableObject
     public AiOcrViewModel AiOcr { get; }
     public AiUpscaleViewModel AiUpscale { get; }
     public AiAudioEnhanceViewModel AiAudioEnhance { get; }
+    public BeautifulScreenshotViewModel BeautifulScreenshot { get; }
 
     public ObservableCollection<ToolCatalogItemViewModel> FilteredCatalog { get; } = [];
 
@@ -121,6 +124,7 @@ public sealed partial class ToolsViewModel : ObservableObject
     public bool IsAiOcrActive => ActiveToolId == "ai_ocr";
     public bool IsAiUpscaleActive => ActiveToolId == "ai_upscale";
     public bool IsAiAudioEnhanceActive => ActiveToolId == "ai_audio_denoise";
+    public bool IsBeautifulScreenshotActive => ActiveToolId == "beautiful_screenshot";
 
     public bool IsFilterAll => SelectedCategoryFilter == "all";
     public bool IsFilterVideo => SelectedCategoryFilter == "video";
@@ -128,6 +132,7 @@ public sealed partial class ToolsViewModel : ObservableObject
     public bool IsFilterImage => SelectedCategoryFilter == "image";
     public bool IsFilterOrg => SelectedCategoryFilter == "organization";
     public bool IsFilterAi => SelectedCategoryFilter == "ai";
+    public bool IsFilterCapture => SelectedCategoryFilter == "capture";
     public bool IsCatalogEmpty => FilteredCatalog.Count == 0;
 
     public bool HasFrameVideo => !string.IsNullOrWhiteSpace(FrameVideoPath) && File.Exists(FrameVideoPath);
@@ -153,6 +158,7 @@ public sealed partial class ToolsViewModel : ObservableObject
         AiOcrViewModel aiOcr,
         AiUpscaleViewModel aiUpscale,
         AiAudioEnhanceViewModel aiAudioEnhance,
+        BeautifulScreenshotViewModel beautifulScreenshot,
         ISettingsService settingsService,
         ShellService shell)
     {
@@ -166,6 +172,7 @@ public sealed partial class ToolsViewModel : ObservableObject
         AiOcr = aiOcr;
         AiUpscale = aiUpscale;
         AiAudioEnhance = aiAudioEnhance;
+        BeautifulScreenshot = beautifulScreenshot;
         _settingsService = settingsService;
         _shell = shell;
 
@@ -180,6 +187,7 @@ public sealed partial class ToolsViewModel : ObservableObject
         AiUpscale.TransientNoticeRequested += (_, n) => TransientNoticeRequested?.Invoke(this, n);
         AiUpscale.OpenMediaViewerRequested += (_, args) => OpenMediaViewerRequested?.Invoke(this, args);
         AiAudioEnhance.TransientNoticeRequested += (_, n) => TransientNoticeRequested?.Invoke(this, n);
+        BeautifulScreenshot.TransientNoticeRequested += (_, n) => TransientNoticeRequested?.Invoke(this, n);
 
         SequenceImages.CollectionChanged += (_, _) =>
         {
@@ -201,6 +209,70 @@ public sealed partial class ToolsViewModel : ObservableObject
     {
         _allCatalogItems.Clear();
         _allCatalogItems.AddRange([
+            // v2.5 Native Screen Capture & Recording Tools
+            new ToolCatalogItemViewModel
+            {
+                Id = "cap_region",
+                CategoryKey = "capture",
+                Glyph = "\uE7EF",
+                TitleKey = "Tools_CapRegionTitle",
+                DescriptionKey = "Tools_CapRegionDesc",
+                SearchKeywords = "captura print screen screenshot regiao tela editar anotar blur"
+            },
+            new ToolCatalogItemViewModel
+            {
+                Id = "cap_record",
+                CategoryKey = "capture",
+                Glyph = "\uE7C8",
+                TitleKey = "Tools_CapRecordTitle",
+                DescriptionKey = "Tools_CapRecordDesc",
+                SearchKeywords = "gravar tela video gif screen recorder wasapi microfone audio 60fps"
+            },
+            new ToolCatalogItemViewModel
+            {
+                Id = "beautiful_screenshot",
+                CategoryKey = "capture",
+                Glyph = "\uE790",
+                TitleKey = "Tools_CapBeautifulTitle",
+                DescriptionKey = "Tools_CapBeautifulDesc",
+                SearchKeywords = "beautiful screenshot degrade fundo sombra cantos arredondados github readme social"
+            },
+            new ToolCatalogItemViewModel
+            {
+                Id = "cap_color",
+                CategoryKey = "capture",
+                Glyph = "\uEF3C",
+                TitleKey = "Tools_CapColorTitle",
+                DescriptionKey = "Tools_CapColorDesc",
+                SearchKeywords = "cor color picker conta-gotas hex rgb hsl lupa pixel"
+            },
+            new ToolCatalogItemViewModel
+            {
+                Id = "cap_ocr",
+                CategoryKey = "capture",
+                Glyph = "\uE8D2",
+                TitleKey = "Tools_CapOcrTitle",
+                DescriptionKey = "Tools_CapOcrDesc",
+                SearchKeywords = "ocr captura texto tela tesseract instantaneo copiar"
+            },
+            new ToolCatalogItemViewModel
+            {
+                Id = "cap_scroll",
+                CategoryKey = "capture",
+                Glyph = "\uE74A",
+                TitleKey = "Tools_CapScrollTitle",
+                DescriptionKey = "Tools_CapScrollDesc",
+                SearchKeywords = "captura longa rolagem scrolling pagina inteira stitch"
+            },
+            new ToolCatalogItemViewModel
+            {
+                Id = "cap_delay",
+                CategoryKey = "capture",
+                Glyph = "\uE916",
+                TitleKey = "Tools_CapDelayTitle",
+                DescriptionKey = "Tools_CapDelayDesc",
+                SearchKeywords = "captura atraso timer contagem regressiva 3s 5s 10s menu"
+            },
             new ToolCatalogItemViewModel
             {
                 Id = "ai_subtitles",
@@ -358,6 +430,7 @@ public sealed partial class ToolsViewModel : ObservableObject
         OnPropertyChanged(nameof(IsFilterImage));
         OnPropertyChanged(nameof(IsFilterOrg));
         OnPropertyChanged(nameof(IsFilterAi));
+        OnPropertyChanged(nameof(IsFilterCapture));
         RebuildFilteredCatalog();
     }
 
@@ -377,6 +450,7 @@ public sealed partial class ToolsViewModel : ObservableObject
         OnPropertyChanged(nameof(IsAiOcrActive));
         OnPropertyChanged(nameof(IsAiUpscaleActive));
         OnPropertyChanged(nameof(IsAiAudioEnhanceActive));
+        OnPropertyChanged(nameof(IsBeautifulScreenshotActive));
         OnPropertyChanged(nameof(ActiveToolTitle));
         OnPropertyChanged(nameof(ActiveToolSubtitle));
     }
@@ -440,6 +514,17 @@ public sealed partial class ToolsViewModel : ObservableObject
         {
             RouteToConverterRequested?.Invoke(this, (item.ConverterCategory, item.ConverterPreset, item.ConverterImageOp));
             return;
+        }
+
+        if (item.Id is "cap_region" or "cap_record" or "cap_color" or "cap_ocr" or "cap_scroll" or "cap_delay")
+        {
+            CaptureActionRequested?.Invoke(this, item.Id);
+            return;
+        }
+
+        if (item.Id == "beautiful_screenshot")
+        {
+            _ = BeautifulScreenshot.RefreshCustomPresetsAsync();
         }
 
         ActiveToolId = item.Id;
@@ -792,6 +877,12 @@ public sealed partial class ToolsViewModel : ObservableObject
         else if (IsBatchRenameActive)
         {
             await BatchRename.AddPathsAsync(paths);
+        }
+        else if (IsBeautifulScreenshotActive)
+        {
+            var img = paths.FirstOrDefault(LocalMediaConverterService.IsSupportedImageFile);
+            if (!string.IsNullOrWhiteSpace(img))
+                await BeautifulScreenshot.LoadImageAsync(img);
         }
         else if (IsDuplicateFinderActive)
         {

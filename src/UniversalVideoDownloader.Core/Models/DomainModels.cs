@@ -303,6 +303,9 @@ public sealed class HistoryEntry
     public MediaKind MediaKind { get; init; } = MediaKind.Video;
     public HistoryOperationType OperationType { get; init; } = HistoryOperationType.Download;
     public string? CollectionGroupId { get; init; }
+    public CaptureKind? CaptureKind { get; init; }
+    public bool IsFavorite { get; set; }
+    public string? OcrText { get; set; }
 }
 
 public sealed record ConversionAssessment(
@@ -926,5 +929,300 @@ public sealed record AudioEnhanceResult(
     string? OutputFilePath = null,
     long OutputSizeBytes = 0,
     string? MissingComponentId = null,
+    string? ErrorResourceKey = null,
+    string? TechnicalDetails = null);
+
+// ==================== v2.5 CAPTURE & SCREEN RECORDING MODELS ====================
+
+public sealed record CaptureRegion(int X, int Y, int Width, int Height)
+{
+    public int Right => X + Width;
+    public int Bottom => Y + Height;
+    public bool IsEmpty => Width <= 0 || Height <= 0;
+
+    public CaptureRegion Normalize()
+    {
+        var nx = Width < 0 ? X + Width : X;
+        var ny = Height < 0 ? Y + Height : Y;
+        return new CaptureRegion(nx, ny, Math.Abs(Width), Math.Abs(Height));
+    }
+
+    public CaptureRegion Intersect(CaptureRegion other)
+    {
+        var a = Normalize();
+        var b = other.Normalize();
+        var left = Math.Max(a.X, b.X);
+        var top = Math.Max(a.Y, b.Y);
+        var right = Math.Min(a.Right, b.Right);
+        var bottom = Math.Min(a.Bottom, b.Bottom);
+        return right > left && bottom > top
+            ? new CaptureRegion(left, top, right - left, bottom - top)
+            : new CaptureRegion(0, 0, 0, 0);
+    }
+
+    public CaptureRegion EnsureEvenDimensions()
+    {
+        var n = Normalize();
+        var w = Math.Max(2, n.Width & ~1);
+        var h = Math.Max(2, n.Height & ~1);
+        return new CaptureRegion(n.X, n.Y, w, h);
+    }
+}
+
+public sealed record MonitorInfo
+{
+    public string DeviceName { get; init; } = string.Empty;
+    public string FriendlyName { get; init; } = string.Empty;
+    public long Handle { get; init; }
+    public CaptureRegion PhysicalBounds { get; init; } = new(0, 0, 1920, 1080);
+    public CaptureRegion WorkArea { get; init; } = new(0, 0, 1920, 1040);
+    public double DpiX { get; init; } = 96.0;
+    public double DpiY { get; init; } = 96.0;
+    public double ScaleX => DpiX > 0 ? DpiX / 96.0 : 1.0;
+    public double ScaleY => DpiY > 0 ? DpiY / 96.0 : 1.0;
+    public int RefreshRateHz { get; init; } = 60;
+    public int OrientationDegrees { get; init; }
+    public bool IsPrimary { get; init; }
+}
+
+public sealed record WindowCaptureTarget
+{
+    public long Handle { get; init; }
+    public string Title { get; init; } = string.Empty;
+    public string ProcessName { get; init; } = string.Empty;
+    public int ProcessId { get; init; }
+    public CaptureRegion PhysicalBounds { get; init; } = new(0, 0, 0, 0);
+    public bool IsProtected { get; init; }
+}
+
+public sealed record SavedCaptureRegion
+{
+    public CaptureRegion Region { get; init; } = new(0, 0, 0, 0);
+    public string MonitorLayoutFingerprint { get; init; } = string.Empty;
+    public CaptureRegion VirtualDesktopBounds { get; init; } = new(0, 0, 0, 0);
+    public DateTime SavedAtUtc { get; init; } = DateTime.UtcNow;
+}
+
+public sealed class HotkeyBinding
+{
+    public HotkeyAction Action { get; set; }
+    public HotkeyModifiers Modifiers { get; set; } = HotkeyModifiers.None;
+    public int VirtualKey { get; set; }
+    public bool Enabled { get; set; } = true;
+
+    public HotkeyBinding Clone() => new()
+    {
+        Action = Action,
+        Modifiers = Modifiers,
+        VirtualKey = VirtualKey,
+        Enabled = Enabled
+    };
+}
+
+public sealed record HotkeyRegistrationStatus(
+    HotkeyAction Action,
+    HotkeyBinding Binding,
+    bool IsRegistered,
+    bool IsConflict,
+    string? ConflictMessageKey = null,
+    bool IsPrintScreenWindowsConflict = false);
+
+public sealed record AnnotationPoint(double X, double Y);
+
+public sealed class AnnotationItem
+{
+    public string Id { get; init; } = Guid.NewGuid().ToString("N");
+    public AnnotationToolType Tool { get; set; } = AnnotationToolType.Rectangle;
+    public double StartX { get; set; }
+    public double StartY { get; set; }
+    public double EndX { get; set; }
+    public double EndY { get; set; }
+    public List<AnnotationPoint> Points { get; set; } = [];
+    public string ColorHex { get; set; } = "#FF4D4F";
+    public double StrokeThickness { get; set; } = 3.0;
+    public double FontSize { get; set; } = 18.0;
+    public double Opacity { get; set; } = 1.0;
+    public string Text { get; set; } = string.Empty;
+    public int StepNumber { get; set; } = 1;
+    public int BlurRadius { get; set; } = 16;
+    public int PixelBlockSize { get; set; } = 14;
+
+    public bool IsRedactionTool => Tool is AnnotationToolType.Blur or AnnotationToolType.Pixelate or AnnotationToolType.Redact;
+
+    public AnnotationItem Clone() => new()
+    {
+        Id = Id,
+        Tool = Tool,
+        StartX = StartX,
+        StartY = StartY,
+        EndX = EndX,
+        EndY = EndY,
+        Points = Points.Select(p => new AnnotationPoint(p.X, p.Y)).ToList(),
+        ColorHex = ColorHex,
+        StrokeThickness = StrokeThickness,
+        FontSize = FontSize,
+        Opacity = Opacity,
+        Text = Text,
+        StepNumber = StepNumber,
+        BlurRadius = BlurRadius,
+        PixelBlockSize = PixelBlockSize
+    };
+}
+
+public sealed class CapturePreset
+{
+    public string Id { get; init; } = Guid.NewGuid().ToString("N");
+    public string Name { get; set; } = string.Empty;
+    public CapturePresetType PresetType { get; set; } = CapturePresetType.BeautifulScreenshot;
+    public string ConfigJson { get; set; } = "{}";
+    public bool IsBuiltIn { get; set; }
+    public DateTime CreatedAtUtc { get; init; } = DateTime.UtcNow;
+}
+
+public sealed record BeautifulScreenshotPreset
+{
+    public string Id { get; init; } = "github_readme";
+    public string Name { get; init; } = "GitHub / README";
+    public BeautifulBackgroundType BackgroundType { get; init; } = BeautifulBackgroundType.Gradient;
+    public string StartColorHex { get; init; } = "#1E293B";
+    public string EndColorHex { get; init; } = "#312E81";
+    public double GradientAngleDegrees { get; init; } = 135.0;
+    public int PaddingX { get; init; } = 64;
+    public int PaddingY { get; init; } = 56;
+    public int CornerRadius { get; init; } = 16;
+    public int ShadowBlur { get; init; } = 28;
+    public int ShadowOffsetY { get; init; } = 14;
+    public double ShadowOpacity { get; init; } = 0.42;
+    public BeautifulAspectRatio AspectRatio { get; init; } = BeautifulAspectRatio.Auto;
+    public bool AddSubtleBorder { get; init; } = true;
+    public string BorderColorHex { get; init; } = "#33FFFFFF";
+    public bool IsBuiltIn { get; init; } = true;
+}
+
+public sealed class CaptureImageBuffer
+{
+    public int Width { get; init; }
+    public int Height { get; init; }
+    public int Stride { get; init; }
+    public byte[] BgraPixels { get; init; } = [];
+    public CaptureRegion ScreenRegion { get; init; } = new(0, 0, 0, 0);
+    public string BackendUsed { get; init; } = "WGC";
+}
+
+public sealed record CaptureOperationResult(
+    bool Success,
+    CaptureImageBuffer? Image = null,
+    string? ErrorResourceKey = null,
+    string? TechnicalDetails = null,
+    bool IsProtectedContent = false);
+
+public sealed record CaptureExportRequest
+{
+    public CaptureOutputFormat Format { get; init; } = CaptureOutputFormat.Png;
+    public int Quality { get; init; } = 92;
+    public bool StripMetadata { get; init; } = true;
+    public CaptureRegion? CropRegion { get; init; }
+    public IReadOnlyList<AnnotationItem> Annotations { get; init; } = [];
+    public BeautifulScreenshotPreset? BeautifulPreset { get; init; }
+}
+
+public sealed record CaptureExportResult(
+    bool Success,
+    byte[] EncodedBytes,
+    int OutputWidth,
+    int OutputHeight,
+    string Extension,
+    string? OutputFilePath = null,
+    string? ErrorResourceKey = null,
+    string? TechnicalDetails = null);
+
+public sealed record ColorSample(
+    byte R,
+    byte G,
+    byte B,
+    string Hex,
+    string Rgb,
+    string Hsl);
+
+public sealed record AudioDeviceInfo(
+    string Id,
+    string Name,
+    bool IsCapture,
+    bool IsDefault);
+
+public sealed record ScreenRecordingRequest
+{
+    public CaptureMode Mode { get; init; } = CaptureMode.Region;
+    public CaptureRegion Region { get; init; } = new(0, 0, 1280, 720);
+    public long WindowHandle { get; init; }
+    public string? MonitorDeviceName { get; init; }
+    public string OutputDirectory { get; init; } = string.Empty;
+    public string FileNameTemplate { get; init; } = "Recording_{date}_{time}";
+    public RecordingOutputFormat Format { get; init; } = RecordingOutputFormat.Mp4;
+    public RecordingQualityPreset QualityPreset { get; init; } = RecordingQualityPreset.Balanced;
+    public VideoCodecPreference VideoCodec { get; init; } = VideoCodecPreference.H264;
+    public int Fps { get; init; } = 30;
+    public int MaxWidth { get; init; } = 0; // 0 = native capture width
+    public bool IncludeCursor { get; init; } = true;
+    public bool HighlightClicks { get; init; }
+    public bool SystemAudioEnabled { get; init; }
+    public string? SystemAudioDeviceId { get; init; }
+    public double SystemAudioVolume { get; init; } = 1.0;
+    public bool MicrophoneEnabled { get; init; }
+    public string? MicrophoneDeviceId { get; init; }
+    public double MicrophoneVolume { get; init; } = 1.0;
+    public HardwareAccelerationMode HardwareAcceleration { get; init; } = HardwareAccelerationMode.Auto;
+    public DuplicateFilePolicy DuplicatePolicy { get; init; } = DuplicateFilePolicy.AutoRename;
+    public long MinFreeDiskBytes { get; init; } = 250L * 1024 * 1024; // 250 MB safety floor
+}
+
+public sealed record ScreenRecordingTelemetry(
+    RecordingState State,
+    TimeSpan ActiveDuration,
+    long CapturedFrames,
+    long DroppedFrames,
+    long EstimatedFileSizeBytes,
+    long AvailableDiskBytes,
+    bool IsLowDiskWarning,
+    string? OutputFilePath = null);
+
+public sealed record ScreenRecordingResult(
+    bool Success,
+    string? OutputFilePath = null,
+    long FileSizeBytes = 0,
+    double DurationSeconds = 0,
+    int Width = 0,
+    int Height = 0,
+    int Fps = 30,
+    long CapturedFrames = 0,
+    long DroppedFrames = 0,
+    bool UsedHardwareEncoder = false,
+    bool UsedCpuFallback = false,
+    bool StoppedByLowDiskSpace = false,
+    bool WasCancelled = false,
+    string? ErrorResourceKey = null,
+    string? TechnicalDetails = null);
+
+public sealed record ScrollingCaptureRequest
+{
+    public CaptureRegion Region { get; init; } = new(0, 0, 800, 600);
+    public bool AutoScroll { get; init; } = true;
+    public int MaxFrames { get; init; } = 24;
+    public int MaxTotalHeightPx { get; init; } = 16384;
+    public int StepDelayMs { get; init; } = 280;
+    public int ScrollWheelNotches { get; init; } = 4;
+}
+
+public sealed record ScrollingCaptureProgress(
+    int CapturedFrames,
+    int CurrentStitchedHeight,
+    string Status);
+
+public sealed record ScrollingCaptureResult(
+    bool Success,
+    CaptureImageBuffer? Image = null,
+    int FramesStitched = 0,
+    bool ReachedMaxHeightLimit = false,
+    bool WasCancelled = false,
     string? ErrorResourceKey = null,
     string? TechnicalDetails = null);

@@ -25,19 +25,25 @@ public sealed class SettingsService : ISettingsService
         public DateTime ExportedAtUtc { get; set; } = DateTime.UtcNow;
         public AppSettings Settings { get; set; } = AppSettings.CreateDefault();
         public List<MediaProfile>? Profiles { get; set; }
+        public List<CapturePreset>? CapturePresets { get; set; }
     }
 
     private readonly AppPaths _paths;
     private readonly IProfileService? _profileService;
+    private readonly ICapturePresetRepository? _capturePresetRepo;
     private readonly SemaphoreSlim _ioLock = new(1, 1);
 
     public AppSettings Current { get; private set; } = AppSettings.CreateDefault();
     public event EventHandler<AppSettings>? SettingsChanged;
 
-    public SettingsService(AppPaths paths, IProfileService? profileService = null)
+    public SettingsService(
+        AppPaths paths,
+        IProfileService? profileService = null,
+        ICapturePresetRepository? capturePresetRepo = null)
     {
         _paths = paths;
         _profileService = profileService;
+        _capturePresetRepo = capturePresetRepo;
     }
 
     public async Task<AppSettings> LoadAsync(CancellationToken cancellationToken = default)
@@ -146,12 +152,19 @@ public sealed class SettingsService : ISettingsService
                     .ToList()
                 : new List<MediaProfile>();
 
+            var customCapturePresets = _capturePresetRepo is not null
+                ? (await _capturePresetRepo.GetAllAsync(presetType: null, cancellationToken).ConfigureAwait(false))
+                    .Where(p => !p.IsBuiltIn)
+                    .ToList()
+                : new List<CapturePreset>();
+
             var envelope = new SettingsBackupEnvelope
             {
                 SchemaVersion = CurrentBackupSchemaVersion,
                 ExportedAtUtc = DateTime.UtcNow,
                 Settings = snapshot,
-                Profiles = customProfiles
+                Profiles = customProfiles,
+                CapturePresets = customCapturePresets
             };
             json = JsonSerializer.Serialize(envelope, JsonOptions);
         }
@@ -177,13 +190,14 @@ public sealed class SettingsService : ISettingsService
         var json = await File.ReadAllTextAsync(sourcePath, cancellationToken).ConfigureAwait(false);
         AppSettings imported;
         List<MediaProfile>? importedProfiles = null;
+        List<CapturePreset>? importedCapturePresets = null;
 
         using (var doc = JsonDocument.Parse(json))
         {
             if (doc.RootElement.ValueKind != JsonValueKind.Object)
                 throw new InvalidDataException("Settings JSON root must be an object.");
 
-            // Support both v2.3+ versioned envelope ({ SchemaVersion, Settings, Profiles }) and v2.0.5 flat AppSettings JSON
+            // Support both v2.3+ versioned envelope ({ SchemaVersion, Settings, Profiles, CapturePresets }) and v2.0.5 flat AppSettings JSON
             if (doc.RootElement.TryGetProperty("Settings", out var settingsEl) &&
                 settingsEl.ValueKind == JsonValueKind.Object)
             {
@@ -194,6 +208,12 @@ public sealed class SettingsService : ISettingsService
                     profilesEl.ValueKind == JsonValueKind.Array)
                 {
                     importedProfiles = JsonSerializer.Deserialize<List<MediaProfile>>(profilesEl.GetRawText(), JsonOptions);
+                }
+
+                if (doc.RootElement.TryGetProperty("CapturePresets", out var capPresetsEl) &&
+                    capPresetsEl.ValueKind == JsonValueKind.Array)
+                {
+                    importedCapturePresets = JsonSerializer.Deserialize<List<CapturePreset>>(capPresetsEl.GetRawText(), JsonOptions);
                 }
             }
             else
@@ -209,6 +229,18 @@ public sealed class SettingsService : ISettingsService
         if (importedProfiles is { Count: > 0 } && _profileService is not null)
         {
             await _profileService.ImportProfilesAsync(importedProfiles, cancellationToken).ConfigureAwait(false);
+        }
+
+        if (importedCapturePresets is { Count: > 0 } && _capturePresetRepo is not null)
+        {
+            await _capturePresetRepo.InitializeAsync(cancellationToken).ConfigureAwait(false);
+            foreach (var preset in importedCapturePresets)
+            {
+                if (preset is null || string.IsNullOrWhiteSpace(preset.Name))
+                    continue;
+                preset.IsBuiltIn = false;
+                await _capturePresetRepo.UpsertAsync(preset, cancellationToken).ConfigureAwait(false);
+            }
         }
 
         return imported;
@@ -330,6 +362,33 @@ public sealed class SettingsService : ISettingsService
         // Match MainWindow MinWidth=740 for Snap 50/50 at 1080p@125% (P2-13)
         s.WindowWidth = Math.Clamp(s.WindowWidth, 740, 3840);
         s.WindowHeight = Math.Clamp(s.WindowHeight, 580, 2160);
+
+        NormalizeCaptureSettings(s);
+    }
+
+    private static void NormalizeCaptureSettings(AppSettings s)
+    {
+        s.Capture ??= CaptureSettings.CreateDefault();
+        var c = s.Capture;
+
+        if (string.IsNullOrWhiteSpace(c.CaptureOutputDirectory) || !IsValidDirectorySyntax(c.CaptureOutputDirectory))
+            c.CaptureOutputDirectory = AppSettings.GetDefaultCapturesFolder();
+
+        if (string.IsNullOrWhiteSpace(c.CaptureFileNameTemplate))
+            c.CaptureFileNameTemplate = "{type}_{date}_{time}";
+
+        c.CaptureImageQuality = Math.Clamp(c.CaptureImageQuality, 10, 100);
+        c.FloatingPreviewDurationSeconds = Math.Clamp(c.FloatingPreviewDurationSeconds, 2, 30);
+        c.CaptureHistoryRetentionDays = c.CaptureHistoryRetentionDays is 0 or 7 or 14 or 30 or 90 or 180 or 365
+            ? c.CaptureHistoryRetentionDays
+            : Math.Clamp(c.CaptureHistoryRetentionDays, 0, 3650);
+        c.DefaultDelaySeconds = c.DefaultDelaySeconds is 3 or 5 or 10 ? c.DefaultDelaySeconds : 3;
+        c.CaptureHotkeys = HotkeyParser.NormalizeBindings(c.CaptureHotkeys);
+
+        c.RecordingFps = c.RecordingFps is 15 or 30 or 60 or 120 ? c.RecordingFps : 30;
+        c.RecordingCountdownSeconds = c.RecordingCountdownSeconds is 0 or 3 or 5 ? c.RecordingCountdownSeconds : 3;
+        c.RecordingSystemAudioVolume = Math.Clamp(c.RecordingSystemAudioVolume, 0.0, 2.0);
+        c.RecordingMicrophoneVolume = Math.Clamp(c.RecordingMicrophoneVolume, 0.0, 2.0);
     }
 
     private static bool IsValidHexColor(string value)

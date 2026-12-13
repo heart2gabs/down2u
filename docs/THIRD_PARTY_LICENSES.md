@@ -54,7 +54,14 @@ Nenhum dos binários nativos ou pesos de IA abaixo é empacotado no instalador b
 
 > **Nota do Spike Técnico (`Demucs`):** A separação de voz/instrumental (`Demucs`) foi avaliada e mantida fora da v2.4 (decisão *No-Go*) por exigir PyTorch/Python (~2 GB+) na distribuição oficial ou depender de exports comunitários não oficiais sem declaração clara de licença (`NOASSERTION`).
 
-## 4. Ferramenta de Empacotamento
+## 4. APIs Nativas do Windows (`v2.5` — 0 MB de Dependências Externas)
+
+O módulo opcional de **Captura de Tela & Gravação Nativa (`v2.5`)** não adiciona nenhuma biblioteca NuGet ou binário externo ao instalador:
+- **`Windows.Graphics.Capture` + Direct3D 11 + Win32 (`DWM`, `GDI`, `RegisterHotKey`, `SetWindowDisplayAffinity`)**: APIs embutidas no Windows 10 2004+ e Windows 11 (`net10.0-windows10.0.19041.0`) para captura multi-monitor com DPI misto, conversão HDR → SDR e exclusão das janelas HUD do próprio down2u (`WDA_EXCLUDEFROMCAPTURE`).
+- **Windows Core Audio (`WASAPI` Loopback & Microfone)**: Interop COM nativo direto (`IMMDeviceEnumerator`, `IAudioClient`, `IAudioCaptureClient`) sem dependências de terceiros, ativado estritamente durante gravações ativas.
+- **Composição, Anotações, Ocultação Irreversível & Beautiful Screenshot**: Processamento raster local reutilizando `Magick.NET-Q8` já embutido desde a `v2.1` + `LocalOcrService` (`Tesseract 5.5` sob demanda da `v2.4`).
+
+## 5. Ferramenta de Empacotamento
 
 ### Inno Setup 6
 - **Fonte oficial**: https://jrsoftware.org/isinfo.php

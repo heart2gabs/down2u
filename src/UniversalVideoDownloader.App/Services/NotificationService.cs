@@ -130,6 +130,22 @@ public sealed class NotificationService : IDisposable
         _tray.ShowBalloonFallback(title, body, Forms.ToolTipIcon.Info);
     }
 
+    public void ShowCaptureNotification(string title, string message)
+    {
+        if (!_settings.Current.EnableNotifications) return;
+        try
+        {
+            new ToastContentBuilder()
+                .AddText(title)
+                .AddText(message)
+                .Show();
+        }
+        catch
+        {
+            _tray.ShowBalloonFallback(title, message, Forms.ToolTipIcon.Info);
+        }
+    }
+
     public void ShowDownloadFailed(string title, string reason)
     {
         if (!_settings.Current.EnableNotifications) return;

@@ -77,7 +77,10 @@ public sealed class SqliteHistoryRepository : IHistoryRepository
                 DownloadedAtUtc TEXT NOT NULL,
                 MediaKind TEXT NOT NULL DEFAULT 'Video',
                 OperationType TEXT NOT NULL DEFAULT 'Download',
-                CollectionGroupId TEXT
+                CollectionGroupId TEXT,
+                CaptureKind TEXT,
+                IsFavorite INTEGER NOT NULL DEFAULT 0,
+                OcrText TEXT
             );
             CREATE INDEX IF NOT EXISTS IX_DownloadHistory_Date ON DownloadHistory(DownloadedAtUtc DESC);
             CREATE INDEX IF NOT EXISTS IX_DownloadHistory_Platform ON DownloadHistory(PlatformId);
@@ -132,6 +135,27 @@ public sealed class SqliteHistoryRepository : IHistoryRepository
             await alter.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
 
+        if (!columns.Contains("CaptureKind"))
+        {
+            await using var alter = conn.CreateCommand();
+            alter.CommandText = "ALTER TABLE DownloadHistory ADD COLUMN CaptureKind TEXT;";
+            await alter.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        if (!columns.Contains("IsFavorite"))
+        {
+            await using var alter = conn.CreateCommand();
+            alter.CommandText = "ALTER TABLE DownloadHistory ADD COLUMN IsFavorite INTEGER NOT NULL DEFAULT 0;";
+            await alter.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        if (!columns.Contains("OcrText"))
+        {
+            await using var alter = conn.CreateCommand();
+            alter.CommandText = "ALTER TABLE DownloadHistory ADD COLUMN OcrText TEXT;";
+            await alter.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+
         if (migratedMediaKind)
         {
             await using var backfill = conn.CreateCommand();
@@ -158,6 +182,8 @@ public sealed class SqliteHistoryRepository : IHistoryRepository
             CREATE INDEX IF NOT EXISTS IX_DownloadHistory_MediaKind ON DownloadHistory(MediaKind);
             CREATE INDEX IF NOT EXISTS IX_DownloadHistory_OperationType ON DownloadHistory(OperationType);
             CREATE INDEX IF NOT EXISTS IX_DownloadHistory_CollectionGroup ON DownloadHistory(CollectionGroupId);
+            CREATE INDEX IF NOT EXISTS IX_DownloadHistory_CaptureKind ON DownloadHistory(CaptureKind);
+            CREATE INDEX IF NOT EXISTS IX_DownloadHistory_IsFavorite ON DownloadHistory(IsFavorite);
             """;
         await idxCmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
@@ -170,9 +196,9 @@ public sealed class SqliteHistoryRepository : IHistoryRepository
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = """
             INSERT OR REPLACE INTO DownloadHistory
-            (Id, Url, MediaId, NormalizedUrl, Title, Author, PlatformId, PlatformName, ThumbnailPath, FilePath, FileSizeBytes, Format, Resolution, DurationSeconds, DownloadedAtUtc, MediaKind, OperationType, CollectionGroupId)
+            (Id, Url, MediaId, NormalizedUrl, Title, Author, PlatformId, PlatformName, ThumbnailPath, FilePath, FileSizeBytes, Format, Resolution, DurationSeconds, DownloadedAtUtc, MediaKind, OperationType, CollectionGroupId, CaptureKind, IsFavorite, OcrText)
             VALUES
-            ($id, $url, $mediaId, $normUrl, $title, $author, $platformId, $platformName, $thumb, $filePath, $size, $format, $res, $dur, $date, $mediaKind, $opType, $groupId);
+            ($id, $url, $mediaId, $normUrl, $title, $author, $platformId, $platformName, $thumb, $filePath, $size, $format, $res, $dur, $date, $mediaKind, $opType, $groupId, $captureKind, $isFav, $ocrText);
             """;
         cmd.Parameters.AddWithValue("$id", entry.Id);
         cmd.Parameters.AddWithValue("$url", entry.Url);
@@ -192,6 +218,9 @@ public sealed class SqliteHistoryRepository : IHistoryRepository
         cmd.Parameters.AddWithValue("$mediaKind", entry.MediaKind.ToString());
         cmd.Parameters.AddWithValue("$opType", entry.OperationType.ToString());
         cmd.Parameters.AddWithValue("$groupId", (object?)entry.CollectionGroupId ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$captureKind", entry.CaptureKind.HasValue ? entry.CaptureKind.Value.ToString() : DBNull.Value);
+        cmd.Parameters.AddWithValue("$isFav", entry.IsFavorite ? 1 : 0);
+        cmd.Parameters.AddWithValue("$ocrText", string.IsNullOrWhiteSpace(entry.OcrText) ? DBNull.Value : entry.OcrText);
         await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
@@ -204,12 +233,27 @@ public sealed class SqliteHistoryRepository : IHistoryRepository
         CancellationToken cancellationToken = default) =>
         QueryFilteredAsync(search, platformId, format, mediaKind: null, operationType: null, sortBy, limit, cancellationToken);
 
-    public async Task<IReadOnlyList<HistoryEntry>> QueryFilteredAsync(
+    public Task<IReadOnlyList<HistoryEntry>> QueryFilteredAsync(
         string? search = null,
         string? platformId = null,
         string? format = null,
         MediaKind? mediaKind = null,
         HistoryOperationType? operationType = null,
+        string sortBy = "date_desc",
+        int limit = 500,
+        CancellationToken cancellationToken = default) =>
+        QueryCapturesFilteredAsync(
+            search, platformId, format, mediaKind, operationType,
+            captureKind: null, favoritesOnly: false, sortBy, limit, cancellationToken);
+
+    public async Task<IReadOnlyList<HistoryEntry>> QueryCapturesFilteredAsync(
+        string? search = null,
+        string? platformId = null,
+        string? format = null,
+        MediaKind? mediaKind = null,
+        HistoryOperationType? operationType = null,
+        CaptureKind? captureKind = null,
+        bool favoritesOnly = false,
         string sortBy = "date_desc",
         int limit = 500,
         CancellationToken cancellationToken = default)
@@ -221,7 +265,7 @@ public sealed class SqliteHistoryRepository : IHistoryRepository
         if (!string.IsNullOrWhiteSpace(search))
         {
             var escaped = EscapeLikePattern(search.Trim());
-            clauses.Add(@"(Title LIKE $search ESCAPE '\' OR Author LIKE $search ESCAPE '\' OR PlatformName LIKE $search ESCAPE '\' OR Url LIKE $search ESCAPE '\' OR FilePath LIKE $search ESCAPE '\')");
+            clauses.Add(@"(Title LIKE $search ESCAPE '\' OR Author LIKE $search ESCAPE '\' OR PlatformName LIKE $search ESCAPE '\' OR Url LIKE $search ESCAPE '\' OR FilePath LIKE $search ESCAPE '\' OR OcrText LIKE $search ESCAPE '\' OR DownloadedAtUtc LIKE $search ESCAPE '\')");
             cmd.Parameters.AddWithValue("$search", $"%{escaped}%");
         }
 
@@ -256,6 +300,24 @@ public sealed class SqliteHistoryRepository : IHistoryRepository
             cmd.Parameters.AddWithValue("$opType", operationType.Value.ToString());
         }
 
+        if (captureKind.HasValue)
+        {
+            if (captureKind.Value == CaptureKind.Screenshot)
+            {
+                clauses.Add("CaptureKind IN ('Screenshot', 'ScrollingScreenshot')");
+            }
+            else
+            {
+                clauses.Add("CaptureKind = $captureKind");
+                cmd.Parameters.AddWithValue("$captureKind", captureKind.Value.ToString());
+            }
+        }
+
+        if (favoritesOnly)
+        {
+            clauses.Add("IsFavorite = 1");
+        }
+
         var where = clauses.Count > 0 ? "WHERE " + string.Join(" AND ", clauses) : string.Empty;
         var orderBy = sortBy switch
         {
@@ -266,7 +328,7 @@ public sealed class SqliteHistoryRepository : IHistoryRepository
         };
 
         cmd.CommandText = $"""
-            SELECT Id, Url, MediaId, Title, Author, PlatformId, PlatformName, ThumbnailPath, FilePath, FileSizeBytes, Format, Resolution, DurationSeconds, DownloadedAtUtc, MediaKind, OperationType, CollectionGroupId
+            SELECT Id, Url, MediaId, Title, Author, PlatformId, PlatformName, ThumbnailPath, FilePath, FileSizeBytes, Format, Resolution, DurationSeconds, DownloadedAtUtc, MediaKind, OperationType, CollectionGroupId, CaptureKind, IsFavorite, OcrText
             FROM DownloadHistory
             {where}
             ORDER BY {orderBy}
@@ -282,6 +344,47 @@ public sealed class SqliteHistoryRepository : IHistoryRepository
         }
 
         return list;
+    }
+
+    public async Task SetFavoriteAsync(string id, bool isFavorite, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(id))
+            return;
+        await using var conn = await _factory.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "UPDATE DownloadHistory SET IsFavorite = $fav WHERE Id = $id;";
+        cmd.Parameters.AddWithValue("$fav", isFavorite ? 1 : 0);
+        cmd.Parameters.AddWithValue("$id", id);
+        await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task UpdateOcrTextAsync(string id, string? ocrText, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(id))
+            return;
+        await using var conn = await _factory.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "UPDATE DownloadHistory SET OcrText = $ocr WHERE Id = $id;";
+        cmd.Parameters.AddWithValue("$ocr", string.IsNullOrWhiteSpace(ocrText) ? DBNull.Value : ocrText);
+        cmd.Parameters.AddWithValue("$id", id);
+        await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<int> DeleteCapturesOlderThanAsync(
+        DateTime cutoffUtc,
+        bool preserveFavorites = true,
+        CancellationToken cancellationToken = default)
+    {
+        await using var conn = await _factory.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        var favGuard = preserveFavorites ? " AND IsFavorite = 0" : string.Empty;
+        cmd.CommandText = $"""
+            DELETE FROM DownloadHistory
+            WHERE OperationType = 'Capture'
+              AND DownloadedAtUtc < $cutoff{favGuard};
+            """;
+        cmd.Parameters.AddWithValue("$cutoff", cutoffUtc.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
+        return await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<HistoryEntry?> FindDuplicateAsync(
@@ -365,7 +468,7 @@ public sealed class SqliteHistoryRepository : IHistoryRepository
                 return null;
 
             cmd.CommandText = $"""
-                SELECT Id, Url, MediaId, Title, Author, PlatformId, PlatformName, ThumbnailPath, FilePath, FileSizeBytes, Format, Resolution, DurationSeconds, DownloadedAtUtc, MediaKind, OperationType, CollectionGroupId
+                SELECT Id, Url, MediaId, Title, Author, PlatformId, PlatformName, ThumbnailPath, FilePath, FileSizeBytes, Format, Resolution, DurationSeconds, DownloadedAtUtc, MediaKind, OperationType, CollectionGroupId, CaptureKind, IsFavorite, OcrText
                 FROM DownloadHistory
                 WHERE ({string.Join(" OR ", predicates)})
                   AND OperationType = 'Download'
@@ -384,7 +487,7 @@ public sealed class SqliteHistoryRepository : IHistoryRepository
         {
             await using var legacyCmd = conn.CreateCommand();
             legacyCmd.CommandText = """
-                SELECT Id, Url, MediaId, Title, Author, PlatformId, PlatformName, ThumbnailPath, FilePath, FileSizeBytes, Format, Resolution, DurationSeconds, DownloadedAtUtc, MediaKind, OperationType, CollectionGroupId
+                SELECT Id, Url, MediaId, Title, Author, PlatformId, PlatformName, ThumbnailPath, FilePath, FileSizeBytes, Format, Resolution, DurationSeconds, DownloadedAtUtc, MediaKind, OperationType, CollectionGroupId, CaptureKind, IsFavorite, OcrText
                 FROM DownloadHistory
                 WHERE MediaId IS NULL AND OperationType = 'Download' AND Url LIKE $likePattern ESCAPE '\' AND Resolution NOT IN ('Thumbnail', 'Subtitles')
                 ORDER BY DownloadedAtUtc DESC
@@ -422,6 +525,13 @@ public sealed class SqliteHistoryRepository : IHistoryRepository
             ? ot
             : HistoryOperationType.Download;
 
+        var captureKind = reader.FieldCount > 17 && !reader.IsDBNull(17) &&
+                          Enum.TryParse<CaptureKind>(reader.GetString(17), ignoreCase: true, out var ck)
+            ? ck
+            : (CaptureKind?)null;
+        var isFavorite = reader.FieldCount > 18 && !reader.IsDBNull(18) && reader.GetInt32(18) == 1;
+        var ocrText = reader.FieldCount > 19 && !reader.IsDBNull(19) ? reader.GetString(19) : null;
+
         return new HistoryEntry
         {
             Id = reader.GetString(0),
@@ -442,7 +552,10 @@ public sealed class SqliteHistoryRepository : IHistoryRepository
                 : DateTime.UtcNow,
             MediaKind = mediaKind,
             OperationType = opType,
-            CollectionGroupId = reader.IsDBNull(16) ? null : reader.GetString(16)
+            CollectionGroupId = reader.IsDBNull(16) ? null : reader.GetString(16),
+            CaptureKind = captureKind,
+            IsFavorite = isFavorite,
+            OcrText = ocrText
         };
     }
 
@@ -1302,6 +1415,141 @@ public sealed class SqliteOptionalComponentRepository : IOptionalComponentReposi
             Sha256 = reader.GetString(4),
             License = reader.GetString(5),
             InstalledAtUtc = dt
+        };
+    }
+}
+
+public sealed class SqliteCapturePresetRepository : ICapturePresetRepository
+{
+    private readonly SqliteConnectionFactory _factory;
+
+    public SqliteCapturePresetRepository(SqliteConnectionFactory factory)
+    {
+        _factory = factory;
+    }
+
+    public async Task InitializeAsync(CancellationToken cancellationToken = default)
+    {
+        await using var conn = await _factory.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            CREATE TABLE IF NOT EXISTS CapturePresets (
+                Id TEXT PRIMARY KEY,
+                Name TEXT NOT NULL,
+                PresetType TEXT NOT NULL,
+                ConfigJson TEXT NOT NULL DEFAULT '{}',
+                IsBuiltIn INTEGER NOT NULL DEFAULT 0,
+                CreatedAtUtc TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS IX_CapturePresets_Type ON CapturePresets(PresetType);
+            """;
+        await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<IReadOnlyList<CapturePreset>> GetAllAsync(
+        CapturePresetType? presetType = null,
+        CancellationToken cancellationToken = default)
+    {
+        await using var conn = await _factory.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        if (presetType.HasValue)
+        {
+            cmd.CommandText = """
+                SELECT Id, Name, PresetType, ConfigJson, IsBuiltIn, CreatedAtUtc
+                FROM CapturePresets
+                WHERE PresetType = $type
+                ORDER BY IsBuiltIn DESC, Name COLLATE NOCASE ASC;
+                """;
+            cmd.Parameters.AddWithValue("$type", presetType.Value.ToString());
+        }
+        else
+        {
+            cmd.CommandText = """
+                SELECT Id, Name, PresetType, ConfigJson, IsBuiltIn, CreatedAtUtc
+                FROM CapturePresets
+                ORDER BY PresetType ASC, IsBuiltIn DESC, Name COLLATE NOCASE ASC;
+                """;
+        }
+
+        var list = new List<CapturePreset>();
+        await using var reader = await cmd.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            list.Add(ReadPreset(reader));
+        }
+        return list;
+    }
+
+    public async Task<CapturePreset?> GetByIdAsync(string id, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(id))
+            return null;
+
+        await using var conn = await _factory.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT Id, Name, PresetType, ConfigJson, IsBuiltIn, CreatedAtUtc
+            FROM CapturePresets
+            WHERE Id = $id
+            LIMIT 1;
+            """;
+        cmd.Parameters.AddWithValue("$id", id.Trim());
+
+        await using var reader = await cmd.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        return await reader.ReadAsync(cancellationToken).ConfigureAwait(false)
+            ? ReadPreset(reader)
+            : null;
+    }
+
+    public async Task UpsertAsync(CapturePreset preset, CancellationToken cancellationToken = default)
+    {
+        await using var conn = await _factory.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO CapturePresets (Id, Name, PresetType, ConfigJson, IsBuiltIn, CreatedAtUtc)
+            VALUES ($id, $name, $type, $json, $builtIn, $created)
+            ON CONFLICT(Id) DO UPDATE SET
+                Name = excluded.Name,
+                PresetType = excluded.PresetType,
+                ConfigJson = excluded.ConfigJson,
+                IsBuiltIn = excluded.IsBuiltIn;
+            """;
+        cmd.Parameters.AddWithValue("$id", string.IsNullOrWhiteSpace(preset.Id) ? Guid.NewGuid().ToString("N") : preset.Id.Trim());
+        cmd.Parameters.AddWithValue("$name", string.IsNullOrWhiteSpace(preset.Name) ? "Preset" : preset.Name.Trim());
+        cmd.Parameters.AddWithValue("$type", preset.PresetType.ToString());
+        cmd.Parameters.AddWithValue("$json", string.IsNullOrWhiteSpace(preset.ConfigJson) ? "{}" : preset.ConfigJson);
+        cmd.Parameters.AddWithValue("$builtIn", preset.IsBuiltIn ? 1 : 0);
+        cmd.Parameters.AddWithValue("$created", preset.CreatedAtUtc.ToString("O", CultureInfo.InvariantCulture));
+        await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task DeleteAsync(string id, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(id))
+            return;
+
+        await using var conn = await _factory.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "DELETE FROM CapturePresets WHERE Id = $id AND IsBuiltIn = 0;";
+        cmd.Parameters.AddWithValue("$id", id.Trim());
+        await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private static CapturePreset ReadPreset(SqliteDataReader reader)
+    {
+        _ = Enum.TryParse<CapturePresetType>(reader.GetString(2), ignoreCase: true, out var presetType);
+        var created = DateTime.TryParse(reader.GetString(5), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var dt)
+            ? dt
+            : DateTime.UtcNow;
+
+        return new CapturePreset
+        {
+            Id = reader.GetString(0),
+            Name = reader.GetString(1),
+            PresetType = presetType,
+            ConfigJson = reader.GetString(3),
+            IsBuiltIn = reader.GetInt32(4) == 1,
+            CreatedAtUtc = created
         };
     }
 }

@@ -920,4 +920,209 @@
     <sys:String x:Key="AiAudio_StopPreview">Stop preview</sys:String>
     <sys:String x:Key="AiAudio_DoneNotice">Cleaned audio saved: {0}.</sys:String>
     <sys:String x:Key="AiAudio_Failed">Failed to run noise reduction with DeepFilterNet3.</sys:String>
+
+    <!-- ==================== v2.5 NATIVE SCREEN CAPTURE & RECORDING ==================== -->
+    <sys:String x:Key="Action_Confirm">Confirm</sys:String>
+    <sys:String x:Key="Settings_TabCapture">Capture</sys:String>
+    <sys:String x:Key="Tools_CategoryCapture">Capture</sys:String>
+
+    <!-- Tray — Capture -->
+    <sys:String x:Key="Tray_CaptureRegion">Capture region</sys:String>
+    <sys:String x:Key="Tray_CaptureFullscreen">Capture fullscreen</sys:String>
+    <sys:String x:Key="Tray_CaptureWindow">Capture active window</sys:String>
+    <sys:String x:Key="Tray_CaptureDelay">Delayed capture</sys:String>
+    <sys:String x:Key="Tray_CaptureScrolling">Scrolling capture</sys:String>
+    <sys:String x:Key="Tray_RecordScreen">Record screen (Video / GIF)</sys:String>
+    <sys:String x:Key="Tray_ColorPicker">Color picker</sys:String>
+    <sys:String x:Key="Tray_CaptureOcr">Instant screen OCR</sys:String>
+
+    <!-- Tools Catalog — Capture -->
+    <sys:String x:Key="Tools_CapRegionTitle">Capture Screen / Region</sys:String>
+    <sys:String x:Key="Tools_CapRegionDesc">Select a region or window with a precision magnifier, annotate, redact sensitive data, and copy or save instantly.</sys:String>
+    <sys:String x:Key="Tools_CapRecordTitle">Screen Recorder (Video &amp; GIF)</sys:String>
+    <sys:String x:Key="Tools_CapRecordDesc">Record a region, window, or display in MP4, WebM, or GIF with WASAPI system audio, microphone, pause, and GPU/CPU fallback.</sys:String>
+    <sys:String x:Key="Tools_CapBeautifulTitle">Beautiful Screenshot</sys:String>
+    <sys:String x:Key="Tools_CapBeautifulDesc">Frame screenshots with gradient backdrops, padding, rounded corners, soft shadows, and presets for GitHub, Docs, and social media.</sys:String>
+    <sys:String x:Key="Tools_CapColorTitle">Color Picker</sys:String>
+    <sys:String x:Key="Tools_CapColorDesc">Pixel-level magnifier loupe to inspect any screen color and quickly copy HEX, RGB, or HSL with session color history.</sys:String>
+    <sys:String x:Key="Tools_CapOcrTitle">Instant Screen OCR</sys:String>
+    <sys:String x:Key="Tools_CapOcrDesc">Select any on-screen area and immediately copy recognized text 100% offline using the v2.4 Tesseract 5.5 engine.</sys:String>
+    <sys:String x:Key="Tools_CapScrollTitle">Scrolling Capture</sys:String>
+    <sys:String x:Key="Tools_CapScrollDesc">Capture tall pages or windows while scrolling with automatic overlap stitching and explicit review/crop before saving.</sys:String>
+    <sys:String x:Key="Tools_CapDelayTitle">Delayed Capture</sys:String>
+    <sys:String x:Key="Tools_CapDelayDesc">Start a configurable countdown (3s, 5s, or 10s) to capture open menus, hover tooltips, or transient UI states.</sys:String>
+
+    <!-- Overlay, Editor & Tools -->
+    <sys:String x:Key="Capture_OverlayHintRegion">Drag to select an area or click a window · Esc to cancel</sys:String>
+    <sys:String x:Key="Capture_OverlayHintOcr">Select the region containing text to extract via OCR · Esc to cancel</sys:String>
+    <sys:String x:Key="Capture_OverlayHintScroll">Select the scrollable area to start scrolling capture · Esc to cancel</sys:String>
+    <sys:String x:Key="Capture_OverlayHintRecord">Select the recording area and choose format, FPS, and audio · Esc to cancel</sys:String>
+    <sys:String x:Key="Capture_OverlayHintEdit">Review, crop, annotate, or redact sensitive data · Ctrl+C to copy · Esc to discard</sys:String>
+
+    <sys:String x:Key="Capture_ToolSelect">Select / Move</sys:String>
+    <sys:String x:Key="Capture_ToolArrow">Arrow</sys:String>
+    <sys:String x:Key="Capture_ToolLine">Line</sys:String>
+    <sys:String x:Key="Capture_ToolRect">Rectangle</sys:String>
+    <sys:String x:Key="Capture_ToolEllipse">Circle / Ellipse</sys:String>
+    <sys:String x:Key="Capture_ToolFreehand">Freehand</sys:String>
+    <sys:String x:Key="Capture_ToolHighlighter">Highlighter</sys:String>
+    <sys:String x:Key="Capture_ToolText">Text</sys:String>
+    <sys:String x:Key="Capture_ToolStep">Step numbering (1, 2, 3...)</sys:String>
+    <sys:String x:Key="Capture_ToolBlur">Irreversible blur (privacy)</sys:String>
+    <sys:String x:Key="Capture_ToolPixelate">Irreversible pixelation (privacy)</sys:String>
+    <sys:String x:Key="Capture_ToolRedact">Irreversible opaque redaction (privacy)</sys:String>
+    <sys:String x:Key="Capture_ToolEraser">Eraser</sys:String>
+    <sys:String x:Key="Capture_ToolCrop">Crop (non-destructive during session)</sys:String>
+    <sys:String x:Key="Capture_ToolUndo">Undo (Ctrl+Z)</sys:String>
+    <sys:String x:Key="Capture_ToolRedo">Redo (Ctrl+Y)</sys:String>
+
+    <sys:String x:Key="Capture_StrokeLabel">Stroke</sys:String>
+    <sys:String x:Key="Capture_FontSizeLabel">Font</sys:String>
+    <sys:String x:Key="Capture_OpacityLabel">Opacity</sys:String>
+    <sys:String x:Key="Capture_PinOpacity">Pinned window opacity</sys:String>
+    <sys:String x:Key="Capture_DragOutHint">Drag straight into Discord, WhatsApp, browsers, or editors</sys:String>
+
+    <sys:String x:Key="Capture_ActionCopy">Copy</sys:String>
+    <sys:String x:Key="Capture_ActionSave">Save</sys:String>
+    <sys:String x:Key="Capture_ActionEdit">Edit</sys:String>
+    <sys:String x:Key="Capture_ActionPin">Pin</sys:String>
+    <sys:String x:Key="Capture_ActionConverter">Converter</sys:String>
+    <sys:String x:Key="Capture_ActionOpenExternal">Open external</sys:String>
+    <sys:String x:Key="Capture_ActionDiscard">Discard</sys:String>
+    <sys:String x:Key="Capture_ActionExtractText">Extract text</sys:String>
+    <sys:String x:Key="Capture_ActionStartScroll">Start scrolling</sys:String>
+
+    <!-- Beautiful Screenshot -->
+    <sys:String x:Key="Capture_BeautifulNone">No frame (Original)</sys:String>
+    <sys:String x:Key="Capture_BeautifulPresetTip">Apply Beautiful Screenshot preset on export</sys:String>
+    <sys:String x:Key="Capture_BeautifulPickImage">Select image</sys:String>
+    <sys:String x:Key="Capture_BeautifulPresetLabel">Preset</sys:String>
+    <sys:String x:Key="Capture_BeautifulRatioLabel">Aspect ratio</sys:String>
+    <sys:String x:Key="Capture_BeautifulUseGradient">Gradient background</sys:String>
+    <sys:String x:Key="Capture_BeautifulColor1">Color 1 (HEX)</sys:String>
+    <sys:String x:Key="Capture_BeautifulColor2">Color 2 (HEX)</sys:String>
+    <sys:String x:Key="Capture_BeautifulPadding">Padding</sys:String>
+    <sys:String x:Key="Capture_BeautifulCorners">Corners</sys:String>
+    <sys:String x:Key="Capture_BeautifulShadow">Shadow</sys:String>
+    <sys:String x:Key="Capture_AspectAuto">Auto</sys:String>
+    <sys:String x:Key="Capture_PresetNamePlaceholder">Custom preset name...</sys:String>
+    <sys:String x:Key="Capture_SavePresetBtn">Save preset</sys:String>
+    <sys:String x:Key="Capture_PresetSavedNotice">Capture preset saved successfully.</sys:String>
+
+    <!-- Color Picker, OCR, Scrolling & Delay -->
+    <sys:String x:Key="Capture_ColorPickerHint">Click to copy · Shift+Click for multi-pick · Tab / Right-click switches format · Esc exits</sys:String>
+    <sys:String x:Key="Capture_ColorCopied">Color copied: {0}</sys:String>
+    <sys:String x:Key="Capture_DelayCountdown">Capturing in {0}s...</sys:String>
+    <sys:String x:Key="Capture_ScrollCapturing">Capturing scroll... (Esc to finish)</sys:String>
+    <sys:String x:Key="Capture_ScrollProgress">Scrolling: {0} frame(s) · ~{1} px (Esc to review)</sys:String>
+    <sys:String x:Key="Capture_OcrInstallPromptTitle">Install Offline OCR (Tesseract)</sys:String>
+    <sys:String x:Key="Capture_OcrInstallPromptBody">The optional package "{0}" is required to extract on-screen text 100% offline (SHA-256 verified). Install now?</sys:String>
+    <sys:String x:Key="Capture_OcrInstalling">Installing {0}...</sys:String>
+    <sys:String x:Key="Capture_OcrNoTextFound">No readable text was found in the selected region.</sys:String>
+    <sys:String x:Key="Capture_OcrDoneTitle">OCR completed</sys:String>
+    <sys:String x:Key="Capture_OcrCopiedNotice">Text copied ({0} word(s) · {1} character(s)).</sys:String>
+
+    <!-- Screen Recording & WASAPI Audio -->
+    <sys:String x:Key="Capture_RecSettingsTitle">Screen Recording (Video &amp; GIF) and WASAPI Audio</sys:String>
+    <sys:String x:Key="Capture_RecStartBtn">Start recording</sys:String>
+    <sys:String x:Key="Capture_RecStarting">Starting</sys:String>
+    <sys:String x:Key="Capture_RecPause">Pause</sys:String>
+    <sys:String x:Key="Capture_RecPaused">PAUSED</sys:String>
+    <sys:String x:Key="Capture_RecResume">Resume</sys:String>
+    <sys:String x:Key="Capture_RecStop">Stop</sys:String>
+    <sys:String x:Key="Capture_RecSaving">Saving...</sys:String>
+    <sys:String x:Key="Capture_RecIncludeCursor">Include cursor</sys:String>
+    <sys:String x:Key="Capture_RecHighlightClicks">Highlight clicks</sys:String>
+    <sys:String x:Key="Capture_RecSystemAudio">System audio</sys:String>
+    <sys:String x:Key="Capture_RecMicrophone">Microphone</sys:String>
+    <sys:String x:Key="Capture_RecSysAudioDevice">System audio device (WASAPI Loopback)</sys:String>
+    <sys:String x:Key="Capture_RecMicDevice">Microphone device (WASAPI)</sys:String>
+    <sys:String x:Key="Capture_AudioDeviceDefault">Windows default</sys:String>
+    <sys:String x:Key="Capture_RecQualityLabel">Quality</sys:String>
+    <sys:String x:Key="Capture_RecQualityHigh">High</sys:String>
+    <sys:String x:Key="Capture_RecQualityBalanced">Balanced</sys:String>
+    <sys:String x:Key="Capture_RecQualityCompact">Compact</sys:String>
+    <sys:String x:Key="Capture_RecCountdownLabel">Countdown</sys:String>
+    <sys:String x:Key="Capture_CountdownNone">No delay</sys:String>
+    <sys:String x:Key="Capture_RecDroppedFrames">{0} dropped frames</sys:String>
+    <sys:String x:Key="Capture_RecLowDiskWarn">Low disk space</sys:String>
+    <sys:String x:Key="Capture_RecSavedNotice">Recording saved: {0}</sys:String>
+    <sys:String x:Key="Capture_RecStoppedLowDiskNotice">Recording safely stopped due to low disk space: {0}</sys:String>
+
+    <!-- Settings -> Capture -->
+    <sys:String x:Key="Capture_SettingsEnable">Enable Screen Capture &amp; Recording module</sys:String>
+    <sys:String x:Key="Capture_SettingsEnableDesc">When disabled, down2u unregisters all global hotkeys and keeps zero background capture overhead.</sys:String>
+    <sys:String x:Key="Capture_SettingsStartWithWindowsDesc">Keeps quick capture ready in the system tray when Windows starts.</sys:String>
+    <sys:String x:Key="Capture_HotkeysTitle">Global Hotkeys</sys:String>
+    <sys:String x:Key="Capture_HotkeysDesc">Customize global capture shortcuts (e.g. PrintScreen, Ctrl + Shift + R). Click Apply after editing.</sys:String>
+    <sys:String x:Key="Capture_HotkeysApply">Apply hotkeys</sys:String>
+    <sys:String x:Key="Capture_HotkeysReset">Reset defaults</sys:String>
+    <sys:String x:Key="Capture_HotkeyRegion">Select region</sys:String>
+    <sys:String x:Key="Capture_HotkeyFullscreen">Fullscreen</sys:String>
+    <sys:String x:Key="Capture_HotkeyWindow">Active window</sys:String>
+    <sys:String x:Key="Capture_HotkeyRepeat">Repeat last region</sys:String>
+    <sys:String x:Key="Capture_HotkeyOcr">Region OCR</sys:String>
+    <sys:String x:Key="Capture_HotkeyColorPicker">Color picker</sys:String>
+    <sys:String x:Key="Capture_HotkeyRecord">Screen recording</sys:String>
+    <sys:String x:Key="Capture_HotkeyStatusActive">Active</sys:String>
+    <sys:String x:Key="Capture_HotkeyStatusInactive">Inactive</sys:String>
+    <sys:String x:Key="Capture_HotkeyStatusOff">Disabled</sys:String>
+    <sys:String x:Key="Capture_HotkeyDuplicateConflict">Conflict: duplicate shortcut</sys:String>
+    <sys:String x:Key="Capture_HotkeyInUseConflict">Conflict: in use by another app</sys:String>
+    <sys:String x:Key="Capture_HotkeyPrintScreenConflict">Conflict: reserved by Windows</sys:String>
+    <sys:String x:Key="Capture_HotkeyRegisterFailed">Failed to register hotkey</sys:String>
+    <sys:String x:Key="Capture_HotkeyInvalidFormat">Invalid shortcut format for "{0}". Example: Ctrl + Shift + S or PrintScreen.</sys:String>
+    <sys:String x:Key="Capture_PrintScreenConflictBanner">Print Screen is currently reserved by Windows Snipping Tool. down2u never silently modifies Windows settings — you can toggle this in Windows Keyboard Settings or choose another shortcut below.</sys:String>
+    <sys:String x:Key="Capture_OpenWinKeyboardSettings">Open Windows Keyboard Settings</sys:String>
+
+    <sys:String x:Key="Capture_SettingsOutputSection">Output, Format &amp; Post-Capture Behavior</sys:String>
+    <sys:String x:Key="Capture_SettingsOutputDir">Captures folder</sys:String>
+    <sys:String x:Key="Capture_FileNameTemplate">Filename template ({type}, {date}, {time}, {width}, {height}, {window})</sys:String>
+    <sys:String x:Key="Capture_FormatLabel">Format</sys:String>
+    <sys:String x:Key="Capture_QualityLabel">Quality</sys:String>
+    <sys:String x:Key="Capture_PreviewDuration">Floating preview</sys:String>
+    <sys:String x:Key="Capture_PostActionLabel">After selection</sys:String>
+    <sys:String x:Key="Capture_PostActionEditor">Open instant editor</sys:String>
+    <sys:String x:Key="Capture_PostActionPreview">Copy &amp; show floating preview</sys:String>
+    <sys:String x:Key="Capture_PostActionCopySave">Auto-copy and auto-save</sys:String>
+    <sys:String x:Key="Capture_PostActionCopyOnly">Auto-copy only (fastest)</sys:String>
+    <sys:String x:Key="Capture_AutoCopy">Automatically copy to clipboard</sys:String>
+    <sys:String x:Key="Capture_AutoSave">Automatically save file</sys:String>
+    <sys:String x:Key="Capture_ShowFloatingPreview">Show floating preview with drag-out</sys:String>
+    <sys:String x:Key="Capture_StripMetadata">Strip metadata from captures</sys:String>
+
+    <sys:String x:Key="Capture_PrivacyHistoryTitle">History, Privacy &amp; Retention</sys:String>
+    <sys:String x:Key="Capture_RecordInHistory">Record saved captures in history</sys:String>
+    <sys:String x:Key="Capture_ExcludeRedacted">Do not log redacted/blurred captures (sensitive)</sys:String>
+    <sys:String x:Key="Capture_AutoIndexOcr">Locally index OCR text for history search</sys:String>
+    <sys:String x:Key="Capture_RetentionTitle">Automatic capture history retention</sys:String>
+    <sys:String x:Key="Capture_RetentionDesc">Automatically removes older capture entries from history (favorites are always kept).</sys:String>
+    <sys:String x:Key="Capture_RetentionUnlimited">Unlimited</sys:String>
+    <sys:String x:Key="Capture_RetentionDays">{0} days</sys:String>
+    <sys:String x:Key="Capture_RetentionCleanNow">Clean old entries now</sys:String>
+    <sys:String x:Key="Capture_RetentionCleanedNotice">Removed {0} expired capture(s) from history.</sys:String>
+    <sys:String x:Key="Capture_RetentionNothingToClean">No expired captures found to clean.</sys:String>
+
+    <!-- Notices, Errors & Unified History v2.5 -->
+    <sys:String x:Key="Capture_ScreenshotTitle">Screenshot</sys:String>
+    <sys:String x:Key="Capture_HistorySourceName">Capture</sys:String>
+    <sys:String x:Key="Capture_CopiedNotice">Capture copied to clipboard.</sys:String>
+    <sys:String x:Key="Capture_SavedAndCopiedNotice">Capture saved: {0}</sys:String>
+    <sys:String x:Key="Capture_RepeatRegionFallback">Monitor layout or DPI changed — please select the region again.</sys:String>
+    <sys:String x:Key="Capture_ErrorInvalidRegion">Invalid or empty capture region.</sys:String>
+    <sys:String x:Key="Capture_ErrorCaptureFailed">Could not capture the selected screen area.</sys:String>
+    <sys:String x:Key="Capture_ErrorWindowUnavailable">The selected window is unavailable for capture.</sys:String>
+    <sys:String x:Key="Capture_ErrorProtectedContent">DRM or Windows-protected content cannot be captured.</sys:String>
+    <sys:String x:Key="Capture_ErrorRecordingFailed">Screen recording failed. Ensure FFmpeg is ready and disk space is available.</sys:String>
+
+    <sys:String x:Key="History_FilterScreenshots">Screenshots</sys:String>
+    <sys:String x:Key="History_FilterRecordings">Recordings</sys:String>
+    <sys:String x:Key="History_FilterGifs">GIFs</sys:String>
+    <sys:String x:Key="History_FilterFavorites">Favorites</sys:String>
+    <sys:String x:Key="History_ToggleFavorite">Toggle favorite</sys:String>
+    <sys:String x:Key="History_RemoveOnly">Remove from history only</sys:String>
+    <sys:String x:Key="History_DeletePhysical">Delete file (Recycle Bin)...</sys:String>
+    <sys:String x:Key="History_DeletePhysicalTitle">Move file to Recycle Bin</sys:String>
+    <sys:String x:Key="History_DeletePhysicalConfirm">Move "{0}" to the Windows Recycle Bin and remove it from history?</sys:String>
+    <sys:String x:Key="History_DeletedToRecycleBin">File moved to Recycle Bin and removed from history.</sys:String>
 </ResourceDictionary>

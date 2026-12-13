@@ -101,6 +101,57 @@ public sealed partial class OptionalComponentItemViewModel : ObservableObject
     partial void OnIsBusyChanged(bool value) => RefreshLabels();
 }
 
+public sealed partial class HotkeyItemViewModel : ObservableObject
+{
+    public HotkeyAction Action { get; }
+    public string TitleKey => Action switch
+    {
+        HotkeyAction.CaptureFullscreen => "Capture_HotkeyFullscreen",
+        HotkeyAction.CaptureActiveWindow => "Capture_HotkeyWindow",
+        HotkeyAction.RepeatLastRegion => "Capture_HotkeyRepeat",
+        HotkeyAction.CaptureOcr => "Capture_HotkeyOcr",
+        HotkeyAction.ColorPicker => "Capture_HotkeyColorPicker",
+        HotkeyAction.RecordScreen => "Capture_HotkeyRecord",
+        _ => "Capture_HotkeyRegion"
+    };
+
+    public string Title => LocalizationService.Instance[TitleKey];
+
+    [ObservableProperty] private bool _enabled = true;
+    [ObservableProperty] private string _shortcutText = string.Empty;
+    [ObservableProperty] private bool _isRegistered;
+    [ObservableProperty] private bool _isConflict;
+    [ObservableProperty] private bool _isPrintScreenWindowsConflict;
+    [ObservableProperty] private string _statusText = string.Empty;
+
+    public HotkeyBinding Binding { get; set; }
+
+    public HotkeyItemViewModel(HotkeyBinding binding)
+    {
+        Action = binding.Action;
+        Binding = binding.Clone();
+        _enabled = binding.Enabled;
+        _shortcutText = HotkeyParser.FormatBinding(binding);
+    }
+
+    public void ApplyStatus(HotkeyRegistrationStatus status)
+    {
+        IsRegistered = status.IsRegistered;
+        IsConflict = status.IsConflict;
+        IsPrintScreenWindowsConflict = status.IsPrintScreenWindowsConflict;
+        var loc = LocalizationService.Instance;
+        if (!Enabled)
+            StatusText = loc["Capture_HotkeyStatusOff"];
+        else if (status.IsConflict)
+            StatusText = loc[status.ConflictMessageKey ?? "Capture_HotkeyInUseConflict"];
+        else if (status.IsRegistered)
+            StatusText = loc["Capture_HotkeyStatusActive"];
+        else
+            StatusText = loc["Capture_HotkeyStatusInactive"];
+        OnPropertyChanged(nameof(Title));
+    }
+}
+
 public sealed partial class SettingsViewModel : ObservableObject
 {
     private readonly ISettingsService _settingsService;
@@ -113,6 +164,9 @@ public sealed partial class SettingsViewModel : ObservableObject
     private readonly ThemeManager _themeManager;
     private readonly WindowsStartupService _startupService;
     private readonly ClipboardMonitorService _clipboardMonitor;
+    private readonly CaptureCoordinatorService _captureCoordinator;
+    private readonly IWasapiAudioCaptureService _wasapiAudio;
+    private readonly IScreenRecorderService _recorderService;
     private readonly ShellService _shell;
     private readonly IDiagnosticsLogger _logger;
     private readonly AppPaths _paths;
@@ -205,6 +259,47 @@ public sealed partial class SettingsViewModel : ObservableObject
     public ObservableCollection<FilterOption> WhisperLanguageOptions { get; } = [];
     public ObservableCollection<FilterOption> BgRemovalModelOptions { get; } = [];
 
+    // Screen Capture & Recording Module (v2.5)
+    [ObservableProperty] private bool _captureModuleEnabled = true;
+    [ObservableProperty] private string _captureOutputDirectory = string.Empty;
+    [ObservableProperty] private string _captureFileNameTemplate = "{type}_{date}_{time}";
+    [ObservableProperty] private string _captureFileNamePreview = string.Empty;
+    [ObservableProperty] private CaptureOutputFormat _captureImageFormat = CaptureOutputFormat.Png;
+    [ObservableProperty] private int _captureImageQuality = 92;
+    [ObservableProperty] private bool _stripCaptureMetadata = true;
+    [ObservableProperty] private CapturePostAction _capturePostAction = CapturePostAction.OpenEditor;
+    [ObservableProperty] private bool _autoCopyCaptureToClipboard = true;
+    [ObservableProperty] private bool _autoSaveCapture;
+    [ObservableProperty] private bool _showFloatingPreview = true;
+    [ObservableProperty] private int _floatingPreviewDurationSeconds = 8;
+    [ObservableProperty] private bool _recordCapturesInHistory = true;
+    [ObservableProperty] private bool _excludeRedactedCapturesFromHistory = true;
+    [ObservableProperty] private bool _autoIndexCaptureOcr;
+    [ObservableProperty] private string _captureRetentionDaysKey = "0";
+    [ObservableProperty] private RecordingOutputFormat _recordingFormat = RecordingOutputFormat.Mp4;
+    [ObservableProperty] private RecordingQualityPreset _recordingQuality = RecordingQualityPreset.Balanced;
+    [ObservableProperty] private string _recordingFpsKey = "30";
+    [ObservableProperty] private string _recordingCountdownKey = "3";
+    [ObservableProperty] private bool _recordingIncludeCursor = true;
+    [ObservableProperty] private bool _recordingHighlightClicks;
+    [ObservableProperty] private bool _recordingSystemAudioEnabled;
+    [ObservableProperty] private bool _recordingMicrophoneEnabled;
+    [ObservableProperty] private string _selectedSystemAudioDeviceId = string.Empty;
+    [ObservableProperty] private string _selectedMicrophoneDeviceId = string.Empty;
+    [ObservableProperty] private bool _hasPrintScreenConflict;
+    [ObservableProperty] private bool _is120FpsHardwareSupported;
+
+    public ObservableCollection<HotkeyItemViewModel> CaptureHotkeys { get; } = [];
+    public ObservableCollection<FilterOption> CaptureRetentionOptions { get; } = [];
+    public ObservableCollection<FilterOption> RecordingFpsOptions { get; } = [];
+    public ObservableCollection<FilterOption> RecordingCountdownOptions { get; } = [];
+    public ObservableCollection<FilterOption> SystemAudioDeviceOptions { get; } = [];
+    public ObservableCollection<FilterOption> MicrophoneDeviceOptions { get; } = [];
+    public IReadOnlyList<CaptureOutputFormat> CaptureOutputFormats { get; } = Enum.GetValues<CaptureOutputFormat>();
+    public IReadOnlyList<CapturePostAction> CapturePostActions { get; } = Enum.GetValues<CapturePostAction>();
+    public IReadOnlyList<RecordingOutputFormat> RecordingOutputFormats { get; } = Enum.GetValues<RecordingOutputFormat>();
+    public IReadOnlyList<RecordingQualityPreset> RecordingQualityPresets { get; } = Enum.GetValues<RecordingQualityPreset>();
+
     // Advanced
     [ObservableProperty] private string _customDependenciesDirectory = string.Empty;
     [ObservableProperty] private bool _autoCheckDependencyUpdates;
@@ -266,6 +361,7 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     public bool IsGeneralTab => SelectedCategory == "general";
     public bool IsDownloadsTab => SelectedCategory == "downloads";
+    public bool IsCaptureTab => SelectedCategory == "capture";
     public bool IsComponentsTab => SelectedCategory == "components";
     public bool IsAdvancedTab => SelectedCategory == "advanced";
 
@@ -280,6 +376,9 @@ public sealed partial class SettingsViewModel : ObservableObject
         ThemeManager themeManager,
         WindowsStartupService startupService,
         ClipboardMonitorService clipboardMonitor,
+        CaptureCoordinatorService captureCoordinator,
+        IWasapiAudioCaptureService wasapiAudio,
+        IScreenRecorderService recorderService,
         ShellService shell,
         IDiagnosticsLogger logger,
         AppPaths paths)
@@ -294,6 +393,9 @@ public sealed partial class SettingsViewModel : ObservableObject
         _themeManager = themeManager;
         _startupService = startupService;
         _clipboardMonitor = clipboardMonitor;
+        _captureCoordinator = captureCoordinator;
+        _wasapiAudio = wasapiAudio;
+        _recorderService = recorderService;
         _shell = shell;
         _logger = logger;
         _paths = paths;
@@ -302,6 +404,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         RebuildPreferredAudioLanguageOptions();
         RebuildAudioDefaultsOptions();
         RebuildAiOptions();
+        RebuildCaptureOptions();
+        RefreshAudioDevices();
         foreach (var desc in _componentManager.GetCatalog())
         {
             OptionalComponents.Add(new OptionalComponentItemViewModel(new OptionalComponentStatus
@@ -315,6 +419,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         UpdateOutputDriveFreeSpace();
 
         _componentManager.ComponentsChanged += (_, _) => _ = RefreshOptionalComponentsAsync();
+        _captureCoordinator.HotkeyStatusesChanged += (_, statuses) =>
+            Application.Current?.Dispatcher.BeginInvoke(() => ApplyHotkeyStatuses(statuses));
 
         _settingsService.SettingsChanged += (_, s) =>
         {
@@ -346,6 +452,8 @@ public sealed partial class SettingsViewModel : ObservableObject
             RebuildPreferredAudioLanguageOptions();
             RebuildAudioDefaultsOptions();
             RebuildAiOptions();
+            RebuildCaptureOptions();
+            ApplyHotkeyStatuses(_captureCoordinator.GetHotkeyStatuses());
             foreach (var comp in OptionalComponents)
                 comp.RefreshLabels();
             RefreshCompanionStatus();
@@ -743,6 +851,39 @@ public sealed partial class SettingsViewModel : ObservableObject
             DefaultWhisperLanguage = string.IsNullOrWhiteSpace(s.DefaultWhisperLanguage) ? "auto" : s.DefaultWhisperLanguage;
             DefaultBgRemovalModel = string.IsNullOrWhiteSpace(s.DefaultBgRemovalModel) ? "u2netp" : s.DefaultBgRemovalModel;
 
+            var cap = s.Capture ?? CaptureSettings.CreateDefault();
+            CaptureModuleEnabled = cap.CaptureModuleEnabled;
+            CaptureOutputDirectory = string.IsNullOrWhiteSpace(cap.CaptureOutputDirectory) ? AppSettings.GetDefaultCapturesFolder() : cap.CaptureOutputDirectory;
+            CaptureFileNameTemplate = string.IsNullOrWhiteSpace(cap.CaptureFileNameTemplate) ? "{type}_{date}_{time}" : cap.CaptureFileNameTemplate;
+            CaptureImageFormat = cap.CaptureImageFormat;
+            CaptureImageQuality = Math.Clamp(cap.CaptureImageQuality, 10, 100);
+            StripCaptureMetadata = cap.StripCaptureMetadata;
+            CapturePostAction = cap.CapturePostAction;
+            AutoCopyCaptureToClipboard = cap.AutoCopyCaptureToClipboard;
+            AutoSaveCapture = cap.AutoSaveCapture;
+            ShowFloatingPreview = cap.ShowFloatingPreview;
+            FloatingPreviewDurationSeconds = Math.Clamp(cap.FloatingPreviewDurationSeconds, 2, 30);
+            RecordCapturesInHistory = cap.RecordCapturesInHistory;
+            ExcludeRedactedCapturesFromHistory = cap.ExcludeRedactedCapturesFromHistory;
+            AutoIndexCaptureOcr = cap.AutoIndexCaptureOcr;
+            CaptureRetentionDaysKey = cap.CaptureHistoryRetentionDays.ToString(CultureInfo.InvariantCulture);
+            RecordingFormat = cap.RecordingFormat;
+            RecordingQuality = cap.RecordingQuality;
+            RecordingFpsKey = cap.RecordingFps.ToString(CultureInfo.InvariantCulture);
+            RecordingCountdownKey = cap.RecordingCountdownSeconds.ToString(CultureInfo.InvariantCulture);
+            RecordingIncludeCursor = cap.RecordingIncludeCursor;
+            RecordingHighlightClicks = cap.RecordingHighlightClicks;
+            RecordingSystemAudioEnabled = cap.RecordingSystemAudioEnabled;
+            RecordingMicrophoneEnabled = cap.RecordingMicrophoneEnabled;
+            SelectedSystemAudioDeviceId = cap.RecordingSystemAudioDeviceId ?? string.Empty;
+            SelectedMicrophoneDeviceId = cap.RecordingMicrophoneDeviceId ?? string.Empty;
+
+            CaptureHotkeys.Clear();
+            foreach (var hk in HotkeyParser.NormalizeBindings(cap.CaptureHotkeys))
+                CaptureHotkeys.Add(new HotkeyItemViewModel(hk));
+            ApplyHotkeyStatuses(_captureCoordinator.GetHotkeyStatuses());
+            UpdateCaptureFilenamePreview();
+
             CustomDependenciesDirectory = s.CustomDependenciesDirectory;
             AutoCheckDependencyUpdates = s.AutoCheckDependencyUpdates;
             ConversionPreset = s.ConversionPreset;
@@ -761,6 +902,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         OnPropertyChanged(nameof(IsGeneralTab));
         OnPropertyChanged(nameof(IsDownloadsTab));
+        OnPropertyChanged(nameof(IsCaptureTab));
         OnPropertyChanged(nameof(IsComponentsTab));
         OnPropertyChanged(nameof(IsAdvancedTab));
         if (value == "advanced")
@@ -771,6 +913,12 @@ public sealed partial class SettingsViewModel : ObservableObject
         else if (value == "components")
         {
             _ = RefreshOptionalComponentsAsync();
+        }
+        else if (value == "capture")
+        {
+            RefreshAudioDevices();
+            _ = RefreshCaptureHardwareCapabilitiesAsync();
+            ApplyHotkeyStatuses(_captureCoordinator.GetHotkeyStatuses());
         }
         else if (value == "downloads")
         {
@@ -945,6 +1093,31 @@ public sealed partial class SettingsViewModel : ObservableObject
     partial void OnDefaultWhisperModelChanged(string value) => PersistSettings();
     partial void OnDefaultWhisperLanguageChanged(string value) => PersistSettings();
     partial void OnDefaultBgRemovalModelChanged(string value) => PersistSettings();
+    partial void OnCaptureModuleEnabledChanged(bool value) => PersistSettings();
+    partial void OnCaptureOutputDirectoryChanged(string value) => PersistSettings();
+    partial void OnCaptureFileNameTemplateChanged(string value) { UpdateCaptureFilenamePreview(); PersistSettings(); }
+    partial void OnCaptureImageFormatChanged(CaptureOutputFormat value) { UpdateCaptureFilenamePreview(); PersistSettings(); }
+    partial void OnCaptureImageQualityChanged(int value) => PersistSettings();
+    partial void OnStripCaptureMetadataChanged(bool value) => PersistSettings();
+    partial void OnCapturePostActionChanged(CapturePostAction value) => PersistSettings();
+    partial void OnAutoCopyCaptureToClipboardChanged(bool value) => PersistSettings();
+    partial void OnAutoSaveCaptureChanged(bool value) => PersistSettings();
+    partial void OnShowFloatingPreviewChanged(bool value) => PersistSettings();
+    partial void OnFloatingPreviewDurationSecondsChanged(int value) => PersistSettings();
+    partial void OnRecordCapturesInHistoryChanged(bool value) => PersistSettings();
+    partial void OnExcludeRedactedCapturesFromHistoryChanged(bool value) => PersistSettings();
+    partial void OnAutoIndexCaptureOcrChanged(bool value) => PersistSettings();
+    partial void OnCaptureRetentionDaysKeyChanged(string value) => PersistSettings();
+    partial void OnRecordingFormatChanged(RecordingOutputFormat value) => PersistSettings();
+    partial void OnRecordingQualityChanged(RecordingQualityPreset value) => PersistSettings();
+    partial void OnRecordingFpsKeyChanged(string value) => PersistSettings();
+    partial void OnRecordingCountdownKeyChanged(string value) => PersistSettings();
+    partial void OnRecordingIncludeCursorChanged(bool value) => PersistSettings();
+    partial void OnRecordingHighlightClicksChanged(bool value) => PersistSettings();
+    partial void OnRecordingSystemAudioEnabledChanged(bool value) => PersistSettings();
+    partial void OnRecordingMicrophoneEnabledChanged(bool value) => PersistSettings();
+    partial void OnSelectedSystemAudioDeviceIdChanged(string value) => PersistSettings();
+    partial void OnSelectedMicrophoneDeviceIdChanged(string value) => PersistSettings();
     partial void OnCustomDependenciesDirectoryChanged(string value) => PersistSettings();
     partial void OnAutoCheckDependencyUpdatesChanged(bool value) => PersistSettings();
     partial void OnConversionPresetChanged(string value) => PersistSettings();
@@ -1034,6 +1207,42 @@ public sealed partial class SettingsViewModel : ObservableObject
         s.DefaultWhisperModel = DefaultWhisperModel;
         s.DefaultWhisperLanguage = DefaultWhisperLanguage;
         s.DefaultBgRemovalModel = DefaultBgRemovalModel;
+
+        s.Capture ??= CaptureSettings.CreateDefault();
+        s.Capture.CaptureModuleEnabled = CaptureModuleEnabled;
+        s.Capture.CaptureOutputDirectory = string.IsNullOrWhiteSpace(CaptureOutputDirectory) ? AppSettings.GetDefaultCapturesFolder() : CaptureOutputDirectory;
+        s.Capture.CaptureFileNameTemplate = string.IsNullOrWhiteSpace(CaptureFileNameTemplate) ? "{type}_{date}_{time}" : CaptureFileNameTemplate;
+        s.Capture.CaptureImageFormat = CaptureImageFormat;
+        s.Capture.CaptureImageQuality = Math.Clamp(CaptureImageQuality, 10, 100);
+        s.Capture.StripCaptureMetadata = StripCaptureMetadata;
+        s.Capture.CapturePostAction = CapturePostAction;
+        s.Capture.AutoCopyCaptureToClipboard = AutoCopyCaptureToClipboard;
+        s.Capture.AutoSaveCapture = AutoSaveCapture;
+        s.Capture.ShowFloatingPreview = ShowFloatingPreview;
+        s.Capture.FloatingPreviewDurationSeconds = Math.Clamp(FloatingPreviewDurationSeconds, 2, 30);
+        s.Capture.RecordCapturesInHistory = RecordCapturesInHistory;
+        s.Capture.ExcludeRedactedCapturesFromHistory = ExcludeRedactedCapturesFromHistory;
+        s.Capture.AutoIndexCaptureOcr = AutoIndexCaptureOcr;
+        s.Capture.CaptureHistoryRetentionDays = int.TryParse(CaptureRetentionDaysKey, NumberStyles.Integer, CultureInfo.InvariantCulture, out var retDays) ? Math.Max(0, retDays) : 0;
+        s.Capture.RecordingFormat = RecordingFormat;
+        s.Capture.RecordingQuality = RecordingQuality;
+        s.Capture.RecordingFps = int.TryParse(RecordingFpsKey, NumberStyles.Integer, CultureInfo.InvariantCulture, out var recFps) && recFps is 15 or 30 or 60 or 120 ? recFps : 30;
+        s.Capture.RecordingCountdownSeconds = int.TryParse(RecordingCountdownKey, NumberStyles.Integer, CultureInfo.InvariantCulture, out var recCd) && recCd is 0 or 3 or 5 ? recCd : 3;
+        s.Capture.RecordingIncludeCursor = RecordingIncludeCursor;
+        s.Capture.RecordingHighlightClicks = RecordingHighlightClicks;
+        s.Capture.RecordingSystemAudioEnabled = RecordingSystemAudioEnabled;
+        s.Capture.RecordingMicrophoneEnabled = RecordingMicrophoneEnabled;
+        s.Capture.RecordingSystemAudioDeviceId = string.IsNullOrWhiteSpace(SelectedSystemAudioDeviceId) ? null : SelectedSystemAudioDeviceId;
+        s.Capture.RecordingMicrophoneDeviceId = string.IsNullOrWhiteSpace(SelectedMicrophoneDeviceId) ? null : SelectedMicrophoneDeviceId;
+        if (CaptureHotkeys.Count > 0)
+        {
+            s.Capture.CaptureHotkeys = CaptureHotkeys.Select(h =>
+            {
+                var copy = h.Binding.Clone();
+                copy.Enabled = h.Enabled;
+                return copy;
+            }).ToList();
+        }
 
         s.CustomDependenciesDirectory = CustomDependenciesDirectory;
         s.AutoCheckDependencyUpdates = AutoCheckDependencyUpdates;
@@ -1372,5 +1581,200 @@ public sealed partial class SettingsViewModel : ObservableObject
 
         var defaults = await _settingsService.ResetToDefaultsAsync();
         ApplyFullSettingsLive(defaults);
+    }
+
+    // ==================== v2.5 CAPTURE SETTINGS HELPERS & COMMANDS ====================
+
+    private void RebuildCaptureOptions()
+    {
+        var curRet = CaptureRetentionDaysKey;
+        var curFps = RecordingFpsKey;
+        var curCd = RecordingCountdownKey;
+        var prevSuppress = _suppressSave;
+        _suppressSave = true;
+        try
+        {
+            var loc = LocalizationService.Instance;
+            CaptureRetentionOptions.Clear();
+            CaptureRetentionOptions.Add(new("0", loc["Capture_RetentionUnlimited"]));
+            CaptureRetentionOptions.Add(new("7", loc.Format("Capture_RetentionDays", 7)));
+            CaptureRetentionOptions.Add(new("14", loc.Format("Capture_RetentionDays", 14)));
+            CaptureRetentionOptions.Add(new("30", loc.Format("Capture_RetentionDays", 30)));
+            CaptureRetentionOptions.Add(new("90", loc.Format("Capture_RetentionDays", 90)));
+
+            RecordingFpsOptions.Clear();
+            RecordingFpsOptions.Add(new("15", "15 FPS"));
+            RecordingFpsOptions.Add(new("30", "30 FPS"));
+            RecordingFpsOptions.Add(new("60", "60 FPS"));
+            if (Is120FpsHardwareSupported)
+                RecordingFpsOptions.Add(new("120", "120 FPS (GPU)"));
+
+            RecordingCountdownOptions.Clear();
+            RecordingCountdownOptions.Add(new("0", loc["Capture_CountdownNone"]));
+            RecordingCountdownOptions.Add(new("3", "3s"));
+            RecordingCountdownOptions.Add(new("5", "5s"));
+
+            CaptureRetentionDaysKey = string.IsNullOrWhiteSpace(curRet) ? "0" : curRet;
+            RecordingFpsKey = string.IsNullOrWhiteSpace(curFps) ? "30" : curFps;
+            RecordingCountdownKey = string.IsNullOrWhiteSpace(curCd) ? "3" : curCd;
+        }
+        finally
+        {
+            _suppressSave = prevSuppress;
+        }
+    }
+
+    private void RefreshAudioDevices()
+    {
+        var curSys = SelectedSystemAudioDeviceId;
+        var curMic = SelectedMicrophoneDeviceId;
+        var prevSuppress = _suppressSave;
+        _suppressSave = true;
+        try
+        {
+            var loc = LocalizationService.Instance;
+            SystemAudioDeviceOptions.Clear();
+            SystemAudioDeviceOptions.Add(new("", loc["Capture_AudioDeviceDefault"]));
+            foreach (var d in _wasapiAudio.EnumerateOutputDevices())
+                SystemAudioDeviceOptions.Add(new(d.Id, d.Name));
+
+            MicrophoneDeviceOptions.Clear();
+            MicrophoneDeviceOptions.Add(new("", loc["Capture_AudioDeviceDefault"]));
+            foreach (var d in _wasapiAudio.EnumerateInputDevices())
+                MicrophoneDeviceOptions.Add(new(d.Id, d.Name));
+
+            SelectedSystemAudioDeviceId = curSys ?? string.Empty;
+            SelectedMicrophoneDeviceId = curMic ?? string.Empty;
+        }
+        finally
+        {
+            _suppressSave = prevSuppress;
+        }
+    }
+
+    private async Task RefreshCaptureHardwareCapabilitiesAsync()
+    {
+        try
+        {
+            var can120 = await _recorderService.Is120FpsSupportedAsync(null);
+            await Application.Current.Dispatcher.InvokeAsync(() =>
+            {
+                if (Is120FpsHardwareSupported != can120)
+                {
+                    Is120FpsHardwareSupported = can120;
+                    RebuildCaptureOptions();
+                }
+            });
+        }
+        catch { }
+    }
+
+    private void ApplyHotkeyStatuses(IReadOnlyList<HotkeyRegistrationStatus> statuses)
+    {
+        var map = statuses.ToDictionary(s => s.Action);
+        var printConflict = false;
+        foreach (var vm in CaptureHotkeys)
+        {
+            if (map.TryGetValue(vm.Action, out var st))
+            {
+                vm.ApplyStatus(st);
+                if (st.IsPrintScreenWindowsConflict)
+                    printConflict = true;
+            }
+        }
+        HasPrintScreenConflict = printConflict;
+    }
+
+    private void UpdateCaptureFilenamePreview()
+    {
+        var sample = CaptureFilenameHelper.BuildCaptureBaseName(
+            CaptureFileNameTemplate,
+            CaptureKind.Screenshot,
+            1920,
+            1080,
+            "Browser");
+        CaptureFileNamePreview = $"{sample}.{CaptureFilenameHelper.GetImageExtension(CaptureImageFormat)}";
+    }
+
+    [RelayCommand]
+    private void BrowseCaptureOutputDirectory()
+    {
+        var picked = _shell.PickFolder(CaptureOutputDirectory, LocalizationService.Instance["Capture_SettingsOutputDir"]);
+        if (!string.IsNullOrWhiteSpace(picked))
+            CaptureOutputDirectory = picked;
+    }
+
+    [RelayCommand]
+    private void OpenCaptureOutputDirectory()
+    {
+        var dir = string.IsNullOrWhiteSpace(CaptureOutputDirectory)
+            ? AppSettings.GetDefaultCapturesFolder()
+            : CaptureOutputDirectory;
+        _shell.OpenDirectory(dir);
+    }
+
+    [RelayCommand]
+    private void ApplyHotkeys()
+    {
+        var loc = LocalizationService.Instance;
+        foreach (var vm in CaptureHotkeys)
+        {
+            if (!vm.Enabled)
+            {
+                vm.Binding.Enabled = false;
+                continue;
+            }
+
+            if (HotkeyParser.TryParse(vm.ShortcutText, vm.Action, out var parsed))
+            {
+                vm.Binding = parsed;
+                vm.ShortcutText = HotkeyParser.FormatBinding(parsed);
+            }
+            else
+            {
+                TransientNoticeRequested?.Invoke(this, (loc.Format("Capture_HotkeyInvalidFormat", vm.Title), true));
+                vm.ShortcutText = HotkeyParser.FormatBinding(vm.Binding);
+            }
+        }
+
+        PersistSettings();
+        var statuses = _captureCoordinator.RefreshHotkeys();
+        ApplyHotkeyStatuses(statuses);
+    }
+
+    [RelayCommand]
+    private void ResetCaptureHotkeys()
+    {
+        CaptureHotkeys.Clear();
+        foreach (var def in CaptureSettings.CreateDefaultHotkeys())
+            CaptureHotkeys.Add(new HotkeyItemViewModel(def));
+        PersistSettings();
+        ApplyHotkeyStatuses(_captureCoordinator.RefreshHotkeys());
+    }
+
+    [RelayCommand]
+    private void OpenWindowsKeyboardSettings()
+    {
+        // Opens Windows Accessibility Keyboard settings safely so user can decide about Print Screen — never modifies registry!
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = "ms-settings:easeofaccess-keyboard",
+                UseShellExecute = true
+            });
+        }
+        catch { }
+    }
+
+    [RelayCommand]
+    private async Task CleanOldCapturesNowAsync()
+    {
+        var deleted = await _captureCoordinator.RunRetentionCleanupAsync();
+        var loc = LocalizationService.Instance;
+        var msg = deleted > 0
+            ? loc.Format("Capture_RetentionCleanedNotice", deleted)
+            : loc["Capture_RetentionNothingToClean"];
+        TransientNoticeRequested?.Invoke(this, (msg, false));
     }
 }

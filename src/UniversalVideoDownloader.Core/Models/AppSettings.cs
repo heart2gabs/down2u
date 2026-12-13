@@ -70,6 +70,9 @@ public sealed class AppSettings
     public string DefaultWhisperLanguage { get; set; } = "auto";
     public string DefaultBgRemovalModel { get; set; } = "u2netp"; // u2netp, birefnet
 
+    // Screen Capture & Recording Module (v2.5 — 100% local, lightweight & optional)
+    public CaptureSettings Capture { get; set; } = CaptureSettings.CreateDefault();
+
     // Advanced
     public string CustomDependenciesDirectory { get; set; } = string.Empty;
     public bool AutoCheckDependencyUpdates { get; set; } = false; // Disabled by default (no background network calls on startup)
@@ -90,5 +93,64 @@ public sealed class AppSettings
         return Path.Combine(userProfile, "Downloads", "down2u");
     }
 
+    public static string GetDefaultCapturesFolder()
+    {
+        var pictures = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
+        if (!string.IsNullOrWhiteSpace(pictures))
+            return Path.Combine(pictures, "down2u");
+        return Path.Combine(GetDefaultDownloadsFolder(), "Captures");
+    }
+
     public static AppSettings CreateDefault() => new();
+}
+
+public sealed class CaptureSettings
+{
+    public bool CaptureModuleEnabled { get; set; } = true;
+    public string CaptureOutputDirectory { get; set; } = AppSettings.GetDefaultCapturesFolder();
+    public string CaptureFileNameTemplate { get; set; } = "{type}_{date}_{time}";
+    public CaptureOutputFormat CaptureImageFormat { get; set; } = CaptureOutputFormat.Png;
+    public int CaptureImageQuality { get; set; } = 92;
+    public bool StripCaptureMetadata { get; set; } = true;
+    public CapturePostAction CapturePostAction { get; set; } = CapturePostAction.OpenEditor;
+    public bool AutoCopyCaptureToClipboard { get; set; } = true;
+    public bool AutoSaveCapture { get; set; } = false;
+    public bool ShowFloatingPreview { get; set; } = true;
+    public int FloatingPreviewDurationSeconds { get; set; } = 8;
+    public bool RecordCapturesInHistory { get; set; } = true;
+    public bool ExcludeRedactedCapturesFromHistory { get; set; } = true;
+    public bool AutoIndexCaptureOcr { get; set; } = false;
+    public int CaptureHistoryRetentionDays { get; set; } = 0; // 0 = unlimited
+    public int DefaultDelaySeconds { get; set; } = 3; // 3, 5, 10
+    public ColorFormatMode DefaultColorFormat { get; set; } = ColorFormatMode.Hex;
+    public List<HotkeyBinding> CaptureHotkeys { get; set; } = CreateDefaultHotkeys();
+    public string? LastCaptureRegionJson { get; set; }
+
+    // Screen Recording (Video & GIF)
+    public RecordingOutputFormat RecordingFormat { get; set; } = RecordingOutputFormat.Mp4;
+    public RecordingQualityPreset RecordingQuality { get; set; } = RecordingQualityPreset.Balanced;
+    public VideoCodecPreference RecordingVideoCodec { get; set; } = VideoCodecPreference.H264;
+    public int RecordingFps { get; set; } = 30;
+    public int RecordingCountdownSeconds { get; set; } = 3;
+    public bool RecordingIncludeCursor { get; set; } = true;
+    public bool RecordingHighlightClicks { get; set; } = false;
+    public bool RecordingSystemAudioEnabled { get; set; } = false;
+    public bool RecordingMicrophoneEnabled { get; set; } = false;
+    public string? RecordingSystemAudioDeviceId { get; set; }
+    public string? RecordingMicrophoneDeviceId { get; set; }
+    public double RecordingSystemAudioVolume { get; set; } = 1.0;
+    public double RecordingMicrophoneVolume { get; set; } = 1.0;
+
+    public static List<HotkeyBinding> CreateDefaultHotkeys() =>
+    [
+        new() { Action = HotkeyAction.CaptureRegion, Modifiers = HotkeyModifiers.None, VirtualKey = 0x2C, Enabled = true },       // Print Screen
+        new() { Action = HotkeyAction.CaptureFullscreen, Modifiers = HotkeyModifiers.Control, VirtualKey = 0x2C, Enabled = true }, // Ctrl + Print Screen
+        new() { Action = HotkeyAction.CaptureActiveWindow, Modifiers = HotkeyModifiers.Alt, VirtualKey = 0x2C, Enabled = true },   // Alt + Print Screen
+        new() { Action = HotkeyAction.RepeatLastRegion, Modifiers = HotkeyModifiers.Shift, VirtualKey = 0x2C, Enabled = true },    // Shift + Print Screen
+        new() { Action = HotkeyAction.CaptureOcr, Modifiers = HotkeyModifiers.Control | HotkeyModifiers.Shift, VirtualKey = 0x58, Enabled = true }, // Ctrl + Shift + X
+        new() { Action = HotkeyAction.ColorPicker, Modifiers = HotkeyModifiers.Control | HotkeyModifiers.Shift, VirtualKey = 0x43, Enabled = true }, // Ctrl + Shift + C
+        new() { Action = HotkeyAction.RecordScreen, Modifiers = HotkeyModifiers.Control | HotkeyModifiers.Shift, VirtualKey = 0x52, Enabled = true } // Ctrl + Shift + R
+    ];
+
+    public static CaptureSettings CreateDefault() => new();
 }

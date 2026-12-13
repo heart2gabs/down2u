@@ -933,4 +933,209 @@
     <sys:String x:Key="AiAudio_StopPreview">Parar prévia</sys:String>
     <sys:String x:Key="AiAudio_DoneNotice">Áudio limpo salvo: {0}.</sys:String>
     <sys:String x:Key="AiAudio_Failed">Falha ao processar redução de ruído com DeepFilterNet3.</sys:String>
+
+    <!-- ==================== v2.5 CAPTURA DE TELA & GRAVAÇÃO NATIVA ==================== -->
+    <sys:String x:Key="Action_Confirm">Confirmar</sys:String>
+    <sys:String x:Key="Settings_TabCapture">Captura</sys:String>
+    <sys:String x:Key="Tools_CategoryCapture">Captura</sys:String>
+
+    <!-- Bandeja — Captura -->
+    <sys:String x:Key="Tray_CaptureRegion">Capturar região</sys:String>
+    <sys:String x:Key="Tray_CaptureFullscreen">Capturar tela inteira</sys:String>
+    <sys:String x:Key="Tray_CaptureWindow">Capturar janela ativa</sys:String>
+    <sys:String x:Key="Tray_CaptureDelay">Captura com atraso</sys:String>
+    <sys:String x:Key="Tray_CaptureScrolling">Captura longa (rolagem)</sys:String>
+    <sys:String x:Key="Tray_RecordScreen">Gravar tela (Vídeo / GIF)</sys:String>
+    <sys:String x:Key="Tray_ColorPicker">Seletor de cores</sys:String>
+    <sys:String x:Key="Tray_CaptureOcr">OCR instantâneo de tela</sys:String>
+
+    <!-- Catálogo Ferramentas — Captura -->
+    <sys:String x:Key="Tools_CapRegionTitle">Capturar Tela / Região</sys:String>
+    <sys:String x:Key="Tools_CapRegionDesc">Selecione uma região ou janela com lupa de precisão, anote, oculte dados sensíveis e copie ou salve instantaneamente.</sys:String>
+    <sys:String x:Key="Tools_CapRecordTitle">Gravar Tela (Vídeo &amp; GIF)</sys:String>
+    <sys:String x:Key="Tools_CapRecordDesc">Grave região, janela ou monitor em MP4, WebM ou GIF com áudio do sistema (WASAPI), microfone, pausa e fallback GPU/CPU.</sys:String>
+    <sys:String x:Key="Tools_CapBeautifulTitle">Beautiful Screenshot</sys:String>
+    <sys:String x:Key="Tools_CapBeautifulDesc">Transforme capturas com fundos em degradê, margens, cantos arredondados, sombras suaves e presets para GitHub, Docs e redes sociais.</sys:String>
+    <sys:String x:Key="Tools_CapColorTitle">Seletor de Cores</sys:String>
+    <sys:String x:Key="Tools_CapColorDesc">Lupa pixel a pixel para ler qualquer cor da tela e copiar rapidamente em HEX, RGB ou HSL com histórico da sessão.</sys:String>
+    <sys:String x:Key="Tools_CapOcrTitle">OCR Instantâneo de Tela</sys:String>
+    <sys:String x:Key="Tools_CapOcrDesc">Selecione qualquer trecho da tela e copie o texto reconhecido 100% offline usando o motor Tesseract 5.5 da v2.4.</sys:String>
+    <sys:String x:Key="Tools_CapScrollTitle">Captura Longa (Rolagem)</sys:String>
+    <sys:String x:Key="Tools_CapScrollDesc">Capture páginas ou janelas longas durante a rolagem com união automática (stitching) e revisão/recorte antes de salvar.</sys:String>
+    <sys:String x:Key="Tools_CapDelayTitle">Captura com Atraso</sys:String>
+    <sys:String x:Key="Tools_CapDelayDesc">Inicie uma contagem regressiva configurável (3s, 5s ou 10s) para capturar menus abertos, tooltips ou estados temporários.</sys:String>
+
+    <!-- Overlay, Editor & Ferramentas -->
+    <sys:String x:Key="Capture_OverlayHintRegion">Arraste para selecionar uma área ou clique em uma janela · Esc para cancelar</sys:String>
+    <sys:String x:Key="Capture_OverlayHintOcr">Selecione a região com texto para extrair via OCR · Esc para cancelar</sys:String>
+    <sys:String x:Key="Capture_OverlayHintScroll">Selecione a área rolável para iniciar a captura longa · Esc para cancelar</sys:String>
+    <sys:String x:Key="Capture_OverlayHintRecord">Selecione a área de gravação e configure formato, FPS e áudio · Esc para cancelar</sys:String>
+    <sys:String x:Key="Capture_OverlayHintEdit">Revise, recorte, anote ou oculte dados sensíveis · Ctrl+C para copiar · Esc para descartar</sys:String>
+
+    <sys:String x:Key="Capture_ToolSelect">Selecionar / Mover</sys:String>
+    <sys:String x:Key="Capture_ToolArrow">Seta</sys:String>
+    <sys:String x:Key="Capture_ToolLine">Linha</sys:String>
+    <sys:String x:Key="Capture_ToolRect">Retângulo</sys:String>
+    <sys:String x:Key="Capture_ToolEllipse">Círculo / Elipse</sys:String>
+    <sys:String x:Key="Capture_ToolFreehand">Desenho livre</sys:String>
+    <sys:String x:Key="Capture_ToolHighlighter">Marcador (Highlighter)</sys:String>
+    <sys:String x:Key="Capture_ToolText">Texto</sys:String>
+    <sys:String x:Key="Capture_ToolStep">Numeração de etapas (1, 2, 3...)</sys:String>
+    <sys:String x:Key="Capture_ToolBlur">Desfoque irreversível (privacidade)</sys:String>
+    <sys:String x:Key="Capture_ToolPixelate">Pixelização irreversível (privacidade)</sys:String>
+    <sys:String x:Key="Capture_ToolRedact">Tarja opaca irreversível (privacidade)</sys:String>
+    <sys:String x:Key="Capture_ToolEraser">Borracha</sys:String>
+    <sys:String x:Key="Capture_ToolCrop">Recortar (não destrutivo na sessão)</sys:String>
+    <sys:String x:Key="Capture_ToolUndo">Desfazer (Ctrl+Z)</sys:String>
+    <sys:String x:Key="Capture_ToolRedo">Refazer (Ctrl+Y)</sys:String>
+
+    <sys:String x:Key="Capture_StrokeLabel">Traço</sys:String>
+    <sys:String x:Key="Capture_FontSizeLabel">Fonte</sys:String>
+    <sys:String x:Key="Capture_OpacityLabel">Opacidade</sys:String>
+    <sys:String x:Key="Capture_PinOpacity">Opacidade da janela fixada</sys:String>
+    <sys:String x:Key="Capture_DragOutHint">Arraste para Discord, WhatsApp, navegador ou editores</sys:String>
+
+    <sys:String x:Key="Capture_ActionCopy">Copiar</sys:String>
+    <sys:String x:Key="Capture_ActionSave">Salvar</sys:String>
+    <sys:String x:Key="Capture_ActionEdit">Editar</sys:String>
+    <sys:String x:Key="Capture_ActionPin">Fixar</sys:String>
+    <sys:String x:Key="Capture_ActionConverter">Conversor</sys:String>
+    <sys:String x:Key="Capture_ActionOpenExternal">Abrir externo</sys:String>
+    <sys:String x:Key="Capture_ActionDiscard">Descartar</sys:String>
+    <sys:String x:Key="Capture_ActionExtractText">Extrair texto</sys:String>
+    <sys:String x:Key="Capture_ActionStartScroll">Iniciar rolagem</sys:String>
+
+    <!-- Beautiful Screenshot -->
+    <sys:String x:Key="Capture_BeautifulNone">Sem moldura (Original)</sys:String>
+    <sys:String x:Key="Capture_BeautifulPresetTip">Aplicar preset Beautiful Screenshot ao exportar</sys:String>
+    <sys:String x:Key="Capture_BeautifulPickImage">Selecionar imagem</sys:String>
+    <sys:String x:Key="Capture_BeautifulPresetLabel">Preset</sys:String>
+    <sys:String x:Key="Capture_BeautifulRatioLabel">Proporção</sys:String>
+    <sys:String x:Key="Capture_BeautifulUseGradient">Fundo degradê</sys:String>
+    <sys:String x:Key="Capture_BeautifulColor1">Cor 1 (HEX)</sys:String>
+    <sys:String x:Key="Capture_BeautifulColor2">Cor 2 (HEX)</sys:String>
+    <sys:String x:Key="Capture_BeautifulPadding">Margem</sys:String>
+    <sys:String x:Key="Capture_BeautifulCorners">Cantos</sys:String>
+    <sys:String x:Key="Capture_BeautifulShadow">Sombra</sys:String>
+    <sys:String x:Key="Capture_AspectAuto">Automática</sys:String>
+    <sys:String x:Key="Capture_PresetNamePlaceholder">Nome do preset personalizado...</sys:String>
+    <sys:String x:Key="Capture_SavePresetBtn">Salvar preset</sys:String>
+    <sys:String x:Key="Capture_PresetSavedNotice">Preset de captura salvo com sucesso.</sys:String>
+
+    <!-- Seletor de Cores, OCR, Rolagem & Atraso -->
+    <sys:String x:Key="Capture_ColorPickerHint">Clique para copiar · Shift+Clique para múltiplas cores · Tab / Botão direito altera formato · Esc sai</sys:String>
+    <sys:String x:Key="Capture_ColorCopied">Cor copiada: {0}</sys:String>
+    <sys:String x:Key="Capture_DelayCountdown">Capturando em {0}s...</sys:String>
+    <sys:String x:Key="Capture_ScrollCapturing">Capturando rolagem... (Esc para finalizar)</sys:String>
+    <sys:String x:Key="Capture_ScrollProgress">Rolagem: {0} quadro(s) · ~{1} px (Esc para revisar)</sys:String>
+    <sys:String x:Key="Capture_OcrInstallPromptTitle">Instalar OCR Offline (Tesseract)</sys:String>
+    <sys:String x:Key="Capture_OcrInstallPromptBody">O pacote opcional "{0}" é necessário para extrair texto da tela 100% offline (verificado via SHA-256). Deseja instalar agora?</sys:String>
+    <sys:String x:Key="Capture_OcrInstalling">Instalando {0}...</sys:String>
+    <sys:String x:Key="Capture_OcrNoTextFound">Nenhum texto legível foi encontrado na região selecionada.</sys:String>
+    <sys:String x:Key="Capture_OcrDoneTitle">OCR concluído</sys:String>
+    <sys:String x:Key="Capture_OcrCopiedNotice">Texto copiado ({0} palavra(s) · {1} caractere(s)).</sys:String>
+
+    <!-- Gravação de Tela & Áudio WASAPI -->
+    <sys:String x:Key="Capture_RecSettingsTitle">Gravação de Tela (Vídeo &amp; GIF) e Áudio WASAPI</sys:String>
+    <sys:String x:Key="Capture_RecStartBtn">Iniciar gravação</sys:String>
+    <sys:String x:Key="Capture_RecStarting">Iniciando</sys:String>
+    <sys:String x:Key="Capture_RecPause">Pausar</sys:String>
+    <sys:String x:Key="Capture_RecPaused">PAUSADO</sys:String>
+    <sys:String x:Key="Capture_RecResume">Retomar</sys:String>
+    <sys:String x:Key="Capture_RecStop">Parar</sys:String>
+    <sys:String x:Key="Capture_RecSaving">Salvando...</sys:String>
+    <sys:String x:Key="Capture_RecIncludeCursor">Incluir cursor</sys:String>
+    <sys:String x:Key="Capture_RecHighlightClicks">Destacar cliques</sys:String>
+    <sys:String x:Key="Capture_RecSystemAudio">Áudio do sistema</sys:String>
+    <sys:String x:Key="Capture_RecMicrophone">Microfone</sys:String>
+    <sys:String x:Key="Capture_RecSysAudioDevice">Dispositivo de áudio do sistema (WASAPI Loopback)</sys:String>
+    <sys:String x:Key="Capture_RecMicDevice">Dispositivo de microfone (WASAPI)</sys:String>
+    <sys:String x:Key="Capture_AudioDeviceDefault">Padrão do Windows</sys:String>
+    <sys:String x:Key="Capture_RecQualityLabel">Qualidade</sys:String>
+    <sys:String x:Key="Capture_RecQualityHigh">Alta</sys:String>
+    <sys:String x:Key="Capture_RecQualityBalanced">Equilibrada</sys:String>
+    <sys:String x:Key="Capture_RecQualityCompact">Compacta</sys:String>
+    <sys:String x:Key="Capture_RecCountdownLabel">Contagem</sys:String>
+    <sys:String x:Key="Capture_CountdownNone">Sem atraso</sys:String>
+    <sys:String x:Key="Capture_RecDroppedFrames">{0} frames perdidos</sys:String>
+    <sys:String x:Key="Capture_RecLowDiskWarn">Pouco espaço em disco</sys:String>
+    <sys:String x:Key="Capture_RecSavedNotice">Gravação salva: {0}</sys:String>
+    <sys:String x:Key="Capture_RecStoppedLowDiskNotice">Gravação parada com segurança por pouco espaço em disco: {0}</sys:String>
+
+    <!-- Configurações -> Captura -->
+    <sys:String x:Key="Capture_SettingsEnable">Ativar módulo de Captura e Gravação</sys:String>
+    <sys:String x:Key="Capture_SettingsEnableDesc">Quando desativado, o down2u não registra atalhos globais nem mantém recursos de captura ativos em segundo plano.</sys:String>
+    <sys:String x:Key="Capture_SettingsStartWithWindowsDesc">Mantém a captura rápida pronta na bandeja do sistema ao iniciar o Windows.</sys:String>
+    <sys:String x:Key="Capture_HotkeysTitle">Atalhos Globais</sys:String>
+    <sys:String x:Key="Capture_HotkeysDesc">Personalize os atalhos globais do módulo de captura (ex.: PrintScreen, Ctrl + Shift + R). Clique em Aplicar após editar.</sys:String>
+    <sys:String x:Key="Capture_HotkeysApply">Aplicar atalhos</sys:String>
+    <sys:String x:Key="Capture_HotkeysReset">Restaurar padrões</sys:String>
+    <sys:String x:Key="Capture_HotkeyRegion">Selecionar região</sys:String>
+    <sys:String x:Key="Capture_HotkeyFullscreen">Tela inteira</sys:String>
+    <sys:String x:Key="Capture_HotkeyWindow">Janela ativa</sys:String>
+    <sys:String x:Key="Capture_HotkeyRepeat">Repetir última região</sys:String>
+    <sys:String x:Key="Capture_HotkeyOcr">OCR de região</sys:String>
+    <sys:String x:Key="Capture_HotkeyColorPicker">Seletor de cores</sys:String>
+    <sys:String x:Key="Capture_HotkeyRecord">Gravação de tela</sys:String>
+    <sys:String x:Key="Capture_HotkeyStatusActive">Ativo</sys:String>
+    <sys:String x:Key="Capture_HotkeyStatusInactive">Inativo</sys:String>
+    <sys:String x:Key="Capture_HotkeyStatusOff">Desativado</sys:String>
+    <sys:String x:Key="Capture_HotkeyDuplicateConflict">Conflito: atalho duplicado</sys:String>
+    <sys:String x:Key="Capture_HotkeyInUseConflict">Conflito: em uso por outro app</sys:String>
+    <sys:String x:Key="Capture_HotkeyPrintScreenConflict">Conflito: reservado pelo Windows</sys:String>
+    <sys:String x:Key="Capture_HotkeyRegisterFailed">Falha ao registrar atalho</sys:String>
+    <sys:String x:Key="Capture_HotkeyInvalidFormat">Formato de atalho inválido para "{0}". Use ex.: Ctrl + Shift + S ou PrintScreen.</sys:String>
+    <sys:String x:Key="Capture_PrintScreenConflictBanner">A tecla Print Screen está reservada pela Ferramenta de Captura do Windows. O down2u nunca altera suas configurações do Windows automaticamente — você pode desativar essa opção nas configurações do Windows ou definir outro atalho abaixo.</sys:String>
+    <sys:String x:Key="Capture_OpenWinKeyboardSettings">Abrir Teclado do Windows</sys:String>
+
+    <sys:String x:Key="Capture_SettingsOutputSection">Saída, Formato e Comportamento Pós-Captura</sys:String>
+    <sys:String x:Key="Capture_SettingsOutputDir">Pasta de capturas</sys:String>
+    <sys:String x:Key="Capture_FileNameTemplate">Modelo de nome ({type}, {date}, {time}, {width}, {height}, {window})</sys:String>
+    <sys:String x:Key="Capture_FormatLabel">Formato</sys:String>
+    <sys:String x:Key="Capture_QualityLabel">Qualidade</sys:String>
+    <sys:String x:Key="Capture_PreviewDuration">Prévia flutuante</sys:String>
+    <sys:String x:Key="Capture_PostActionLabel">Ação após selecionar</sys:String>
+    <sys:String x:Key="Capture_PostActionEditor">Abrir editor instantâneo</sys:String>
+    <sys:String x:Key="Capture_PostActionPreview">Copiar e exibir prévia flutuante</sys:String>
+    <sys:String x:Key="Capture_PostActionCopySave">Copiar e salvar automaticamente</sys:String>
+    <sys:String x:Key="Capture_PostActionCopyOnly">Apenas copiar (mais rápido)</sys:String>
+    <sys:String x:Key="Capture_AutoCopy">Copiar automaticamente para o clipboard</sys:String>
+    <sys:String x:Key="Capture_AutoSave">Salvar arquivo automaticamente</sys:String>
+    <sys:String x:Key="Capture_ShowFloatingPreview">Mostrar prévia flutuante com drag-out</sys:String>
+    <sys:String x:Key="Capture_StripMetadata">Remover metadados das capturas</sys:String>
+
+    <sys:String x:Key="Capture_PrivacyHistoryTitle">Histórico, Privacidade e Retenção</sys:String>
+    <sys:String x:Key="Capture_RecordInHistory">Registrar capturas salvas no histórico</sys:String>
+    <sys:String x:Key="Capture_ExcludeRedacted">Não registrar capturas com tarja/blur (sensíveis)</sys:String>
+    <sys:String x:Key="Capture_AutoIndexOcr">Indexar texto OCR localmente para busca no histórico</sys:String>
+    <sys:String x:Key="Capture_RetentionTitle">Retenção automática do histórico de capturas</sys:String>
+    <sys:String x:Key="Capture_RetentionDesc">Remove entradas antigas de captura do histórico automaticamente (favoritos são sempre preservados).</sys:String>
+    <sys:String x:Key="Capture_RetentionUnlimited">Ilimitado</sys:String>
+    <sys:String x:Key="Capture_RetentionDays">{0} dias</sys:String>
+    <sys:String x:Key="Capture_RetentionCleanNow">Limpar antigas agora</sys:String>
+    <sys:String x:Key="Capture_RetentionCleanedNotice">{0} captura(s) antiga(s) removida(s) do histórico.</sys:String>
+    <sys:String x:Key="Capture_RetentionNothingToClean">Nenhuma captura expirada encontrada para limpeza.</sys:String>
+
+    <!-- Avisos, Erros & Histórico Unificado v2.5 -->
+    <sys:String x:Key="Capture_ScreenshotTitle">Captura de tela</sys:String>
+    <sys:String x:Key="Capture_HistorySourceName">Captura</sys:String>
+    <sys:String x:Key="Capture_CopiedNotice">Captura copiada para a área de transferência.</sys:String>
+    <sys:String x:Key="Capture_SavedAndCopiedNotice">Captura salva: {0}</sys:String>
+    <sys:String x:Key="Capture_RepeatRegionFallback">Layout de monitores ou DPI mudou — selecione a região novamente.</sys:String>
+    <sys:String x:Key="Capture_ErrorInvalidRegion">Região de captura inválida ou vazia.</sys:String>
+    <sys:String x:Key="Capture_ErrorCaptureFailed">Não foi possível capturar a tela selecionada.</sys:String>
+    <sys:String x:Key="Capture_ErrorWindowUnavailable">A janela selecionada não está disponível para captura.</sys:String>
+    <sys:String x:Key="Capture_ErrorProtectedContent">Conteúdo protegido pelo Windows/DRM não pode ser capturado.</sys:String>
+    <sys:String x:Key="Capture_ErrorRecordingFailed">Falha na gravação de tela. Verifique se o FFmpeg está pronto e se há espaço em disco.</sys:String>
+
+    <sys:String x:Key="History_FilterScreenshots">Screenshots</sys:String>
+    <sys:String x:Key="History_FilterRecordings">Gravações</sys:String>
+    <sys:String x:Key="History_FilterGifs">GIFs</sys:String>
+    <sys:String x:Key="History_FilterFavorites">Favoritos</sys:String>
+    <sys:String x:Key="History_ToggleFavorite">Marcar / desmarcar favorito</sys:String>
+    <sys:String x:Key="History_RemoveOnly">Remover apenas do histórico</sys:String>
+    <sys:String x:Key="History_DeletePhysical">Excluir arquivo (Lixeira)...</sys:String>
+    <sys:String x:Key="History_DeletePhysicalTitle">Enviar arquivo para a Lixeira</sys:String>
+    <sys:String x:Key="History_DeletePhysicalConfirm">Deseja enviar "{0}" para a Lixeira do Windows e removê-lo do histórico?</sys:String>
+    <sys:String x:Key="History_DeletedToRecycleBin">Arquivo enviado para a Lixeira e removido do histórico.</sys:String>
 </ResourceDictionary>

@@ -20,11 +20,15 @@
                              IsChecked="{Binding IsGeneralTab, Mode=OneWay}"
                              Command="{Binding SelectCategoryCommand}" CommandParameter="general"
                              Content="{DynamicResource Settings_TabGeneral}" />
-                <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="SettingsCat" Padding="16,7" Margin="4,0,0,0"
+                <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="SettingsCat" Padding="14,7" Margin="4,0,0,0"
                              IsChecked="{Binding IsDownloadsTab, Mode=OneWay}"
                              Command="{Binding SelectCategoryCommand}" CommandParameter="downloads"
                              Content="{DynamicResource Settings_TabDownloads}" />
-                <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="SettingsCat" Padding="16,7" Margin="4,0,0,0"
+                <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="SettingsCat" Padding="14,7" Margin="4,0,0,0"
+                             IsChecked="{Binding IsCaptureTab, Mode=OneWay}"
+                             Command="{Binding SelectCategoryCommand}" CommandParameter="capture"
+                             Content="{DynamicResource Settings_TabCapture}" />
+                <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="SettingsCat" Padding="14,7" Margin="4,0,0,0"
                              IsChecked="{Binding IsComponentsTab, Mode=OneWay}"
                              Command="{Binding SelectCategoryCommand}" CommandParameter="components"
                              Content="{DynamicResource Settings_TabComponents}" />
@@ -1026,6 +1030,270 @@
                                    Foreground="{DynamicResource TextTertiaryBrush}" VerticalAlignment="Center"
                                    TextTrimming="CharacterEllipsis" />
                     </StackPanel>
+                </StackPanel>
+
+                <!-- ==================== CAPTURE TAB (v2.5) ==================== -->
+                <StackPanel Visibility="{Binding IsCaptureTab, Converter={StaticResource BoolToVis}}">
+
+                    <!-- Master Module Enable + Startup Sync -->
+                    <Border Style="{StaticResource SurfacePanel}" Padding="20,16" Margin="0,0,0,12">
+                        <StackPanel>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                                    <TextBlock Text="{DynamicResource Capture_SettingsEnable}" Style="{StaticResource SectionHeadingText}" />
+                                    <TextBlock Text="{DynamicResource Capture_SettingsEnableDesc}" Style="{StaticResource SecondaryText}" Margin="0,2,0,0" TextWrapping="Wrap" />
+                                </StackPanel>
+                                <CheckBox Grid.Column="1" Style="{StaticResource ToggleSwitchStyle}" IsChecked="{Binding CaptureModuleEnabled}" />
+                            </Grid>
+                            <Grid Margin="0,12,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                                    <TextBlock Text="{DynamicResource Settings_StartWithWindows}" FontSize="12.5" FontWeight="Medium" />
+                                    <TextBlock Text="{DynamicResource Capture_SettingsStartWithWindowsDesc}" Style="{StaticResource CaptionText}" Margin="0,2,0,0" TextWrapping="Wrap" />
+                                </StackPanel>
+                                <CheckBox Grid.Column="1" Style="{StaticResource ToggleSwitchStyle}" IsChecked="{Binding StartWithWindows}" />
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Global Hotkeys & OS Conflict Detector -->
+                    <Border Style="{StaticResource SurfacePanel}" Padding="20,16" Margin="0,0,0,12"
+                            IsEnabled="{Binding CaptureModuleEnabled}">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                                    <TextBlock Text="{DynamicResource Capture_HotkeysTitle}" Style="{StaticResource SectionHeadingText}" />
+                                    <TextBlock Text="{DynamicResource Capture_HotkeysDesc}" Style="{StaticResource SecondaryText}" Margin="0,2,0,0" TextWrapping="Wrap" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top">
+                                    <Button Style="{StaticResource SecondaryButton}" Padding="10,5" MinHeight="30" Margin="0,0,6,0"
+                                            Command="{Binding ApplyHotkeysCommand}" Content="{DynamicResource Capture_HotkeysApply}" />
+                                    <Button Style="{StaticResource GhostButton}" Padding="10,5" MinHeight="30"
+                                            Command="{Binding ResetCaptureHotkeysCommand}" Content="{DynamicResource Capture_HotkeysReset}" />
+                                </StackPanel>
+                            </Grid>
+
+                            <!-- Print Screen Conflict Guidance Banner (Never alters Windows settings silently) -->
+                            <Border Padding="12,10" CornerRadius="8" Margin="0,0,0,10"
+                                    Background="{DynamicResource WarningBgBrush}"
+                                    Visibility="{Binding HasPrintScreenConflict, Converter={StaticResource BoolToVis}}">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="{DynamicResource Capture_PrintScreenConflictBanner}"
+                                               Foreground="{DynamicResource WarningBrush}" FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,12,0" />
+                                    <Button Grid.Column="1" Style="{StaticResource SecondaryButton}" Padding="10,5" MinHeight="30"
+                                            Command="{Binding OpenWindowsKeyboardSettingsCommand}" Content="{DynamicResource Capture_OpenWinKeyboardSettings}" />
+                                </Grid>
+                            </Border>
+
+                            <ItemsControl ItemsSource="{Binding CaptureHotkeys}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid Margin="0,4">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="170" />
+                                                <ColumnDefinition Width="150" />
+                                            </Grid.ColumnDefinitions>
+                                            <CheckBox Grid.Column="0" IsChecked="{Binding Enabled}" VerticalAlignment="Center" Margin="0,0,10,0" />
+                                            <TextBlock Grid.Column="1" Text="{Binding Title}" VerticalAlignment="Center" FontSize="12.5" FontWeight="Medium" />
+                                            <TextBox Grid.Column="2" Text="{Binding ShortcutText, UpdateSourceTrigger=PropertyChanged}"
+                                                     MinHeight="30" Margin="0,0,10,0" VerticalContentAlignment="Center" />
+                                            <TextBlock Grid.Column="3" Text="{Binding StatusText}" VerticalAlignment="Center" FontSize="11" TextTrimming="CharacterEllipsis">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsRegistered}" Value="True">
+                                                                <Setter Property="Foreground" Value="{DynamicResource SuccessBrush}" />
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding IsConflict}" Value="True">
+                                                                <Setter Property="Foreground" Value="{DynamicResource WarningBrush}" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Post-Capture Behavior & Output Format -->
+                    <Border Style="{StaticResource SurfacePanel}" Padding="20,16" Margin="0,0,0,12"
+                            IsEnabled="{Binding CaptureModuleEnabled}">
+                        <StackPanel>
+                            <TextBlock Text="{DynamicResource Capture_SettingsOutputSection}" Style="{StaticResource SectionHeadingText}" Margin="0,0,0,10" />
+
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBox Grid.Column="0" Text="{Binding CaptureOutputDirectory, UpdateSourceTrigger=LostFocus}" Margin="0,0,8,0" />
+                                <Button Grid.Column="1" Style="{StaticResource SecondaryButton}" Margin="0,0,6,0"
+                                        Command="{Binding BrowseCaptureOutputDirectoryCommand}" Content="{DynamicResource Settings_Browse}" />
+                                <Button Grid.Column="2" Style="{StaticResource GhostButton}"
+                                        Command="{Binding OpenCaptureOutputDirectoryCommand}" Content="{DynamicResource Action_OpenFolder}" />
+                            </Grid>
+
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="16" />
+                                    <ColumnDefinition Width="160" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0">
+                                    <TextBlock Text="{DynamicResource Capture_FileNameTemplate}" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                                    <TextBox Text="{Binding CaptureFileNameTemplate, UpdateSourceTrigger=PropertyChanged}" />
+                                    <TextBlock Text="{Binding CaptureFileNamePreview}" Style="{StaticResource CaptionText}" Margin="0,4,0,0" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="2">
+                                    <TextBlock Text="{DynamicResource Capture_FormatLabel}" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                                    <ComboBox ItemsSource="{Binding CaptureOutputFormats}" SelectedItem="{Binding CaptureImageFormat}">
+                                        <ComboBox.ItemTemplate>
+                                            <DataTemplate><TextBlock Text="{Binding Converter={StaticResource EnumLabel}}" /></DataTemplate>
+                                        </ComboBox.ItemTemplate>
+                                    </ComboBox>
+                                </StackPanel>
+                            </Grid>
+
+                            <WrapPanel Margin="0,4,0,10" VerticalAlignment="Center">
+                                <StackPanel Width="230" Margin="0,0,16,8">
+                                    <TextBlock Text="{DynamicResource Capture_PostActionLabel}" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                                    <ComboBox ItemsSource="{Binding CapturePostActions}" SelectedItem="{Binding CapturePostAction}">
+                                        <ComboBox.ItemTemplate>
+                                            <DataTemplate><TextBlock Text="{Binding Converter={StaticResource EnumLabel}}" /></DataTemplate>
+                                        </ComboBox.ItemTemplate>
+                                    </ComboBox>
+                                </StackPanel>
+                                <StackPanel Width="160" Margin="0,0,16,8">
+                                    <TextBlock Text="{DynamicResource Capture_QualityLabel}" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Right" Text="{Binding CaptureImageQuality, StringFormat={}{0}%}" FontSize="11.5" Margin="8,0,0,0" VerticalAlignment="Center" />
+                                        <Slider Minimum="10" Maximum="100" Value="{Binding CaptureImageQuality}" VerticalAlignment="Center" />
+                                    </DockPanel>
+                                </StackPanel>
+                                <StackPanel Width="150" Margin="0,0,0,8">
+                                    <TextBlock Text="{DynamicResource Capture_PreviewDuration}" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Right" Text="{Binding FloatingPreviewDurationSeconds, StringFormat={}{0}s}" FontSize="11.5" Margin="8,0,0,0" VerticalAlignment="Center" />
+                                        <Slider Minimum="3" Maximum="20" Value="{Binding FloatingPreviewDurationSeconds}" VerticalAlignment="Center" />
+                                    </DockPanel>
+                                </StackPanel>
+                            </WrapPanel>
+
+                            <WrapPanel>
+                                <CheckBox IsChecked="{Binding AutoCopyCaptureToClipboard}" Margin="0,0,16,6" Content="{DynamicResource Capture_AutoCopy}" />
+                                <CheckBox IsChecked="{Binding AutoSaveCapture}" Margin="0,0,16,6" Content="{DynamicResource Capture_AutoSave}" />
+                                <CheckBox IsChecked="{Binding ShowFloatingPreview}" Margin="0,0,16,6" Content="{DynamicResource Capture_ShowFloatingPreview}" />
+                                <CheckBox IsChecked="{Binding StripCaptureMetadata}" Margin="0,0,0,6" Content="{DynamicResource Capture_StripMetadata}" />
+                            </WrapPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Screen Recording & WASAPI Audio Defaults -->
+                    <Border Style="{StaticResource SurfacePanel}" Padding="20,16" Margin="0,0,0,12"
+                            IsEnabled="{Binding CaptureModuleEnabled}">
+                        <StackPanel>
+                            <TextBlock Text="{DynamicResource Capture_RecSettingsTitle}" Style="{StaticResource SectionHeadingText}" Margin="0,0,0,10" />
+                            <WrapPanel Margin="0,0,0,10">
+                                <StackPanel Width="120" Margin="0,0,12,8">
+                                    <TextBlock Text="{DynamicResource Capture_FormatLabel}" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                                    <ComboBox ItemsSource="{Binding RecordingOutputFormats}" SelectedItem="{Binding RecordingFormat}">
+                                        <ComboBox.ItemTemplate>
+                                            <DataTemplate><TextBlock Text="{Binding Converter={StaticResource EnumLabel}}" /></DataTemplate>
+                                        </ComboBox.ItemTemplate>
+                                    </ComboBox>
+                                </StackPanel>
+                                <StackPanel Width="136" Margin="0,0,12,8">
+                                    <TextBlock Text="{DynamicResource Capture_RecQualityLabel}" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                                    <ComboBox ItemsSource="{Binding RecordingQualityPresets}" SelectedItem="{Binding RecordingQuality}">
+                                        <ComboBox.ItemTemplate>
+                                            <DataTemplate><TextBlock Text="{Binding Converter={StaticResource EnumLabel}}" /></DataTemplate>
+                                        </ComboBox.ItemTemplate>
+                                    </ComboBox>
+                                </StackPanel>
+                                <StackPanel Width="130" Margin="0,0,12,8">
+                                    <TextBlock Text="FPS" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                                    <ComboBox ItemsSource="{Binding RecordingFpsOptions}" SelectedValue="{Binding RecordingFpsKey}" SelectedValuePath="Value" DisplayMemberPath="Label" />
+                                </StackPanel>
+                                <StackPanel Width="120" Margin="0,0,0,8">
+                                    <TextBlock Text="{DynamicResource Capture_RecCountdownLabel}" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                                    <ComboBox ItemsSource="{Binding RecordingCountdownOptions}" SelectedValue="{Binding RecordingCountdownKey}" SelectedValuePath="Value" DisplayMemberPath="Label" />
+                                </StackPanel>
+                            </WrapPanel>
+
+                            <WrapPanel Margin="0,0,0,10">
+                                <CheckBox IsChecked="{Binding RecordingIncludeCursor}" Margin="0,0,16,6" Content="{DynamicResource Capture_RecIncludeCursor}" />
+                                <CheckBox IsChecked="{Binding RecordingHighlightClicks}" Margin="0,0,16,6" Content="{DynamicResource Capture_RecHighlightClicks}" />
+                                <CheckBox IsChecked="{Binding RecordingSystemAudioEnabled}" Margin="0,0,16,6" Content="{DynamicResource Capture_RecSystemAudio}" />
+                                <CheckBox IsChecked="{Binding RecordingMicrophoneEnabled}" Margin="0,0,0,6" Content="{DynamicResource Capture_RecMicrophone}" />
+                            </WrapPanel>
+
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="12" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0">
+                                    <TextBlock Text="{DynamicResource Capture_RecSysAudioDevice}" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                                    <ComboBox ItemsSource="{Binding SystemAudioDeviceOptions}" SelectedValue="{Binding SelectedSystemAudioDeviceId}" SelectedValuePath="Value" DisplayMemberPath="Label" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="2">
+                                    <TextBlock Text="{DynamicResource Capture_RecMicDevice}" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                                    <ComboBox ItemsSource="{Binding MicrophoneDeviceOptions}" SelectedValue="{Binding SelectedMicrophoneDeviceId}" SelectedValuePath="Value" DisplayMemberPath="Label" />
+                                </StackPanel>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Capture History, Privacy & Retention Policy -->
+                    <Border Style="{StaticResource SurfacePanel}" Padding="20,16" Margin="0,0,0,24"
+                            IsEnabled="{Binding CaptureModuleEnabled}">
+                        <StackPanel>
+                            <TextBlock Text="{DynamicResource Capture_PrivacyHistoryTitle}" Style="{StaticResource SectionHeadingText}" Margin="0,0,0,10" />
+                            <WrapPanel Margin="0,0,0,10">
+                                <CheckBox IsChecked="{Binding RecordCapturesInHistory}" Margin="0,0,16,6" Content="{DynamicResource Capture_RecordInHistory}" />
+                                <CheckBox IsChecked="{Binding ExcludeRedactedCapturesFromHistory}" Margin="0,0,16,6" Content="{DynamicResource Capture_ExcludeRedacted}" />
+                                <CheckBox IsChecked="{Binding AutoIndexCaptureOcr}" Margin="0,0,0,6" Content="{DynamicResource Capture_AutoIndexOcr}" />
+                            </WrapPanel>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="170" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
+                                    <TextBlock Text="{DynamicResource Capture_RetentionTitle}" FontSize="12.5" FontWeight="Medium" />
+                                    <TextBlock Text="{DynamicResource Capture_RetentionDesc}" Style="{StaticResource CaptionText}" Margin="0,2,0,0" TextWrapping="Wrap" />
+                                </StackPanel>
+                                <ComboBox Grid.Column="1" Margin="0,0,8,0" ItemsSource="{Binding CaptureRetentionOptions}"
+                                          SelectedValue="{Binding CaptureRetentionDaysKey}" SelectedValuePath="Value" DisplayMemberPath="Label" />
+                                <Button Grid.Column="2" Style="{StaticResource SecondaryButton}"
+                                        Command="{Binding CleanOldCapturesNowCommand}" Content="{DynamicResource Capture_RetentionCleanNow}" />
+                            </Grid>
+                        </StackPanel>
+                    </Border>
                 </StackPanel>
 
             </StackPanel>

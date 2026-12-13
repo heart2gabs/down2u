@@ -13,7 +13,7 @@ using UniversalVideoDownloader.Infrastructure.Media;
 
 namespace UniversalVideoDownloader.App.ViewModels;
 
-public sealed class HistoryItemViewModel : IDraggableFileItem
+public sealed partial class HistoryItemViewModel : ObservableObject, IDraggableFileItem
 {
     public HistoryEntry Model { get; }
     public string Id => Model.Id;
@@ -30,16 +30,29 @@ public sealed class HistoryItemViewModel : IDraggableFileItem
     public string SizeText => ByteFormatter.FormatBytes(Model.FileSizeBytes);
     public string DateText => Model.DownloadedAtUtc.ToLocalTime().ToString("dd/MM/yyyy HH:mm");
     public bool IsConversion => Model.OperationType == HistoryOperationType.Conversion;
+    public bool IsCapture => Model.OperationType == HistoryOperationType.Capture;
+    public bool HasOcrText => !string.IsNullOrWhiteSpace(Model.OcrText);
+    public bool CanPinImage => FileExists && LocalMediaConverterService.IsSupportedImageFile(FilePath);
     public bool HasRedownloadUrl => !string.IsNullOrWhiteSpace(Model.Url);
     public bool FileExists { get; }
     public bool CanDragOut => FileExists;
     public bool CanSendToConverter => FileExists && LocalMediaConverterService.IsSupportedMediaFile(FilePath);
     public string? DraggableFilePath => FileExists ? FilePath : null;
 
+    [ObservableProperty] private bool _isFavorite;
+    public string FavoriteGlyph => IsFavorite ? "\uE735" : "\uE734";
+
+    partial void OnIsFavoriteChanged(bool value)
+    {
+        Model.IsFavorite = value;
+        OnPropertyChanged(nameof(FavoriteGlyph));
+    }
+
     public HistoryItemViewModel(HistoryEntry model, bool fileExists)
     {
         Model = model;
         FileExists = fileExists;
+        _isFavorite = model.IsFavorite;
     }
 }
 
@@ -51,6 +64,7 @@ public sealed record FilterOption(string Value, string Label)
 public sealed partial class HistoryViewModel : ObservableObject
 {
     private readonly IHistoryRepository _historyRepo;
+    private readonly IRecycleBinService _recycleBin;
     private readonly ShellService _shell;
     private DateTime _lastRedownloadUtc = DateTime.MinValue;
     private string? _lastRedownloadUrl;
@@ -61,6 +75,7 @@ public sealed partial class HistoryViewModel : ObservableObject
     public event EventHandler<string>? RedownloadRequested;
     public event EventHandler<IReadOnlyList<string>>? SendToConverterRequested;
     public event EventHandler<string>? InspectMediaRequested;
+    public event EventHandler<string>? PinCaptureRequested;
     public event EventHandler<(IReadOnlyList<string> Paths, int StartIndex)>? OpenMediaViewerRequested;
     public event EventHandler<(string Message, bool IsError)>? TransientNoticeRequested;
 
@@ -84,6 +99,10 @@ public sealed partial class HistoryViewModel : ObservableObject
     public bool IsFilterAudio => SelectedCategoryFilter == "audio";
     public bool IsFilterImage => SelectedCategoryFilter == "image";
     public bool IsFilterConversions => SelectedCategoryFilter == "conversions";
+    public bool IsFilterScreenshots => SelectedCategoryFilter == "screenshots";
+    public bool IsFilterRecordings => SelectedCategoryFilter == "recordings";
+    public bool IsFilterGifs => SelectedCategoryFilter == "gifs";
+    public bool IsFilterFavorites => SelectedCategoryFilter == "favorites";
 
     public bool HasEntries => !IsEmpty;
     public bool HasSelection => SelectedCount > 0;
@@ -100,9 +119,10 @@ public sealed partial class HistoryViewModel : ObservableObject
             : string.Empty;
     }
 
-    public HistoryViewModel(IHistoryRepository historyRepo, ShellService shell)
+    public HistoryViewModel(IHistoryRepository historyRepo, IRecycleBinService recycleBin, ShellService shell)
     {
         _historyRepo = historyRepo;
+        _recycleBin = recycleBin;
         _shell = shell;
         BuildFilterOptions();
         LocalizationService.Instance.LanguageChanged += (_, _) =>
@@ -195,6 +215,10 @@ public sealed partial class HistoryViewModel : ObservableObject
         OnPropertyChanged(nameof(IsFilterAudio));
         OnPropertyChanged(nameof(IsFilterImage));
         OnPropertyChanged(nameof(IsFilterConversions));
+        OnPropertyChanged(nameof(IsFilterScreenshots));
+        OnPropertyChanged(nameof(IsFilterRecordings));
+        OnPropertyChanged(nameof(IsFilterGifs));
+        OnPropertyChanged(nameof(IsFilterFavorites));
         if (!_suppressFilterRefresh)
             _ = RefreshAsync();
     }
@@ -243,16 +267,29 @@ public sealed partial class HistoryViewModel : ObservableObject
                 "image" => MediaKind.Image,
                 _ => null
             };
-            HistoryOperationType? filterOp = SelectedCategoryFilter == "conversions"
-                ? HistoryOperationType.Conversion
-                : null;
+            HistoryOperationType? filterOp = SelectedCategoryFilter switch
+            {
+                "conversions" => HistoryOperationType.Conversion,
+                "screenshots" or "recordings" or "gifs" => HistoryOperationType.Capture,
+                _ => null
+            };
+            CaptureKind? filterCapture = SelectedCategoryFilter switch
+            {
+                "screenshots" => CaptureKind.Screenshot,
+                "recordings" => CaptureKind.ScreenRecording,
+                "gifs" => CaptureKind.ScreenGif,
+                _ => null
+            };
+            var favoritesOnly = SelectedCategoryFilter == "favorites";
 
-            var rows = await _historyRepo.QueryFilteredAsync(
+            var rows = await _historyRepo.QueryCapturesFilteredAsync(
                 search: search,
                 platformId: plat,
                 format: fmt,
                 mediaKind: filterKind,
                 operationType: filterOp,
+                captureKind: filterCapture,
+                favoritesOnly: favoritesOnly,
                 sortBy: sort,
                 cancellationToken: ct).ConfigureAwait(false);
 
@@ -361,6 +398,28 @@ public sealed partial class HistoryViewModel : ObservableObject
     }
 
     [RelayCommand]
+    private async Task ToggleFavoriteAsync(HistoryItemViewModel? item)
+    {
+        if (item is null) return;
+        var next = !item.IsFavorite;
+        await _historyRepo.SetFavoriteAsync(item.Id, next);
+        item.IsFavorite = next;
+        if (SelectedCategoryFilter == "favorites" && !next)
+        {
+            Entries.Remove(item);
+            IsEmpty = Entries.Count == 0;
+            UpdateSummary();
+        }
+    }
+
+    [RelayCommand]
+    private void PinCapture(HistoryItemViewModel? item)
+    {
+        if (item?.CanPinImage == true)
+            PinCaptureRequested?.Invoke(this, item.FilePath);
+    }
+
+    [RelayCommand]
     private async Task DeleteEntryAsync(HistoryItemViewModel? item)
     {
         if (item is null) return;
@@ -370,6 +429,35 @@ public sealed partial class HistoryViewModel : ObservableObject
         SelectedCount = _selectedItems.Count;
         IsEmpty = Entries.Count == 0;
         UpdateSummary();
+    }
+
+    [RelayCommand]
+    private async Task DeleteFileToRecycleBinAsync(HistoryItemViewModel? item)
+    {
+        if (item is null) return;
+        var loc = LocalizationService.Instance;
+        var confirm = MessageBox.Show(
+            loc.Format("History_DeletePhysicalConfirm", Path.GetFileName(item.FilePath)),
+            loc["History_DeletePhysicalTitle"],
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Warning);
+        if (confirm != MessageBoxResult.Yes)
+            return;
+
+        var recycled = !item.FileExists || _recycleBin.MoveToRecycleBin(item.FilePath);
+        if (!recycled)
+        {
+            TransientNoticeRequested?.Invoke(this, (loc["Error_PermissionDenied"], true));
+            return;
+        }
+
+        await _historyRepo.DeleteAsync(item.Id);
+        Entries.Remove(item);
+        _selectedItems.Remove(item);
+        SelectedCount = _selectedItems.Count;
+        IsEmpty = Entries.Count == 0;
+        UpdateSummary();
+        TransientNoticeRequested?.Invoke(this, (loc["History_DeletedToRecycleBin"], false));
     }
 
     [RelayCommand]

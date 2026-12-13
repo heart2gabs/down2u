@@ -412,6 +412,39 @@ public sealed class EnumFriendlyNameConverter : IValueConverter
                 PlatformSupportLevel.PublicExtractor => loc["Support_PublicExtractor"],
                 _ => "yt-dlp"
             },
+            CaptureOutputFormat cof => cof switch
+            {
+                CaptureOutputFormat.WebP => "WebP",
+                _ => cof.ToString().ToUpperInvariant()
+            },
+            CapturePostAction cpa => cpa switch
+            {
+                CapturePostAction.OpenEditor => loc["Capture_PostActionEditor"],
+                CapturePostAction.ShowFloatingPreview => loc["Capture_PostActionPreview"],
+                CapturePostAction.AutoCopyAndSave => loc["Capture_PostActionCopySave"],
+                CapturePostAction.AutoCopyOnly => loc["Capture_PostActionCopyOnly"],
+                _ => cpa.ToString()
+            },
+            RecordingOutputFormat rof => rof switch
+            {
+                RecordingOutputFormat.WebM => "WebM",
+                _ => rof.ToString().ToUpperInvariant()
+            },
+            RecordingQualityPreset rqp => rqp switch
+            {
+                RecordingQualityPreset.High => loc["Capture_RecQualityHigh"],
+                RecordingQualityPreset.Compact => loc["Capture_RecQualityCompact"],
+                _ => loc["Capture_RecQualityBalanced"]
+            },
+            BeautifulAspectRatio bar => bar switch
+            {
+                BeautifulAspectRatio.Ratio16x9 => "16:9",
+                BeautifulAspectRatio.Ratio4x3 => "4:3",
+                BeautifulAspectRatio.Ratio1x1 => "1:1",
+                BeautifulAspectRatio.Ratio9x16 => "9:16",
+                _ => loc["Capture_AspectAuto"]
+            },
+            ColorFormatMode cfm => cfm.ToString().ToUpperInvariant(),
             _ => value?.ToString() ?? string.Empty
         };
     }

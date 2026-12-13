@@ -36,7 +36,8 @@ public enum HistoryOperationType
 {
     Download,
     Conversion,
-    Tool
+    Tool,
+    Capture
 }
 
 public enum ImageResizeMode
@@ -328,4 +329,129 @@ public enum ImageUpscaleScale
 {
     X2 = 2,
     X4 = 4
+}
+
+// ==================== v2.5 CAPTURE & RECORDING ENUMS ====================
+
+public enum CaptureKind
+{
+    Screenshot,
+    ScrollingScreenshot,
+    ScreenRecording,
+    ScreenGif
+}
+
+public enum CaptureMode
+{
+    Region,
+    Window,
+    Monitor,
+    AllMonitors,
+    Scrolling,
+    RepeatLastRegion
+}
+
+public enum CaptureOutputFormat
+{
+    Png,
+    Jpg,
+    WebP
+}
+
+public enum RecordingOutputFormat
+{
+    Mp4,
+    WebM,
+    Gif
+}
+
+public enum RecordingQualityPreset
+{
+    High,
+    Balanced,
+    Compact
+}
+
+public enum CapturePostAction
+{
+    OpenEditor,
+    ShowFloatingPreview,
+    AutoCopyAndSave,
+    AutoCopyOnly
+}
+
+public enum AnnotationToolType
+{
+    Select,
+    Arrow,
+    Line,
+    Rectangle,
+    Ellipse,
+    Freehand,
+    Text,
+    Highlighter,
+    StepNumber,
+    Blur,
+    Pixelate,
+    Redact,
+    Eraser,
+    Crop
+}
+
+public enum HotkeyAction
+{
+    CaptureRegion,
+    CaptureFullscreen,
+    CaptureActiveWindow,
+    RepeatLastRegion,
+    CaptureOcr,
+    ColorPicker,
+    RecordScreen
+}
+
+[Flags]
+public enum HotkeyModifiers
+{
+    None = 0,
+    Alt = 1,
+    Control = 2,
+    Shift = 4,
+    Win = 8
+}
+
+public enum BeautifulBackgroundType
+{
+    Gradient,
+    Solid
+}
+
+public enum BeautifulAspectRatio
+{
+    Auto,
+    Ratio16x9,
+    Ratio4x3,
+    Ratio1x1,
+    Ratio9x16
+}
+
+public enum CapturePresetType
+{
+    BeautifulScreenshot,
+    Recording
+}
+
+public enum ColorFormatMode
+{
+    Hex,
+    Rgb,
+    Hsl
+}
+
+public enum RecordingState
+{
+    Idle,
+    Countdown,
+    Recording,
+    Paused,
+    Finalizing
 }

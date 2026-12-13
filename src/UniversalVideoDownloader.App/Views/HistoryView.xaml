@@ -45,28 +45,44 @@
         <StackPanel Grid.Row="1" Margin="0,0,0,10">
             <Border Background="{DynamicResource ControlPressedBrush}" CornerRadius="8" Padding="3.5"
                     HorizontalAlignment="Left" Margin="0,0,0,10">
-                <StackPanel Orientation="Horizontal">
-                    <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="HistoryCategory" Padding="12,5"
+                <WrapPanel Orientation="Horizontal">
+                    <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="HistoryCategory" Padding="10,5"
                                  IsChecked="{Binding IsFilterAll, Mode=OneWay}"
                                  Command="{Binding SelectCategoryFilterCommand}" CommandParameter="all"
                                  Content="{DynamicResource History_FilterAll}" />
-                    <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="HistoryCategory" Padding="12,5" Margin="3,0,0,0"
+                    <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="HistoryCategory" Padding="10,5" Margin="3,0,0,0"
                                  IsChecked="{Binding IsFilterVideo, Mode=OneWay}"
                                  Command="{Binding SelectCategoryFilterCommand}" CommandParameter="video"
                                  Content="{DynamicResource Category_Video}" />
-                    <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="HistoryCategory" Padding="12,5" Margin="3,0,0,0"
+                    <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="HistoryCategory" Padding="10,5" Margin="3,0,0,0"
                                  IsChecked="{Binding IsFilterAudio, Mode=OneWay}"
                                  Command="{Binding SelectCategoryFilterCommand}" CommandParameter="audio"
                                  Content="{DynamicResource Category_Audio}" />
-                    <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="HistoryCategory" Padding="12,5" Margin="3,0,0,0"
+                    <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="HistoryCategory" Padding="10,5" Margin="3,0,0,0"
                                  IsChecked="{Binding IsFilterImage, Mode=OneWay}"
                                  Command="{Binding SelectCategoryFilterCommand}" CommandParameter="image"
                                  Content="{DynamicResource Category_Image}" />
-                    <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="HistoryCategory" Padding="12,5" Margin="3,0,0,0"
+                    <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="HistoryCategory" Padding="10,5" Margin="3,0,0,0"
                                  IsChecked="{Binding IsFilterConversions, Mode=OneWay}"
                                  Command="{Binding SelectCategoryFilterCommand}" CommandParameter="conversions"
                                  Content="{DynamicResource History_FilterConversions}" />
-                </StackPanel>
+                    <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="HistoryCategory" Padding="10,5" Margin="3,0,0,0"
+                                 IsChecked="{Binding IsFilterScreenshots, Mode=OneWay}"
+                                 Command="{Binding SelectCategoryFilterCommand}" CommandParameter="screenshots"
+                                 Content="{DynamicResource History_FilterScreenshots}" />
+                    <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="HistoryCategory" Padding="10,5" Margin="3,0,0,0"
+                                 IsChecked="{Binding IsFilterRecordings, Mode=OneWay}"
+                                 Command="{Binding SelectCategoryFilterCommand}" CommandParameter="recordings"
+                                 Content="{DynamicResource History_FilterRecordings}" />
+                    <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="HistoryCategory" Padding="10,5" Margin="3,0,0,0"
+                                 IsChecked="{Binding IsFilterGifs, Mode=OneWay}"
+                                 Command="{Binding SelectCategoryFilterCommand}" CommandParameter="gifs"
+                                 Content="{DynamicResource History_FilterGifs}" />
+                    <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="HistoryCategory" Padding="10,5" Margin="3,0,0,0"
+                                 IsChecked="{Binding IsFilterFavorites, Mode=OneWay}"
+                                 Command="{Binding SelectCategoryFilterCommand}" CommandParameter="favorites"
+                                 Content="{DynamicResource History_FilterFavorites}" />
+                </WrapPanel>
             </Border>
 
             <WrapPanel VerticalAlignment="Center">
@@ -190,20 +206,29 @@
                                 <MenuItem Header="{DynamicResource Action_SendToConverter}"
                                           Command="{Binding PlacementTarget.Tag.SendToConverterCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
                                           CommandParameter="{Binding}" IsEnabled="{Binding CanSendToConverter}" />
+                                <MenuItem Header="{DynamicResource Capture_ActionPin}"
+                                          Command="{Binding PlacementTarget.Tag.PinCaptureCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                          CommandParameter="{Binding}" IsEnabled="{Binding CanPinImage}" />
+                                <MenuItem Header="{DynamicResource History_ToggleFavorite}"
+                                          Command="{Binding PlacementTarget.Tag.ToggleFavoriteCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                          CommandParameter="{Binding}" />
                                 <MenuItem Header="{DynamicResource Action_MediaDetails}"
                                           Command="{Binding PlacementTarget.Tag.InspectMediaCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
                                           CommandParameter="{Binding}" IsEnabled="{Binding FileExists}" />
                                 <Separator />
                                 <MenuItem Header="{DynamicResource Action_DownloadAgain}"
                                           Command="{Binding PlacementTarget.Tag.RedownloadCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
-                                          CommandParameter="{Binding}" />
+                                          CommandParameter="{Binding}" IsEnabled="{Binding HasRedownloadUrl}" />
                                 <MenuItem Header="{DynamicResource Action_CopyLink}"
                                           Command="{Binding PlacementTarget.Tag.CopyUrlCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
-                                          CommandParameter="{Binding}" />
+                                          CommandParameter="{Binding}" IsEnabled="{Binding HasRedownloadUrl}" />
                                 <Separator />
-                                <MenuItem Header="{DynamicResource Action_Delete}"
+                                <MenuItem Header="{DynamicResource History_RemoveOnly}"
                                           Command="{Binding PlacementTarget.Tag.DeleteEntryCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
                                           CommandParameter="{Binding}" />
+                                <MenuItem Header="{DynamicResource History_DeletePhysical}"
+                                          Command="{Binding PlacementTarget.Tag.DeleteFileToRecycleBinCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                          CommandParameter="{Binding}" IsEnabled="{Binding FileExists}" />
                             </ContextMenu>
                         </Border.ContextMenu>
 
@@ -253,6 +278,13 @@
 
                             <!-- Actions -->
                             <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Button Style="{StaticResource GhostButton}"
+                                        Command="{Binding DataContext.ToggleFavoriteCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                        CommandParameter="{Binding}"
+                                        ToolTip="{DynamicResource History_ToggleFavorite}">
+                                    <TextBlock Text="{Binding FavoriteGlyph}" Style="{StaticResource GlyphIcon}" FontSize="13"
+                                               Foreground="{DynamicResource WarningBrush}" />
+                                </Button>
                                 <Button Style="{StaticResource GhostButton}"
                                         Command="{Binding DataContext.ViewInViewerCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                         CommandParameter="{Binding}"

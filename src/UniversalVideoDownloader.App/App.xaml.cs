@@ -11,6 +11,7 @@ using UniversalVideoDownloader.App.ViewModels;
 using UniversalVideoDownloader.Core.Interfaces;
 using UniversalVideoDownloader.Core.Services;
 using UniversalVideoDownloader.Infrastructure.AI;
+using UniversalVideoDownloader.Infrastructure.Capture;
 using UniversalVideoDownloader.Infrastructure.Companion;
 using UniversalVideoDownloader.Infrastructure.Dependencies;
 using UniversalVideoDownloader.Infrastructure.Downloads;
@@ -272,6 +273,9 @@ public partial class App : Application
             vm.Settings.SelectCategoryCommand.Execute("components");
             await Task.Delay(450);
             await SnapAsync("qa_5b_settings_components_dark.png");
+            vm.Settings.SelectCategoryCommand.Execute("capture");
+            await Task.Delay(450);
+            await SnapAsync("qa_5c_settings_capture_dark.png");
             vm.Settings.SelectCategoryCommand.Execute("general");
 
             // Narrow Snap 50/50 resolution (768x640 = 1080p @ 125% half-screen, compact sidebar active)
@@ -468,6 +472,7 @@ public partial class App : Application
                 thumbs?.PruneOldEntries();
 
                 _serviceProvider.GetService<CompanionBridgeServer>()?.Dispose();
+                _serviceProvider.GetService<CaptureCoordinatorService>()?.Dispose();
                 _serviceProvider.GetService<ClipboardMonitorService>()?.Dispose();
                 _serviceProvider.GetService<NotificationService>()?.Dispose();
                 _serviceProvider.GetService<TrayIconService>()?.Dispose();
@@ -490,14 +495,15 @@ public partial class App : Application
     {
         services.AddSingleton(_ => new AppPaths());
         services.AddSingleton<IDiagnosticsLogger, DiagnosticsLogger>();
-        services.AddSingleton<ISettingsService, SettingsService>();
         services.AddSingleton<SqliteConnectionFactory>();
         services.AddSingleton<IHistoryRepository, SqliteHistoryRepository>();
         services.AddSingleton<IDownloadQueueRepository, SqliteDownloadQueueRepository>();
         services.AddSingleton<IRssSubscriptionRepository, SqliteRssRepository>();
         services.AddSingleton<IMediaProfileRepository, SqliteMediaProfileRepository>();
+        services.AddSingleton<ICapturePresetRepository, SqliteCapturePresetRepository>();
         services.AddSingleton<IOptionalComponentRepository, SqliteOptionalComponentRepository>();
         services.AddSingleton<IProfileService, ProfileService>();
+        services.AddSingleton<ISettingsService, SettingsService>();
         services.AddSingleton<AiExecutionGate>();
         services.AddSingleton<ProcessRunner>();
 
@@ -580,6 +586,15 @@ public partial class App : Application
         services.AddSingleton<ILocalOcrService, LocalOcrService>();
         services.AddSingleton<ILocalImageUpscaleService, LocalImageUpscaleService>();
         services.AddSingleton<ILocalAudioEnhanceService, LocalAudioEnhanceService>();
+        services.AddSingleton<IScreenCaptureService, WindowsGraphicsCaptureService>();
+        services.AddSingleton<IGlobalHotkeyService, GlobalHotkeyService>();
+        services.AddSingleton<IBeautifulScreenshotService, BeautifulScreenshotService>();
+        services.AddSingleton<IAnnotationRenderer, AnnotationRenderer>();
+        services.AddSingleton<ICaptureOcrService, CaptureOcrService>();
+        services.AddSingleton<IScrollingCaptureService, ScrollingCaptureService>();
+        services.AddSingleton<WasapiAudioCaptureService>();
+        services.AddSingleton<IWasapiAudioCaptureService>(sp => sp.GetRequiredService<WasapiAudioCaptureService>());
+        services.AddSingleton<IScreenRecorderService, ScreenRecorderService>();
         services.AddSingleton<IAppUpdateService, AppUpdateService>();
         services.AddSingleton<CompanionBridgeServer>();
 
@@ -590,6 +605,7 @@ public partial class App : Application
         services.AddSingleton<ShellService>();
         services.AddSingleton<TrayIconService>();
         services.AddSingleton<NotificationService>();
+        services.AddSingleton<CaptureCoordinatorService>();
 
         // MVVM ViewModels & Shell
         services.AddSingleton<HomeViewModel>();
@@ -604,6 +620,7 @@ public partial class App : Application
         services.AddSingleton<AiOcrViewModel>();
         services.AddSingleton<AiUpscaleViewModel>();
         services.AddSingleton<AiAudioEnhanceViewModel>();
+        services.AddSingleton<BeautifulScreenshotViewModel>();
         services.AddSingleton<ToolsViewModel>();
         services.AddSingleton<MediaViewerViewModel>();
         services.AddSingleton<SettingsViewModel>();

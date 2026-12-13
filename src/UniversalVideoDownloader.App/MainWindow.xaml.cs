@@ -27,6 +27,7 @@ public partial class MainWindow : Window
     private readonly ThemeManager _themeManager;
     private readonly ClipboardMonitorService _clipboardMonitor;
     private readonly TrayIconService _trayIcon;
+    private readonly CaptureCoordinatorService _captureCoordinator;
     private readonly NotificationService _notifications;
 
     private const int SW_SHOW = 5;
@@ -104,6 +105,7 @@ public partial class MainWindow : Window
         ThemeManager themeManager,
         ClipboardMonitorService clipboardMonitor,
         TrayIconService trayIcon,
+        CaptureCoordinatorService captureCoordinator,
         NotificationService notifications)
     {
         // Register SourceInitialized BEFORE InitializeComponent() so our WndProc hook sits ahead of
@@ -116,6 +118,7 @@ public partial class MainWindow : Window
         _themeManager = themeManager;
         _clipboardMonitor = clipboardMonitor;
         _trayIcon = trayIcon;
+        _captureCoordinator = captureCoordinator;
         _notifications = notifications;
 
         DataContext = viewModel;
@@ -194,6 +197,16 @@ public partial class MainWindow : Window
         });
         _trayIcon.PauseAllRequested += (_, _) => Dispatcher.BeginInvoke(() => _viewModel.Downloads.PauseAllCommand.Execute(null));
         _trayIcon.ResumeAllRequested += (_, _) => Dispatcher.BeginInvoke(() => _viewModel.Downloads.ResumeAllCommand.Execute(null));
+        _trayIcon.CaptureRegionRequested += (_, _) => _ = Dispatcher.BeginInvoke(() => _captureCoordinator.StartRegionCaptureAsync());
+        _trayIcon.CaptureFullscreenRequested += (_, _) => _ = Dispatcher.BeginInvoke(() => _captureCoordinator.StartFullscreenCaptureAsync(allMonitors: false));
+        _trayIcon.CaptureActiveWindowRequested += (_, _) => _ = Dispatcher.BeginInvoke(() => _captureCoordinator.StartActiveWindowCaptureAsync());
+        _trayIcon.CaptureDelayedRequested += (_, sec) => _ = Dispatcher.BeginInvoke(() => _captureCoordinator.StartDelayedCaptureAsync(sec));
+        _trayIcon.CaptureScrollingRequested += (_, _) => _ = Dispatcher.BeginInvoke(() => _captureCoordinator.StartScrollingCaptureAsync());
+        _trayIcon.CaptureRecordScreenRequested += (_, _) => _ = Dispatcher.BeginInvoke(() => _captureCoordinator.StartScreenRecordingAsync());
+        _trayIcon.CaptureRecordPauseToggleRequested += (_, _) => Dispatcher.BeginInvoke(() => _captureCoordinator.TogglePauseRecording());
+        _trayIcon.CaptureRecordStopRequested += (_, _) => _ = Dispatcher.BeginInvoke(() => _captureCoordinator.StopRecordingAsync());
+        _trayIcon.CaptureColorPickerRequested += (_, _) => _ = Dispatcher.BeginInvoke(() => _captureCoordinator.StartColorPickerAsync());
+        _trayIcon.CaptureOcrRequested += (_, _) => _ = Dispatcher.BeginInvoke(() => _captureCoordinator.StartInstantOcrAsync());
         _trayIcon.ExitRequested += (_, _) => Dispatcher.BeginInvoke(() =>
         {
             AllowTrueClose = true;

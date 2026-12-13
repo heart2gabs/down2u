@@ -27,6 +27,8 @@ public sealed partial class MainViewModel : ObservableObject
     private readonly IProfileService _profileService;
     private readonly IOptionalComponentManager _optionalComponentManager;
     private readonly CompanionBridgeServer _companionBridge;
+    private readonly CaptureCoordinatorService _captureCoordinator;
+    private readonly TrayIconService _trayIcon;
     private readonly NotificationService _notifications;
     private readonly ShellService _shell;
     private DispatcherTimer? _powerTimer;
@@ -107,7 +109,10 @@ public sealed partial class MainViewModel : ObservableObject
     public bool IsSettingsSelected => SelectedTabIndex == 5;
     public bool HasAnyModalOpen => IsAppUpdatePromptVisible || IsPowerCountdownVisible || IsMediaInspectorVisible || MediaViewer.IsVisible || Home.IsPlatformsDialogOpen;
     public bool IsBackgroundInteractionEnabled => !HasAnyModalOpen;
-    public int ActiveOperationsCount => Downloads.ActiveCount + (Converter.IsConverting ? Math.Max(1, Converter.ActiveProcessingCount) : 0);
+    public int ActiveOperationsCount =>
+        Downloads.ActiveCount +
+        (Converter.IsConverting ? Math.Max(1, Converter.ActiveProcessingCount) : 0) +
+        (_captureCoordinator.IsRecording ? 1 : 0);
     public bool HasActiveOperations => ActiveOperationsCount > 0;
 
     public MainViewModel(
@@ -129,6 +134,8 @@ public sealed partial class MainViewModel : ObservableObject
         IProfileService profileService,
         IOptionalComponentManager optionalComponentManager,
         CompanionBridgeServer companionBridge,
+        CaptureCoordinatorService captureCoordinator,
+        TrayIconService trayIcon,
         NotificationService notifications,
         ShellService shell)
     {
@@ -150,12 +157,18 @@ public sealed partial class MainViewModel : ObservableObject
         _profileService = profileService;
         _optionalComponentManager = optionalComponentManager;
         _companionBridge = companionBridge;
+        _captureCoordinator = captureCoordinator;
+        _trayIcon = trayIcon;
         _notifications = notifications;
         _shell = shell;
 
         _settingsService.SettingsChanged += (_, s) =>
         {
-            Application.Current?.Dispatcher.BeginInvoke(() => ConfigureRssAutoCheckTimer(s.RssAutoCheckIntervalMinutes));
+            Application.Current?.Dispatcher.BeginInvoke(() =>
+            {
+                ConfigureRssAutoCheckTimer(s.RssAutoCheckIntervalMinutes);
+                _trayIcon.SetCaptureModuleEnabled(s.Capture?.CaptureModuleEnabled ?? true);
+            });
         };
 
         Home.NavigateToDownloadsRequested += (_, _) => SelectedTabIndex = 1;
@@ -185,6 +198,7 @@ public sealed partial class MainViewModel : ObservableObject
         };
         History.SendToConverterRequested += async (_, paths) => await SendFilesToConverterAsync(paths);
         History.InspectMediaRequested += async (_, path) => await OpenMediaInspectorAsync(path);
+        History.PinCaptureRequested += (_, path) => _captureCoordinator.PinImageFile(path);
         History.OpenMediaViewerRequested += (_, args) => MediaViewer.Open(args.Paths, args.StartIndex);
         History.TransientNoticeRequested += (_, n) => ShowTransientNotice(n.Message, n.IsError);
 
@@ -203,8 +217,21 @@ public sealed partial class MainViewModel : ObservableObject
             SelectedTabIndex = 3;
             Converter.OpenPresetShortcut(route.Category, route.Preset, route.ImageOp);
         };
+        Tools.CaptureActionRequested += (_, actionId) => _ = HandleToolsCaptureActionAsync(actionId);
         Tools.OpenMediaViewerRequested += (_, args) => MediaViewer.Open(args.Paths, args.StartIndex);
         Tools.TransientNoticeRequested += (_, n) => ShowTransientNotice(n.Message, n.IsError);
+
+        _captureCoordinator.SendToConverterRequested += (_, path) =>
+        {
+            Application.Current?.Dispatcher.BeginInvoke(async () =>
+            {
+                BringToForegroundRequested?.Invoke(this, EventArgs.Empty);
+                await SendFilesToConverterAsync([path]);
+            });
+        };
+        _captureCoordinator.HistoryRecorded += (_, _) => _ = History.RefreshAsync();
+        _captureCoordinator.TransientNoticeRequested += (_, n) => ShowTransientNotice(n.Message, n.IsError);
+        _captureCoordinator.RecordingStateChanged += (_, state) => _trayIcon.SetRecordingState(state);
 
         MediaViewer.SendToConverterRequested += async (_, path) => await SendFilesToConverterAsync([path]);
         MediaViewer.InspectMediaRequested += async (_, path) => await OpenMediaInspectorAsync(path);
@@ -309,6 +336,8 @@ public sealed partial class MainViewModel : ObservableObject
         await _rssService.InitializeAsync();
         await _profileService.InitializeAsync();
         await _optionalComponentManager.InitializeAsync();
+        await _captureCoordinator.InitializeAsync();
+        _trayIcon.SetCaptureModuleEnabled(_settingsService.Current.Capture?.CaptureModuleEnabled ?? true);
         Downloads.LoadInitialSnapshot();
         await History.RefreshAsync();
         await Home.RefreshRecentDownloadsAsync();
@@ -612,6 +641,32 @@ public sealed partial class MainViewModel : ObservableObject
 
         SelectedTabIndex = 3;
         await Converter.AddFilesAsync(list);
+    }
+
+    private async Task HandleToolsCaptureActionAsync(string actionId)
+    {
+        switch (actionId)
+        {
+            case "cap_region":
+                await _captureCoordinator.StartRegionCaptureAsync();
+                break;
+            case "cap_record":
+                await _captureCoordinator.StartScreenRecordingAsync();
+                break;
+            case "cap_color":
+                await _captureCoordinator.StartColorPickerAsync();
+                break;
+            case "cap_ocr":
+                await _captureCoordinator.StartInstantOcrAsync();
+                break;
+            case "cap_scroll":
+                await _captureCoordinator.StartScrollingCaptureAsync();
+                break;
+            case "cap_delay":
+                var delay = _settingsService.Current.Capture?.DefaultDelaySeconds ?? 3;
+                await _captureCoordinator.StartDelayedCaptureAsync(delay);
+                break;
+        }
     }
 
     public async Task OpenMediaInspectorAsync(string filePath)

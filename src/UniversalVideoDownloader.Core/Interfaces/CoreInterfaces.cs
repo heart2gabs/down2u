@@ -71,6 +71,24 @@ public interface IHistoryRepository
         int limit = 500,
         CancellationToken cancellationToken = default) =>
         QueryAsync(search, platformId, format, sortBy, limit, cancellationToken);
+    Task<IReadOnlyList<HistoryEntry>> QueryCapturesFilteredAsync(
+        string? search = null,
+        string? platformId = null,
+        string? format = null,
+        MediaKind? mediaKind = null,
+        HistoryOperationType? operationType = null,
+        CaptureKind? captureKind = null,
+        bool favoritesOnly = false,
+        string sortBy = "date_desc",
+        int limit = 500,
+        CancellationToken cancellationToken = default) =>
+        QueryFilteredAsync(search, platformId, format, mediaKind, operationType, sortBy, limit, cancellationToken);
+    Task SetFavoriteAsync(string id, bool isFavorite, CancellationToken cancellationToken = default) =>
+        Task.CompletedTask;
+    Task UpdateOcrTextAsync(string id, string? ocrText, CancellationToken cancellationToken = default) =>
+        Task.CompletedTask;
+    Task<int> DeleteCapturesOlderThanAsync(DateTime cutoffUtc, bool preserveFavorites = true, CancellationToken cancellationToken = default) =>
+        Task.FromResult(0);
     Task<HistoryEntry?> FindDuplicateAsync(
         string? url,
         string? mediaId = null,
@@ -385,4 +403,100 @@ public interface ILocalAudioEnhanceService
         AudioEnhanceRequest request,
         IProgress<(double Percent, string Status)>? progress = null,
         CancellationToken cancellationToken = default);
+}
+
+// ==================== v2.5 CAPTURE & SCREEN RECORDING INTERFACES ====================
+
+public interface ICapturePresetRepository
+{
+    Task InitializeAsync(CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<CapturePreset>> GetAllAsync(CapturePresetType? presetType = null, CancellationToken cancellationToken = default);
+    Task<CapturePreset?> GetByIdAsync(string id, CancellationToken cancellationToken = default);
+    Task UpsertAsync(CapturePreset preset, CancellationToken cancellationToken = default);
+    Task DeleteAsync(string id, CancellationToken cancellationToken = default);
+}
+
+public interface IScreenCaptureService
+{
+    IReadOnlyList<MonitorInfo> GetMonitors();
+    CaptureRegion GetVirtualDesktopBounds();
+    IReadOnlyList<WindowCaptureTarget> EnumerateVisibleWindows(int? excludeProcessId = null);
+    WindowCaptureTarget? GetForegroundWindowTarget(int? excludeProcessId = null);
+    Task<CaptureOperationResult> CaptureVirtualDesktopAsync(CancellationToken cancellationToken = default);
+    Task<CaptureOperationResult> CaptureMonitorAsync(MonitorInfo monitor, CancellationToken cancellationToken = default);
+    Task<CaptureOperationResult> CaptureRegionAsync(CaptureRegion region, CancellationToken cancellationToken = default);
+    Task<CaptureOperationResult> CaptureWindowAsync(long windowHandle, CancellationToken cancellationToken = default);
+    ColorSample? SamplePixelColor(int physicalX, int physicalY);
+}
+
+public interface IGlobalHotkeyService : IDisposable
+{
+    event EventHandler<HotkeyAction>? HotkeyPressed;
+    bool IsActive { get; }
+    IReadOnlyList<HotkeyRegistrationStatus> ApplyBindings(bool moduleEnabled, IEnumerable<HotkeyBinding> bindings);
+    IReadOnlyList<HotkeyRegistrationStatus> GetCurrentStatuses();
+    void UnregisterAll();
+}
+
+public interface IAnnotationRenderer
+{
+    CaptureExportResult RenderAndExport(CaptureImageBuffer source, CaptureExportRequest request);
+    Task<CaptureExportResult> RenderAndSaveAsync(
+        CaptureImageBuffer source,
+        CaptureExportRequest request,
+        string outputDirectory,
+        string fileNameBase,
+        DuplicateFilePolicy duplicatePolicy = DuplicateFilePolicy.AutoRename,
+        CancellationToken cancellationToken = default);
+}
+
+public interface IBeautifulScreenshotService
+{
+    IReadOnlyList<BeautifulScreenshotPreset> GetBuiltInPresets();
+    CaptureImageBuffer ApplyPreset(CaptureImageBuffer source, BeautifulScreenshotPreset preset);
+    Task<CaptureExportResult> ApplyPresetToFileAsync(
+        string inputFilePath,
+        BeautifulScreenshotPreset preset,
+        CaptureOutputFormat format,
+        int quality,
+        bool stripMetadata,
+        string outputDirectory,
+        DuplicateFilePolicy duplicatePolicy = DuplicateFilePolicy.AutoRename,
+        CancellationToken cancellationToken = default);
+}
+
+public interface ICaptureOcrService
+{
+    Task<OcrResult> ExtractTextFromBufferAsync(
+        CaptureImageBuffer buffer,
+        IReadOnlyList<string>? languages = null,
+        CancellationToken cancellationToken = default);
+}
+
+public interface IScrollingCaptureService
+{
+    Task<ScrollingCaptureResult> CaptureScrollingAsync(
+        ScrollingCaptureRequest request,
+        IProgress<ScrollingCaptureProgress>? progress = null,
+        CancellationToken cancellationToken = default);
+    CaptureImageBuffer StitchFrames(IReadOnlyList<CaptureImageBuffer> frames, int maxTotalHeightPx = 16384);
+}
+
+public interface IWasapiAudioCaptureService : IDisposable
+{
+    IReadOnlyList<AudioDeviceInfo> EnumerateOutputDevices();
+    IReadOnlyList<AudioDeviceInfo> EnumerateInputDevices();
+}
+
+public interface IScreenRecorderService : IDisposable
+{
+    event EventHandler<ScreenRecordingTelemetry>? TelemetryUpdated;
+    RecordingState CurrentState { get; }
+    bool IsRecording => CurrentState is RecordingState.Countdown or RecordingState.Recording or RecordingState.Paused or RecordingState.Finalizing;
+    Task<bool> Is120FpsSupportedAsync(MonitorInfo? targetMonitor, CancellationToken cancellationToken = default);
+    Task<bool> StartAsync(ScreenRecordingRequest request, CancellationToken cancellationToken = default);
+    void Pause();
+    void Resume();
+    Task<ScreenRecordingResult> StopAsync();
+    Task<ScreenRecordingResult> CancelAsync();
 }

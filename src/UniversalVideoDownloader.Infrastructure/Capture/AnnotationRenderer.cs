@@ -1,0 +1,546 @@
+using ImageMagick;
+using ImageMagick.Drawing;
+using UniversalVideoDownloader.Core.Enums;
+using UniversalVideoDownloader.Core.Interfaces;
+using UniversalVideoDownloader.Core.Models;
+using UniversalVideoDownloader.Core.Services;
+using UniversalVideoDownloader.Infrastructure.Media;
+
+namespace UniversalVideoDownloader.Infrastructure.Capture;
+
+/// <summary>
+/// Renders vector annotations and irreversible raster privacy redactions (Blur, Pixelate, Solid Redact)
+/// onto a flattened output image (<c>PNG</c>, <c>JPG</c>, or <c>WebP</c>) via offline <c>Magick.NET-Q8</c>,
+/// guaranteeing zero surviving original pixels, layers, or metadata under redacted zones.
+/// </summary>
+public sealed class AnnotationRenderer : IAnnotationRenderer
+{
+    private readonly IBeautifulScreenshotService _beautifulService;
+
+    public AnnotationRenderer(IBeautifulScreenshotService beautifulService)
+    {
+        _beautifulService = beautifulService;
+        LocalImageProcessingService.EnsureResourceLimitsConfigured();
+    }
+
+    public CaptureExportResult RenderAndExport(CaptureImageBuffer source, CaptureExportRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(request);
+
+        if (source.Width <= 0 || source.Height <= 0 || source.BgraPixels.Length < source.Width * source.Height * 4)
+        {
+            return new CaptureExportResult(false, [], 0, 0, CaptureFilenameHelper.GetImageExtension(request.Format), ErrorResourceKey: "Capture_ErrorInvalidRegion");
+        }
+
+        try
+        {
+            // 1. Apply non-destructive crop first (if requested)
+            var workingBuffer = source;
+            var offsetX = 0.0;
+            var offsetY = 0.0;
+
+            if (request.CropRegion is { IsEmpty: false } crop)
+            {
+                var cropped = WindowsGraphicsCaptureService.CropBuffer(source, crop);
+                if (cropped is not null)
+                {
+                    var normCrop = crop.Normalize().Intersect(new CaptureRegion(0, 0, source.Width, source.Height));
+                    offsetX = normCrop.X;
+                    offsetY = normCrop.Y;
+                    workingBuffer = cropped;
+                }
+            }
+
+            using var image = CreateMagickImageFromBgra(workingBuffer);
+
+            // 2. Render all annotations in exact Z-order directly onto the raster image
+            if (request.Annotations is { Count: > 0 })
+            {
+                foreach (var item in request.Annotations)
+                {
+                    ApplyAnnotation(image, item, offsetX, offsetY);
+                }
+            }
+
+            // 3. Optional Beautiful Screenshot framing (gradients, rounded corners, drop shadow, aspect ratio)
+            MagickImage finalImage = image;
+            MagickImage? beautifiedImage = null;
+            try
+            {
+                if (request.BeautifulPreset is not null)
+                {
+                    var annotatedBuffer = ExtractBgraBuffer(image, workingBuffer.ScreenRegion, workingBuffer.BackendUsed);
+                    var framed = _beautifulService.ApplyPreset(annotatedBuffer, request.BeautifulPreset);
+                    beautifiedImage = CreateMagickImageFromBgra(framed);
+                    finalImage = beautifiedImage;
+                }
+
+                // 4. Flatten & strip metadata so exported file is strictly a single irreversible raster layer
+                finalImage.Alpha(AlphaAction.Set);
+                if (request.Format == CaptureOutputFormat.Jpg)
+                {
+                    finalImage.BackgroundColor = MagickColors.White;
+                    finalImage.Alpha(AlphaAction.Remove);
+                }
+
+                if (request.StripMetadata)
+                {
+                    finalImage.Strip();
+                }
+
+                var ext = CaptureFilenameHelper.GetImageExtension(request.Format);
+                var quality = (uint)Math.Clamp(request.Quality, 10, 100);
+                finalImage.Quality = quality;
+                finalImage.Format = request.Format switch
+                {
+                    CaptureOutputFormat.Jpg => MagickFormat.Jpg,
+                    CaptureOutputFormat.WebP => MagickFormat.WebP,
+                    _ => MagickFormat.Png
+                };
+
+                var encoded = finalImage.ToByteArray();
+                return new CaptureExportResult(
+                    Success: true,
+                    EncodedBytes: encoded,
+                    OutputWidth: (int)finalImage.Width,
+                    OutputHeight: (int)finalImage.Height,
+                    Extension: ext);
+            }
+            finally
+            {
+                beautifiedImage?.Dispose();
+            }
+        }
+        catch (Exception ex)
+        {
+            return new CaptureExportResult(
+                false,
+                [],
+                0,
+                0,
+                CaptureFilenameHelper.GetImageExtension(request.Format),
+                ErrorResourceKey: "Error_ConversionFailure",
+                TechnicalDetails: ex.Message);
+        }
+    }
+
+    public async Task<CaptureExportResult> RenderAndSaveAsync(
+        CaptureImageBuffer source,
+        CaptureExportRequest request,
+        string outputDirectory,
+        string fileNameBase,
+        DuplicateFilePolicy duplicatePolicy = DuplicateFilePolicy.AutoRename,
+        CancellationToken cancellationToken = default)
+    {
+        return await Task.Run(() =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var rendered = RenderAndExport(source, request);
+            if (!rendered.Success || rendered.EncodedBytes.Length == 0)
+                return rendered;
+
+            var dir = string.IsNullOrWhiteSpace(outputDirectory)
+                ? AppSettings.GetDefaultCapturesFolder()
+                : Path.GetFullPath(outputDirectory);
+            Directory.CreateDirectory(dir);
+
+            var (finalPath, skipped) = FilenameSanitizer.ResolveUniqueFilePath(
+                dir,
+                fileNameBase,
+                rendered.Extension,
+                duplicatePolicy);
+
+            if (skipped)
+                return rendered with { OutputFilePath = finalPath };
+
+            // Atomic write via temp file in destination directory
+            var tempPath = finalPath + ".tmp";
+            try
+            {
+                File.WriteAllBytes(tempPath, rendered.EncodedBytes);
+                File.Move(tempPath, finalPath, overwrite: true);
+                return rendered with { OutputFilePath = finalPath };
+            }
+            catch (Exception ex)
+            {
+                try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
+                return rendered with
+                {
+                    Success = false,
+                    ErrorResourceKey = "Error_PermissionDenied",
+                    TechnicalDetails = ex.Message
+                };
+            }
+        }, cancellationToken).ConfigureAwait(false);
+    }
+
+    internal static MagickImage CreateMagickImageFromBgra(CaptureImageBuffer buffer)
+    {
+        var readSettings = new PixelReadSettings((uint)buffer.Width, (uint)buffer.Height, StorageType.Char, PixelMapping.BGRA);
+        var img = new MagickImage();
+        img.ReadPixels(buffer.BgraPixels, readSettings);
+        return img;
+    }
+
+    public static CaptureImageBuffer ExtractBgraBuffer(MagickImage image, CaptureRegion screenRegion, string backendUsed)
+    {
+        var w = (int)image.Width;
+        var h = (int)image.Height;
+        using var pixels = image.GetPixelsUnsafe();
+        var bytes = pixels.ToByteArray(PixelMapping.BGRA) ?? new byte[w * h * 4];
+        return new CaptureImageBuffer
+        {
+            Width = w,
+            Height = h,
+            Stride = w * 4,
+            BgraPixels = bytes,
+            ScreenRegion = screenRegion,
+            BackendUsed = backendUsed
+        };
+    }
+
+    private static void ApplyAnnotation(MagickImage image, AnnotationItem item, double offsetX, double offsetY)
+    {
+        var sx = item.StartX - offsetX;
+        var sy = item.StartY - offsetY;
+        var ex = item.EndX - offsetX;
+        var ey = item.EndY - offsetY;
+
+        switch (item.Tool)
+        {
+            case AnnotationToolType.Blur:
+                ApplyIrreversibleBlur(image, sx, sy, ex, ey, item.BlurRadius);
+                break;
+            case AnnotationToolType.Pixelate:
+                ApplyIrreversiblePixelate(image, sx, sy, ex, ey, item.PixelBlockSize);
+                break;
+            case AnnotationToolType.Redact:
+                ApplyIrreversibleSolidRedact(image, sx, sy, ex, ey, item.ColorHex);
+                break;
+            case AnnotationToolType.Rectangle:
+                DrawRectangle(image, sx, sy, ex, ey, item);
+                break;
+            case AnnotationToolType.Ellipse:
+                DrawEllipse(image, sx, sy, ex, ey, item);
+                break;
+            case AnnotationToolType.Line:
+                DrawLine(image, sx, sy, ex, ey, item);
+                break;
+            case AnnotationToolType.Arrow:
+                DrawArrow(image, sx, sy, ex, ey, item);
+                break;
+            case AnnotationToolType.Freehand:
+                DrawPolyline(image, item, offsetX, offsetY, isHighlighter: false);
+                break;
+            case AnnotationToolType.Highlighter:
+                DrawPolyline(image, item, offsetX, offsetY, isHighlighter: true);
+                break;
+            case AnnotationToolType.StepNumber:
+                DrawStepNumber(image, sx, sy, item);
+                break;
+            case AnnotationToolType.Text:
+                DrawText(image, sx, sy, item);
+                break;
+        }
+    }
+
+    private static CaptureRegion? ClampBoxToImage(MagickImage image, double x1, double y1, double x2, double y2)
+    {
+        var left = (int)Math.Floor(Math.Min(x1, x2));
+        var top = (int)Math.Floor(Math.Min(y1, y2));
+        var right = (int)Math.Ceiling(Math.Max(x1, x2));
+        var bottom = (int)Math.Ceiling(Math.Max(y1, y2));
+
+        var imgBounds = new CaptureRegion(0, 0, (int)image.Width, (int)image.Height);
+        var clipped = new CaptureRegion(left, top, right - left, bottom - top).Intersect(imgBounds);
+        return clipped.IsEmpty ? null : clipped;
+    }
+
+    /// <summary>
+    /// Irreversible destructive Gaussian blur: downscales + blurs + upscales + blurs so original
+    /// high-frequency pixel information (text/passwords/faces) cannot be deconvolved back.
+    /// </summary>
+    private static void ApplyIrreversibleBlur(MagickImage image, double x1, double y1, double x2, double y2, int blurRadius)
+    {
+        var box = ClampBoxToImage(image, x1, y1, x2, y2);
+        if (box is null)
+            return;
+
+        var radius = Math.Clamp(blurRadius, 6, 48);
+        using var patch = (MagickImage)image.CloneArea(new MagickGeometry(box.X, box.Y, (uint)box.Width, (uint)box.Height));
+
+        // Destructive downscale quantization removes fine detail irreversibly before Gaussian smoothing
+        var factor = Math.Max(4, radius / 2);
+        var smallW = (uint)Math.Max(1, box.Width / factor);
+        var smallH = (uint)Math.Max(1, box.Height / factor);
+        patch.FilterType = FilterType.Box;
+        patch.Resize(new MagickGeometry(smallW, smallH) { IgnoreAspectRatio = true });
+        patch.FilterType = FilterType.Triangle;
+        patch.Resize(new MagickGeometry((uint)box.Width, (uint)box.Height) { IgnoreAspectRatio = true });
+        patch.GaussianBlur(0, Math.Max(4.0, radius * 0.55));
+        patch.Alpha(AlphaAction.Opaque);
+
+        image.Composite(patch, box.X, box.Y, CompositeOperator.Copy);
+    }
+
+    /// <summary>
+    /// Irreversible mosaic pixelation: averages each block into a single uniform RGB color and
+    /// replaces every pixel in the block identically, leaving zero residual original pixel variance.
+    /// </summary>
+    private static void ApplyIrreversiblePixelate(MagickImage image, double x1, double y1, double x2, double y2, int blockSize)
+    {
+        var box = ClampBoxToImage(image, x1, y1, x2, y2);
+        if (box is null)
+            return;
+
+        var block = Math.Clamp(blockSize, 4, 64);
+        using var pixels = image.GetPixelsUnsafe();
+        var fullBytes = pixels.ToByteArray(box.X, box.Y, (uint)box.Width, (uint)box.Height, PixelMapping.BGRA);
+        if (fullBytes is null)
+            return;
+
+        var stride = box.Width * 4;
+        for (var by = 0; by < box.Height; by += block)
+        {
+            var bh = Math.Min(block, box.Height - by);
+            for (var bx = 0; bx < box.Width; bx += block)
+            {
+                var bw = Math.Min(block, box.Width - bx);
+                long sumB = 0, sumG = 0, sumR = 0;
+                var count = bw * bh;
+
+                for (var y = by; y < by + bh; y++)
+                {
+                    var rowOff = y * stride;
+                    for (var x = bx; x < bx + bw; x++)
+                    {
+                        var off = rowOff + x * 4;
+                        sumB += fullBytes[off];
+                        sumG += fullBytes[off + 1];
+                        sumR += fullBytes[off + 2];
+                    }
+                }
+
+                var avgB = (byte)(sumB / count);
+                var avgG = (byte)(sumG / count);
+                var avgR = (byte)(sumR / count);
+
+                for (var y = by; y < by + bh; y++)
+                {
+                    var rowOff = y * stride;
+                    for (var x = bx; x < bx + bw; x++)
+                    {
+                        var off = rowOff + x * 4;
+                        fullBytes[off] = avgB;
+                        fullBytes[off + 1] = avgG;
+                        fullBytes[off + 2] = avgR;
+                        fullBytes[off + 3] = 255;
+                    }
+                }
+            }
+        }
+
+        using var mosaicPatch = new MagickImage();
+        mosaicPatch.ReadPixels(fullBytes, new PixelReadSettings((uint)box.Width, (uint)box.Height, StorageType.Char, PixelMapping.BGRA));
+        image.Composite(mosaicPatch, box.X, box.Y, CompositeOperator.Copy);
+    }
+
+    /// <summary>
+    /// Irreversible 100% opaque solid redaction bar overwriting all pixels in the region.
+    /// </summary>
+    private static void ApplyIrreversibleSolidRedact(MagickImage image, double x1, double y1, double x2, double y2, string colorHex)
+    {
+        var box = ClampBoxToImage(image, x1, y1, x2, y2);
+        if (box is null)
+            return;
+
+        var color = ParseColor(colorHex, opacity: 1.0, forceOpaque: true);
+        using var solidPatch = new MagickImage(color, (uint)box.Width, (uint)box.Height);
+        image.Composite(solidPatch, box.X, box.Y, CompositeOperator.Copy);
+    }
+
+    private static void DrawRectangle(MagickImage image, double x1, double y1, double x2, double y2, AnnotationItem item)
+    {
+        var left = Math.Min(x1, x2);
+        var top = Math.Min(y1, y2);
+        var right = Math.Max(x1, x2);
+        var bottom = Math.Max(y1, y2);
+        if (right - left < 1 || bottom - top < 1)
+            return;
+
+        var stroke = ParseColor(item.ColorHex, item.Opacity);
+        new Drawables()
+            .StrokeColor(stroke)
+            .FillColor(MagickColors.Transparent)
+            .StrokeWidth(Math.Clamp(item.StrokeThickness, 1, 32))
+            .EnableStrokeAntialias()
+            .RoundRectangle(left, top, right, bottom, 4, 4)
+            .Draw(image);
+    }
+
+    private static void DrawEllipse(MagickImage image, double x1, double y1, double x2, double y2, AnnotationItem item)
+    {
+        var cx = (x1 + x2) / 2.0;
+        var cy = (y1 + y2) / 2.0;
+        var rx = Math.Abs(x2 - x1) / 2.0;
+        var ry = Math.Abs(y2 - y1) / 2.0;
+        if (rx < 1 || ry < 1)
+            return;
+
+        var stroke = ParseColor(item.ColorHex, item.Opacity);
+        new Drawables()
+            .StrokeColor(stroke)
+            .FillColor(MagickColors.Transparent)
+            .StrokeWidth(Math.Clamp(item.StrokeThickness, 1, 32))
+            .EnableStrokeAntialias()
+            .Ellipse(cx, cy, rx, ry, 0, 360)
+            .Draw(image);
+    }
+
+    private static void DrawLine(MagickImage image, double x1, double y1, double x2, double y2, AnnotationItem item)
+    {
+        var stroke = ParseColor(item.ColorHex, item.Opacity);
+        new Drawables()
+            .StrokeColor(stroke)
+            .StrokeWidth(Math.Clamp(item.StrokeThickness, 1, 32))
+            .StrokeLineCap(LineCap.Round)
+            .EnableStrokeAntialias()
+            .Line(x1, y1, x2, y2)
+            .Draw(image);
+    }
+
+    private static void DrawArrow(MagickImage image, double x1, double y1, double x2, double y2, AnnotationItem item)
+    {
+        var dx = x2 - x1;
+        var dy = y2 - y1;
+        var length = Math.Sqrt(dx * dx + dy * dy);
+        if (length < 2)
+            return;
+
+        var strokeWidth = Math.Clamp(item.StrokeThickness, 1.5, 32);
+        var headLength = Math.Max(12.0, strokeWidth * 4.2);
+        var headWidth = Math.Max(9.0, strokeWidth * 3.1);
+        var angle = Math.Atan2(dy, dx);
+
+        var shaftEndX = x2 - Math.Cos(angle) * (headLength * 0.65);
+        var shaftEndY = y2 - Math.Sin(angle) * (headLength * 0.65);
+
+        var leftWingX = x2 - Math.Cos(angle - 0.45) * headLength;
+        var leftWingY = y2 - Math.Sin(angle - 0.45) * headLength;
+        var rightWingX = x2 - Math.Cos(angle + 0.45) * headLength;
+        var rightWingY = y2 - Math.Sin(angle + 0.45) * headLength;
+
+        var color = ParseColor(item.ColorHex, item.Opacity);
+        new Drawables()
+            .StrokeColor(color)
+            .FillColor(color)
+            .StrokeWidth(strokeWidth)
+            .StrokeLineCap(LineCap.Round)
+            .EnableStrokeAntialias()
+            .Line(x1, y1, shaftEndX, shaftEndY)
+            .StrokeWidth(1)
+            .Polygon(
+                new PointD(x2, y2),
+                new PointD(leftWingX, leftWingY),
+                new PointD(rightWingX, rightWingY))
+            .Draw(image);
+
+        _ = headWidth;
+    }
+
+    private static void DrawPolyline(MagickImage image, AnnotationItem item, double offsetX, double offsetY, bool isHighlighter)
+    {
+        var pts = item.Points.Count >= 2
+            ? item.Points.Select(p => new PointD(p.X - offsetX, p.Y - offsetY)).ToArray()
+            : [new PointD(item.StartX - offsetX, item.StartY - offsetY), new PointD(item.EndX - offsetX, item.EndY - offsetY)];
+
+        if (pts.Length < 2)
+            return;
+
+        var effOpacity = isHighlighter ? Math.Clamp(item.Opacity, 0.15, 0.55) : Math.Clamp(item.Opacity, 0.05, 1.0);
+        var effWidth = isHighlighter ? Math.Clamp(item.StrokeThickness * 3.5, 10, 48) : Math.Clamp(item.StrokeThickness, 1, 32);
+        var stroke = ParseColor(item.ColorHex, effOpacity);
+
+        new Drawables()
+            .StrokeColor(stroke)
+            .FillColor(MagickColors.Transparent)
+            .StrokeWidth(effWidth)
+            .StrokeLineCap(LineCap.Round)
+            .StrokeLineJoin(LineJoin.Round)
+            .EnableStrokeAntialias()
+            .Polyline(pts)
+            .Draw(image);
+    }
+
+    private static void DrawStepNumber(MagickImage image, double cx, double cy, AnnotationItem item)
+    {
+        var fontSize = Math.Clamp(item.FontSize, 12, 48);
+        var radius = Math.Max(14.0, fontSize * 0.82);
+        var fill = ParseColor(item.ColorHex, item.Opacity);
+        ColorConverterHelper.TryParseHex(item.ColorHex, out var r, out var g, out var b, out _);
+        var textColor = ColorConverterHelper.IsLightColor(r, g, b) ? new MagickColor(17, 18, 24, 255) : MagickColors.White;
+
+        var label = Math.Max(1, item.StepNumber).ToString();
+        new Drawables()
+            .StrokeColor(MagickColors.White)
+            .StrokeWidth(2.0)
+            .FillColor(fill)
+            .EnableStrokeAntialias()
+            .Circle(cx, cy, cx + radius, cy)
+            .Draw(image);
+
+        new Drawables()
+            .Font("Segoe UI")
+            .FontPointSize(fontSize)
+            .FillColor(textColor)
+            .StrokeColor(MagickColors.Transparent)
+            .TextAlignment(TextAlignment.Center)
+            .EnableTextAntialias()
+            .Text(cx, cy + (fontSize * 0.35), label)
+            .Draw(image);
+    }
+
+    private static void DrawText(MagickImage image, double x, double y, AnnotationItem item)
+    {
+        if (string.IsNullOrWhiteSpace(item.Text))
+            return;
+
+        var fontSize = Math.Clamp(item.FontSize, 10, 96);
+        var textColor = ParseColor(item.ColorHex, item.Opacity);
+        var shadowColor = new MagickColor(0, 0, 0, (byte)Math.Clamp((int)(160 * item.Opacity), 0, 255));
+
+        var lines = item.Text.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+        var lineHeight = fontSize * 1.3;
+
+        for (var i = 0; i < lines.Length; i++)
+        {
+            var line = lines[i];
+            if (string.IsNullOrEmpty(line))
+                continue;
+            var baselineY = y + fontSize + (i * lineHeight);
+            new Drawables()
+                .Font("Segoe UI")
+                .FontPointSize(fontSize)
+                .FillColor(shadowColor)
+                .EnableTextAntialias()
+                .Text(x + 1.5, baselineY + 1.5, line)
+                .FillColor(textColor)
+                .Text(x, baselineY, line)
+                .Draw(image);
+        }
+    }
+
+    private static MagickColor ParseColor(string? hex, double opacity, bool forceOpaque = false)
+    {
+        if (!ColorConverterHelper.TryParseHex(hex, out var r, out var g, out var b, out var a))
+        {
+            r = 255; g = 77; b = 79; a = 255;
+        }
+
+        var alpha = forceOpaque
+            ? (byte)255
+            : (byte)Math.Clamp((int)Math.Round(a * Math.Clamp(opacity, 0.0, 1.0)), 0, 255);
+        return new MagickColor(r, g, b, alpha);
+    }
+}

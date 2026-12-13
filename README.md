@@ -5,8 +5,8 @@
 <h1 align="center">down2u</h1>
 
 <p align="center">
-  <strong>From the internet, straight to you.</strong><br/>
-  A fast, native, privacy-first Windows 10/11 desktop media downloader built with C# &amp; .NET 10 (WPF + MVVM).
+  <strong>Download. Capture. Convert. Transform.</strong><br/>
+  A fast, native, privacy-first Windows 10/11 desktop media studio built with C# &amp; .NET 10 (WPF + MVVM).
 </p>
 
 <p align="center">
@@ -44,6 +44,11 @@
 
 ## Key Features
 
+- **Native Screen Capture, Instant Editor & Screen Recorder (`v2.5` — 0 MB Base Bloat)**: Lightweight, optional, 100% local screen capture & recording suite integrated into the System Tray, global hotkeys, **Tools** hub, **Converter**, **History**, and **Settings → Capture** — works instantaneously even while the main window is closed/hidden in the tray:
+  - **Multi-Monitor Capture & Global Hotkeys (`Windows.Graphics.Capture` + DWM/GDI fallback)**: Capture region (`Print Screen`), fullscreen (`Ctrl+Print Screen`), active window (`Alt+Print Screen` with shadowless DWM extended bounds), repeat last region (`Shift+Print Screen`, validated against monitor layout & DPI), or delayed capture (`3s`/`5s`/`10s`) across mixed `PerMonitorV2` DPI scales, negative monitor coordinates, and HDR → SDR displays — with live hotkey conflict detection (never silently modifying Windows settings).
+  - **Instant Editor, Irreversible Privacy Redaction, Floating Preview & Pin**: Floating contextual toolbar right around the selection with arrows, shapes, freehand, highlighter, text, step numbers (`1, 2, 3...`), non-destructive session crop, Undo/Redo, and **irreversible flattened raster Blur, Pixelate, and Solid Redact** (`Magick.NET-Q8`, zero surviving pixels or metadata). Includes non-focus-stealing **Floating Preview** with native **Drag-Out** (`DataFormats.FileDrop` → Discord/WhatsApp/editors) and always-on-top **Pin Screenshot** with scroll zoom & opacity.
+  - **Beautiful Screenshot, Color Picker, Instant OCR & Scrolling Capture**: Built-in & custom SQLite **Beautiful Screenshot** presets (*GitHub / README*, *Documentation*, *16:9 / 1:1 / 9:16*), pixel-loupe **Color Picker** (`Ctrl+Shift+C`, `HEX`/`RGB`/`HSL`), **Instant Screen OCR** (`Ctrl+Shift+X` reusing v2.4 offline `Tesseract 5.5`), and overlap-stitched **Scrolling Capture** with Review & Crop.
+  - **Native Screen Recorder (MP4 / WebM / GIF) + Zero-Dependency WASAPI Audio (`Ctrl+Shift+R`)**: Pipes BGRA frames directly to `FFmpeg` under `WindowsJobObject` (zero orphan processes) with `NVENC`/`AMF`/`QSV` GPU acceleration + automatic CPU fallback, 2-pass palette-optimized GIFs, hardware-gated `120 FPS`, synchronized **System Audio (WASAPI Loopback)** & **Microphone** across unlimited pauses, optional cursor/click highlights, low-disk-space protection, mandatory visible REC HUD excluded from capture (`WDA_EXCLUDEFROMCAPTURE`), and 1-click **Send to Converter**.
 - **100% Local & Optional AI Suite (`v2.4` — 0 MB Base Bloat)**: Privacy-first offline AI tools with **zero AI models or native runtimes bundled in the base installer/portable ZIP** — downloaded strictly on demand into `%LocalAppData%\down2u\models\` (or `./data/models/` in portable mode) from official allowlisted origins with constant-time **SHA-256 verification**, serialized 1-job-at-a-time execution, CPU/GPU selector with automatic CPU fallback, and 1-click clean removal in **Settings → Components & AI** (unified alongside `gallery-dl`):
   - **Automatic Subtitles & Transcription (`Whisper.cpp`, MIT)**: Offline 16 kHz FFmpeg + `whisper-cli.exe` batch transcription (`Tiny`, `Base`, `Small`, `Medium`), auto language detection or *Translate to English*, exports `.srt`, `.vtt`, and clean `.txt`, plus optional lossless video subtitle embedding — accessible in **Tools**, Home **Quick access** (*Subtitles (AI)*), and **Converter**.
   - **Background Removal (`ONNX Runtime DirectML/CPU` + `U²-Netp` / `BiRefNet Lite FP16`)**: Permissive open-license models (`Apache-2.0` / `MIT`, zero `CC-BY-NC` weights) running on NVIDIA/AMD/Intel DirectML GPUs with automatic CPU fallback, transparent PNG/WebP output, batch processing, and **Before / After** checkerboard transparency preview.
