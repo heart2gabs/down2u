@@ -25,6 +25,7 @@ public sealed partial class MainViewModel : ObservableObject
     private readonly IAudioMetadataService _audioMetadataService;
     private readonly IRssSubscriptionService _rssService;
     private readonly IProfileService _profileService;
+    private readonly IOptionalComponentManager _optionalComponentManager;
     private readonly CompanionBridgeServer _companionBridge;
     private readonly NotificationService _notifications;
     private readonly ShellService _shell;
@@ -126,6 +127,7 @@ public sealed partial class MainViewModel : ObservableObject
         IAudioMetadataService audioMetadataService,
         IRssSubscriptionService rssService,
         IProfileService profileService,
+        IOptionalComponentManager optionalComponentManager,
         CompanionBridgeServer companionBridge,
         NotificationService notifications,
         ShellService shell)
@@ -146,6 +148,7 @@ public sealed partial class MainViewModel : ObservableObject
         _audioMetadataService = audioMetadataService;
         _rssService = rssService;
         _profileService = profileService;
+        _optionalComponentManager = optionalComponentManager;
         _companionBridge = companionBridge;
         _notifications = notifications;
         _shell = shell;
@@ -164,6 +167,11 @@ public sealed partial class MainViewModel : ObservableObject
             SelectedTabIndex = 3;
             Converter.OpenImageOperation(op);
         };
+        Home.OpenToolRequested += (_, toolId) =>
+        {
+            SelectedTabIndex = 4;
+            Tools.OpenToolById(toolId);
+        };
 
         Downloads.SendToConverterRequested += async (_, path) => await SendFilesToConverterAsync([path]);
         Downloads.InspectMediaRequested += async (_, path) => await OpenMediaInspectorAsync(path);
@@ -181,6 +189,11 @@ public sealed partial class MainViewModel : ObservableObject
         History.TransientNoticeRequested += (_, n) => ShowTransientNotice(n.Message, n.IsError);
 
         Converter.InspectMediaRequested += async (_, path) => await OpenMediaInspectorAsync(path);
+        Converter.SendToAiSubtitlesRequested += (_, path) =>
+        {
+            SelectedTabIndex = 4;
+            Tools.OpenToolById("ai_subtitles", path);
+        };
         Converter.OpenMediaViewerRequested += (_, args) => MediaViewer.Open(args.Paths, args.StartIndex);
         Converter.TransientNoticeRequested += (_, n) => ShowTransientNotice(n.Message, n.IsError);
         Converter.ConversionHistoryRecorded += (_, _) => _ = History.RefreshAsync();
@@ -281,6 +294,8 @@ public sealed partial class MainViewModel : ObservableObject
 
         if (value != 0)
             Home.StopAudioPreview();
+        if (value != 4)
+            Tools.AiAudioEnhance.StopPreviewCommand.Execute(null);
 
         if (value == 2)
             _ = History.RefreshAsync();
@@ -293,6 +308,7 @@ public sealed partial class MainViewModel : ObservableObject
         await _downloadManager.InitializeAndRestoreQueueAsync();
         await _rssService.InitializeAsync();
         await _profileService.InitializeAsync();
+        await _optionalComponentManager.InitializeAsync();
         Downloads.LoadInitialSnapshot();
         await History.RefreshAsync();
         await Home.RefreshRecentDownloadsAsync();

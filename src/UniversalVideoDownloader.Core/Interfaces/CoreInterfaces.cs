@@ -315,3 +315,74 @@ public interface IDuplicateFinderService
         IProgress<DuplicateScanProgress>? progress = null,
         CancellationToken cancellationToken = default);
 }
+
+// ==================== v2.4 LOCAL AI & OPTIONAL COMPONENTS INTERFACES ====================
+
+public interface IOptionalComponentRepository
+{
+    Task InitializeAsync(CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<InstalledComponentRecord>> GetAllAsync(CancellationToken cancellationToken = default);
+    Task<InstalledComponentRecord?> GetByIdAsync(string componentId, CancellationToken cancellationToken = default);
+    Task UpsertAsync(InstalledComponentRecord record, CancellationToken cancellationToken = default);
+    Task DeleteAsync(string componentId, CancellationToken cancellationToken = default);
+}
+
+public interface IOptionalComponentManager
+{
+    event EventHandler? ComponentsChanged;
+    string ModelsDirectory { get; }
+    IReadOnlyList<OptionalComponentDescriptor> GetCatalog();
+    OptionalComponentDescriptor? GetDescriptor(string componentId);
+    Task InitializeAsync(CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<OptionalComponentStatus>> GetStatusesAsync(CancellationToken cancellationToken = default);
+    Task<OptionalComponentStatus?> GetStatusAsync(string componentId, CancellationToken cancellationToken = default);
+    Task<OptionalComponentInstallResult> InstallAsync(
+        string componentId,
+        IProgress<(double Percent, string Message)>? progress = null,
+        bool forceReinstall = false,
+        CancellationToken cancellationToken = default);
+    Task<bool> RemoveAsync(string componentId, CancellationToken cancellationToken = default);
+    long CalculateTotalInstalledBytes();
+    string? ResolveVerifiedPath(string componentId);
+    bool IsComponentReady(string componentId);
+}
+
+public interface ILocalTranscriptionService
+{
+    Task<TranscriptionResult> TranscribeAsync(
+        TranscriptionRequest request,
+        IProgress<(double Percent, string Status)>? progress = null,
+        CancellationToken cancellationToken = default);
+}
+
+public interface ILocalBackgroundRemovalService
+{
+    Task<BackgroundRemovalResult> RemoveBackgroundAsync(
+        BackgroundRemovalRequest request,
+        IProgress<(double Percent, string Status)>? progress = null,
+        CancellationToken cancellationToken = default);
+}
+
+public interface ILocalOcrService
+{
+    Task<OcrResult> ExtractTextAsync(
+        OcrRequest request,
+        IProgress<(double Percent, string Status)>? progress = null,
+        CancellationToken cancellationToken = default);
+}
+
+public interface ILocalImageUpscaleService
+{
+    Task<ImageUpscaleResult> UpscaleAsync(
+        ImageUpscaleRequest request,
+        IProgress<(double Percent, string Status)>? progress = null,
+        CancellationToken cancellationToken = default);
+}
+
+public interface ILocalAudioEnhanceService
+{
+    Task<AudioEnhanceResult> DenoiseAsync(
+        AudioEnhanceRequest request,
+        IProgress<(double Percent, string Status)>? progress = null,
+        CancellationToken cancellationToken = default);
+}

@@ -4,6 +4,28 @@
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              mc:Ignorable="d">
+    <UserControl.Resources>
+        <!-- Native WPF Checkerboard Brush for Transparent PNG/WebP Cutout Previews -->
+        <DrawingBrush x:Key="TransparencyCheckerBrush" TileMode="Tile" Viewport="0,0,16,16" ViewportUnits="Absolute">
+            <DrawingBrush.Drawing>
+                <DrawingGroup>
+                    <GeometryDrawing Brush="#26808080">
+                        <GeometryDrawing.Geometry>
+                            <RectangleGeometry Rect="0,0,16,16" />
+                        </GeometryDrawing.Geometry>
+                    </GeometryDrawing>
+                    <GeometryDrawing Brush="#4D808080">
+                        <GeometryDrawing.Geometry>
+                            <GeometryGroup>
+                                <RectangleGeometry Rect="0,0,8,8" />
+                                <RectangleGeometry Rect="8,8,8,8" />
+                            </GeometryGroup>
+                        </GeometryDrawing.Geometry>
+                    </GeometryDrawing>
+                </DrawingGroup>
+            </DrawingBrush.Drawing>
+        </DrawingBrush>
+    </UserControl.Resources>
     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="36,24,36,28">
         <StackPanel>
 
@@ -42,6 +64,10 @@
                                          IsChecked="{Binding IsFilterOrg, Mode=OneWay}"
                                          Command="{Binding SelectCategoryFilterCommand}" CommandParameter="organization"
                                          Content="{DynamicResource Tools_CategoryOrg}" />
+                            <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="ToolsCat" Padding="11,5" Margin="3,0,0,0"
+                                         IsChecked="{Binding IsFilterAi, Mode=OneWay}"
+                                         Command="{Binding SelectCategoryFilterCommand}" CommandParameter="ai"
+                                         Content="{DynamicResource Tools_FilterAi}" />
                         </StackPanel>
                     </Border>
                 </WrapPanel>
@@ -77,11 +103,19 @@
                                                         <TextBlock Text="{Binding Glyph}" Style="{StaticResource GlyphIcon}" FontSize="16"
                                                                    Foreground="{DynamicResource AccentBrush}" />
                                                     </Border>
-                                                    <Border HorizontalAlignment="Right" VerticalAlignment="Top" Padding="7,2" CornerRadius="4"
-                                                            Background="{DynamicResource BadgeNeutralBgBrush}">
-                                                        <TextBlock Text="{Binding CategoryBadge}" FontSize="10.5" FontWeight="SemiBold"
-                                                                   Foreground="{DynamicResource TextSecondaryBrush}" />
-                                                    </Border>
+                                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top">
+                                                        <Border Padding="6,2" CornerRadius="4" Margin="0,0,5,0"
+                                                                Background="{DynamicResource AccentSubtleBrush}"
+                                                                Visibility="{Binding IsAiTool, Converter={StaticResource BoolToVis}}">
+                                                            <TextBlock Text="{DynamicResource Tools_BadgeLocalAi}" FontSize="10" FontWeight="SemiBold"
+                                                                       Foreground="{DynamicResource AccentBrush}" />
+                                                        </Border>
+                                                        <Border Padding="7,2" CornerRadius="4"
+                                                                Background="{DynamicResource BadgeNeutralBgBrush}">
+                                                            <TextBlock Text="{Binding CategoryBadge}" FontSize="10.5" FontWeight="SemiBold"
+                                                                       Foreground="{DynamicResource TextSecondaryBrush}" />
+                                                        </Border>
+                                                    </StackPanel>
                                                 </Grid>
                                                 <TextBlock Text="{Binding Title}" FontSize="14" FontWeight="SemiBold"
                                                            Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap" />
@@ -117,6 +151,670 @@
 
                 <TextBlock Text="{Binding ActiveToolTitle}" Style="{StaticResource PageTitleText}" FontSize="23" />
                 <TextBlock Text="{Binding ActiveToolSubtitle}" Style="{StaticResource SecondaryText}" Margin="0,4,0,16" TextWrapping="Wrap" />
+
+                <!-- ==================== TOOL v2.4.1: AI SUBTITLES & TRANSCRIPTION (WHISPER.CPP) ==================== -->
+                <StackPanel DataContext="{Binding AiTranscription}"
+                            Visibility="{Binding DataContext.IsAiTranscriptionActive, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource BoolToVis}}">
+                    <!-- Inline On-Demand Component Banner -->
+                    <Border Style="{StaticResource SurfacePanel}" Padding="16,12" Margin="0,0,0,12"
+                            Background="{DynamicResource AccentSubtleBrush}" BorderBrush="{DynamicResource AccentSubtleBorderBrush}"
+                            Visibility="{Binding NeedsComponentInstall, Converter={StaticResource BoolToVis}}">
+                        <StackPanel>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="{Binding MissingComponentLabel}" FontSize="12.5" TextWrapping="Wrap"
+                                           VerticalAlignment="Center" Margin="0,0,12,0" />
+                                <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                    <Button Style="{StaticResource PrimaryButton}" Padding="12,5" MinHeight="30" FontSize="12"
+                                            Visibility="{Binding IsInstallingComponent, Converter={StaticResource InverseBoolToVis}}"
+                                            Command="{Binding InstallRequiredComponentCommand}"
+                                            Content="{DynamicResource AiTool_InstallModelBtn}" />
+                                    <Button Style="{StaticResource SecondaryButton}" Padding="10,5" MinHeight="30" FontSize="12"
+                                            Visibility="{Binding IsInstallingComponent, Converter={StaticResource BoolToVis}}"
+                                            Command="{Binding CancelWorkCommand}" Content="{DynamicResource Action_Cancel}" />
+                                </StackPanel>
+                            </Grid>
+                            <ProgressBar Value="{Binding InstallProgressPercent}" Maximum="100" Height="4" Margin="0,8,0,0"
+                                         Visibility="{Binding IsInstallingComponent, Converter={StaticResource BoolToVis}}" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Controls & Queue -->
+                    <Border Style="{StaticResource SurfacePanel}" Padding="18,16" Margin="0,0,0,12">
+                        <StackPanel>
+                            <WrapPanel Margin="0,0,0,12" VerticalAlignment="Center">
+                                <Button Style="{StaticResource SecondaryButton}" Margin="0,0,8,6"
+                                        Command="{Binding PickMediaFilesCommand}"
+                                        IsEnabled="{Binding IsRunning, Converter={StaticResource InverseBool}}"
+                                        Content="{DynamicResource AiWhisper_PickFiles}" />
+                                <Button Style="{StaticResource GhostButton}" Margin="0,0,8,6"
+                                        Command="{Binding ClearQueueCommand}"
+                                        Visibility="{Binding HasQueueItems, Converter={StaticResource BoolToVis}}"
+                                        IsEnabled="{Binding IsRunning, Converter={StaticResource InverseBool}}"
+                                        Content="{DynamicResource Action_Clear}" />
+                                <Button Style="{StaticResource GhostButton}" Margin="0,0,0,6"
+                                        Command="{Binding PickOutputDirectoryCommand}"
+                                        IsEnabled="{Binding IsRunning, Converter={StaticResource InverseBool}}"
+                                        Content="{DynamicResource Tools_FramesChooseDir}" />
+                            </WrapPanel>
+
+                            <WrapPanel Margin="0,0,0,10">
+                                <StackPanel Width="210" Margin="0,0,12,8">
+                                    <TextBlock Text="{DynamicResource AiWhisper_ModelLabel}" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                                    <ComboBox ItemsSource="{Binding ModelSizes}" SelectedItem="{Binding SelectedModel}"
+                                              IsEnabled="{Binding IsRunning, Converter={StaticResource InverseBool}}">
+                                        <ComboBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding Converter={StaticResource EnumLabel}}" />
+                                            </DataTemplate>
+                                        </ComboBox.ItemTemplate>
+                                    </ComboBox>
+                                </StackPanel>
+
+                                <StackPanel Width="190" Margin="0,0,12,8">
+                                    <TextBlock Text="{DynamicResource AiWhisper_LangLabel}" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                                    <ComboBox ItemsSource="{Binding LanguageOptions}" SelectedValue="{Binding SelectedLanguage}"
+                                              SelectedValuePath="Value" DisplayMemberPath="Label"
+                                              IsEnabled="{Binding IsRunning, Converter={StaticResource InverseBool}}" />
+                                </StackPanel>
+                            </WrapPanel>
+
+                            <WrapPanel Margin="0,0,0,12">
+                                <CheckBox IsChecked="{Binding ExportSrt}" Margin="0,0,16,6" Content=".SRT" />
+                                <CheckBox IsChecked="{Binding ExportVtt}" Margin="0,0,16,6" Content=".VTT" />
+                                <CheckBox IsChecked="{Binding ExportTxt}" Margin="0,0,16,6" Content=".TXT" />
+                                <CheckBox IsChecked="{Binding TranslateToEnglish}" Margin="0,0,16,6" Content="{DynamicResource AiWhisper_TranslateEn}" />
+                                <CheckBox IsChecked="{Binding EmbedSubtitlesInVideo}" Margin="0,0,0,6" Content="{DynamicResource AiWhisper_EmbedInVideo}" />
+                            </WrapPanel>
+
+                            <WrapPanel VerticalAlignment="Center">
+                                <Button Style="{StaticResource PrimaryButton}" Margin="0,0,10,4"
+                                        Command="{Binding StartTranscriptionCommand}"
+                                        IsEnabled="{Binding CanStart}"
+                                        Content="{DynamicResource AiWhisper_StartBtn}" />
+                                <Button Style="{StaticResource SecondaryButton}" Margin="0,0,10,4"
+                                        Visibility="{Binding IsRunning, Converter={StaticResource BoolToVis}}"
+                                        Command="{Binding CancelWorkCommand}" Content="{DynamicResource Action_Cancel}" />
+                                <Button Style="{StaticResource SecondaryButton}" Margin="0,0,8,4"
+                                        Visibility="{Binding HasOutputFile, Converter={StaticResource BoolToVis}}"
+                                        Command="{Binding OpenOutputFolderCommand}" Content="{DynamicResource Action_OpenFolder}" />
+                            </WrapPanel>
+
+                            <ProgressBar Value="{Binding OverallProgressPercent}" Maximum="100" Height="4" Margin="0,10,0,0"
+                                         Visibility="{Binding IsRunning, Converter={StaticResource BoolToVis}}" />
+                            <TextBlock Text="{Binding StatusBannerText}" Style="{StaticResource CaptionText}" Margin="0,6,0,0"
+                                       Visibility="{Binding StatusBannerText, Converter={StaticResource StringToVis}}" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Batch File Queue -->
+                    <Border Style="{StaticResource SurfacePanel}" Padding="14,10" Margin="0,0,0,12"
+                            Visibility="{Binding HasQueueItems, Converter={StaticResource BoolToVis}}">
+                        <ItemsControl ItemsSource="{Binding QueueItems}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Padding="8,6" Margin="0,0,0,4" CornerRadius="6" Background="{DynamicResource InputFillBrush}">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Grid.Column="0" Text="{Binding FileName}" FontSize="12.5" FontWeight="Medium"
+                                                       VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,10,0" ToolTip="{Binding FilePath}" />
+                                            <TextBlock Grid.Column="1" Text="{Binding StatusText}" Style="{StaticResource CaptionText}"
+                                                       VerticalAlignment="Center" Margin="0,0,8,0" />
+                                            <Button Grid.Column="2" Style="{StaticResource DangerGhostButton}" Padding="6,2" MinHeight="24"
+                                                    Command="{Binding DataContext.RemoveItemCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                    CommandParameter="{Binding}">
+                                                <TextBlock Text="&#xE711;" Style="{StaticResource GlyphIcon}" FontSize="10" />
+                                            </Button>
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </Border>
+
+                    <!-- Editable Transcript Preview -->
+                    <Border Style="{StaticResource SurfacePanel}" Padding="16,14" Margin="0,0,0,16"
+                            Visibility="{Binding HasTranscriptPreview, Converter={StaticResource BoolToVis}}">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,8">
+                                <TextBlock Text="{DynamicResource AiWhisper_PreviewTitle}" Style="{StaticResource SectionHeadingText}" VerticalAlignment="Center" />
+                                <Button Style="{StaticResource SecondaryButton}" HorizontalAlignment="Right" Padding="10,4" MinHeight="28" FontSize="12"
+                                        Command="{Binding CopyTranscriptCommand}" Content="{DynamicResource AiTool_CopyText}" />
+                            </Grid>
+                            <TextBox Text="{Binding TranscriptPreview, Mode=TwoWay}" AcceptsReturn="True" TextWrapping="Wrap"
+                                     MinHeight="150" MaxHeight="300" VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Top" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
+                <!-- ==================== TOOL v2.4.2: AI BACKGROUND REMOVAL (ONNX DIRECTML/CPU) ==================== -->
+                <StackPanel DataContext="{Binding AiBgRemoval}"
+                            Visibility="{Binding DataContext.IsAiBgRemovalActive, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource BoolToVis}}">
+                    <Border Style="{StaticResource SurfacePanel}" Padding="16,12" Margin="0,0,0,12"
+                            Background="{DynamicResource AccentSubtleBrush}" BorderBrush="{DynamicResource AccentSubtleBorderBrush}"
+                            Visibility="{Binding NeedsComponentInstall, Converter={StaticResource BoolToVis}}">
+                        <StackPanel>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="{Binding MissingComponentLabel}" FontSize="12.5" TextWrapping="Wrap"
+                                           VerticalAlignment="Center" Margin="0,0,12,0" />
+                                <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                    <Button Style="{StaticResource PrimaryButton}" Padding="12,5" MinHeight="30" FontSize="12"
+                                            Visibility="{Binding IsInstallingComponent, Converter={StaticResource InverseBoolToVis}}"
+                                            Command="{Binding InstallRequiredComponentCommand}"
+                                            Content="{DynamicResource AiTool_InstallModelBtn}" />
+                                    <Button Style="{StaticResource SecondaryButton}" Padding="10,5" MinHeight="30" FontSize="12"
+                                            Visibility="{Binding IsInstallingComponent, Converter={StaticResource BoolToVis}}"
+                                            Command="{Binding CancelWorkCommand}" Content="{DynamicResource Action_Cancel}" />
+                                </StackPanel>
+                            </Grid>
+                            <ProgressBar Value="{Binding InstallProgressPercent}" Maximum="100" Height="4" Margin="0,8,0,0"
+                                         Visibility="{Binding IsInstallingComponent, Converter={StaticResource BoolToVis}}" />
+                        </StackPanel>
+                    </Border>
+
+                    <Border Style="{StaticResource SurfacePanel}" Padding="18,16" Margin="0,0,0,12">
+                        <StackPanel>
+                            <WrapPanel Margin="0,0,0,12">
+                                <Button Style="{StaticResource SecondaryButton}" Margin="0,0,8,6"
+                                        Command="{Binding PickImagesCommand}"
+                                        IsEnabled="{Binding IsRunning, Converter={StaticResource InverseBool}}"
+                                        Content="{DynamicResource AiBg_PickImages}" />
+                                <Button Style="{StaticResource GhostButton}" Margin="0,0,8,6"
+                                        Command="{Binding ClearItemsCommand}"
+                                        Visibility="{Binding HasItems, Converter={StaticResource BoolToVis}}"
+                                        IsEnabled="{Binding IsRunning, Converter={StaticResource InverseBool}}"
+                                        Content="{DynamicResource Action_Clear}" />
+                                <Button Style="{StaticResource GhostButton}" Margin="0,0,0,6"
+                                        Command="{Binding PickOutputDirectoryCommand}"
+                                        IsEnabled="{Binding IsRunning, Converter={StaticResource InverseBool}}"
+                                        Content="{DynamicResource Tools_FramesChooseDir}" />
+                            </WrapPanel>
+
+                            <WrapPanel Margin="0,0,0,12">
+                                <StackPanel Width="240" Margin="0,0,12,8">
+                                    <TextBlock Text="{DynamicResource AiBg_ModelLabel}" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                                    <ComboBox ItemsSource="{Binding Models}" SelectedItem="{Binding SelectedModel}"
+                                              IsEnabled="{Binding IsRunning, Converter={StaticResource InverseBool}}">
+                                        <ComboBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding Converter={StaticResource EnumLabel}}" />
+                                            </DataTemplate>
+                                        </ComboBox.ItemTemplate>
+                                    </ComboBox>
+                                </StackPanel>
+
+                                <StackPanel Width="130" Margin="0,0,12,8">
+                                    <TextBlock Text="{DynamicResource Preview_Format}" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                                    <ComboBox ItemsSource="{Binding OutputFormats}" SelectedItem="{Binding SelectedOutputFormat}"
+                                              IsEnabled="{Binding IsRunning, Converter={StaticResource InverseBool}}">
+                                        <ComboBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding Converter={StaticResource EnumLabel}}" />
+                                            </DataTemplate>
+                                        </ComboBox.ItemTemplate>
+                                    </ComboBox>
+                                </StackPanel>
+
+                                <StackPanel Width="160" Margin="0,0,12,8" Visibility="{Binding IsWebpSelected, Converter={StaticResource BoolToVis}}">
+                                    <TextBlock Text="{DynamicResource Image_Quality}" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                                    <Slider Minimum="50" Maximum="100" Value="{Binding WebpQuality, Mode=TwoWay}" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </WrapPanel>
+
+                            <WrapPanel VerticalAlignment="Center">
+                                <Button Style="{StaticResource PrimaryButton}" Margin="0,0,10,4"
+                                        Command="{Binding RunBackgroundRemovalCommand}"
+                                        IsEnabled="{Binding CanRun}"
+                                        Content="{DynamicResource AiBg_StartBtn}" />
+                                <Button Style="{StaticResource SecondaryButton}" Margin="0,0,10,4"
+                                        Visibility="{Binding IsRunning, Converter={StaticResource BoolToVis}}"
+                                        Command="{Binding CancelWorkCommand}" Content="{DynamicResource Action_Cancel}" />
+                                <Button Style="{StaticResource SecondaryButton}" Margin="0,0,8,4"
+                                        Visibility="{Binding HasBeforeAfter, Converter={StaticResource BoolToVis}}"
+                                        Command="{Binding OpenOutputFolderCommand}" Content="{DynamicResource Action_OpenFolder}" />
+                                <Button Style="{StaticResource GhostButton}" Margin="0,0,8,4"
+                                        Visibility="{Binding HasBeforeAfter, Converter={StaticResource BoolToVis}}"
+                                        Command="{Binding CopyOutputFileCommand}" Content="{DynamicResource Action_CopyFile}" />
+                                <Button Style="{StaticResource GhostButton}" Margin="0,0,0,4"
+                                        Visibility="{Binding HasBeforeAfter, Converter={StaticResource BoolToVis}}"
+                                        Command="{Binding PreviewResultCommand}" Content="{DynamicResource Viewer_OpenQuickPreview}" />
+                            </WrapPanel>
+
+                            <ProgressBar Value="{Binding ProgressPercent}" Maximum="100" Height="4" Margin="0,10,0,0"
+                                         Visibility="{Binding IsRunning, Converter={StaticResource BoolToVis}}" />
+                            <TextBlock Text="{Binding StatusText}" Style="{StaticResource CaptionText}" Margin="0,6,0,0"
+                                       Visibility="{Binding StatusText, Converter={StaticResource StringToVis}}" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Batch Items List -->
+                    <Border Style="{StaticResource SurfacePanel}" Padding="14,10" Margin="0,0,0,12"
+                            Visibility="{Binding HasItems, Converter={StaticResource BoolToVis}}">
+                        <ItemsControl ItemsSource="{Binding Items}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Padding="8,6" Margin="0,0,0,4" CornerRadius="6" Background="{DynamicResource InputFillBrush}">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Grid.Column="0" Text="{Binding FileName}" FontSize="12.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Grid.Column="1" Text="{Binding StatusText}" Style="{StaticResource CaptionText}" VerticalAlignment="Center" Margin="8,0" />
+                                            <Button Grid.Column="2" Style="{StaticResource DangerGhostButton}" Padding="6,2" MinHeight="24"
+                                                    Command="{Binding DataContext.RemoveItemCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                    CommandParameter="{Binding}">
+                                                <TextBlock Text="&#xE711;" Style="{StaticResource GlyphIcon}" FontSize="10" />
+                                            </Button>
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </Border>
+
+                    <!-- Before / After Comparison with Checkerboard Transparency Grid -->
+                    <Border Style="{StaticResource SurfacePanel}" Padding="16,14" Margin="0,0,0,16"
+                            Visibility="{Binding HasBeforeAfter, Converter={StaticResource BoolToVis}}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="12" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0">
+                                <TextBlock Text="{DynamicResource AiTool_Before}" Style="{StaticResource CaptionText}" Margin="0,0,0,6" />
+                                <Border Height="220" CornerRadius="8" Background="{DynamicResource InputFillBrush}" ClipToBounds="True">
+                                    <Image Source="{Binding BeforeImagePath, Converter={StaticResource FilePathToImg}}" Stretch="Uniform" />
+                                </Border>
+                            </StackPanel>
+                            <StackPanel Grid.Column="2">
+                                <TextBlock Text="{DynamicResource AiTool_After}" Style="{StaticResource CaptionText}" Margin="0,0,0,6" />
+                                <Border Height="220" CornerRadius="8" Background="{StaticResource TransparencyCheckerBrush}"
+                                        BorderBrush="{DynamicResource HairlineBorderBrush}" BorderThickness="1" ClipToBounds="True">
+                                    <Image Source="{Binding AfterImagePath, Converter={StaticResource FilePathToImg}}" Stretch="Uniform" />
+                                </Border>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+                </StackPanel>
+
+                <!-- ==================== TOOL v2.4.3: AI IMAGE OCR (TESSERACT 5.5) ==================== -->
+                <StackPanel DataContext="{Binding AiOcr}"
+                            Visibility="{Binding DataContext.IsAiOcrActive, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource BoolToVis}}">
+                    <Border Style="{StaticResource SurfacePanel}" Padding="16,12" Margin="0,0,0,12"
+                            Background="{DynamicResource AccentSubtleBrush}" BorderBrush="{DynamicResource AccentSubtleBorderBrush}"
+                            Visibility="{Binding NeedsInstall, Converter={StaticResource BoolToVis}}">
+                        <StackPanel>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="{Binding MissingComponentLabel}" FontSize="12.5" TextWrapping="Wrap"
+                                           VerticalAlignment="Center" Margin="0,0,12,0" />
+                                <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                    <Button Style="{StaticResource PrimaryButton}" Padding="12,5" MinHeight="30" FontSize="12"
+                                            Visibility="{Binding IsInstallingComponent, Converter={StaticResource InverseBoolToVis}}"
+                                            Command="{Binding InstallRequiredComponentsCommand}"
+                                            Content="{DynamicResource AiTool_InstallModelBtn}" />
+                                    <Button Style="{StaticResource SecondaryButton}" Padding="10,5" MinHeight="30" FontSize="12"
+                                            Visibility="{Binding IsInstallingComponent, Converter={StaticResource BoolToVis}}"
+                                            Command="{Binding CancelWorkCommand}" Content="{DynamicResource Action_Cancel}" />
+                                </StackPanel>
+                            </Grid>
+                            <ProgressBar Value="{Binding InstallProgressPercent}" Maximum="100" Height="4" Margin="0,8,0,0"
+                                         Visibility="{Binding IsInstallingComponent, Converter={StaticResource BoolToVis}}" />
+                        </StackPanel>
+                    </Border>
+
+                    <Border Style="{StaticResource SurfacePanel}" Padding="18,16" Margin="0,0,0,12">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
+                                    <TextBlock Text="{DynamicResource AiOcr_SelectedImages}" Style="{StaticResource CaptionText}" />
+                                    <TextBlock Text="{Binding SelectedFileSummary}" FontSize="13.5" FontWeight="SemiBold" Margin="0,2,0,0"
+                                               Visibility="{Binding HasImages, Converter={StaticResource BoolToVis}}" />
+                                    <TextBlock Text="{DynamicResource AiOcr_NoImagesHint}" Style="{StaticResource SecondaryText}" Margin="0,2,0,0"
+                                               Visibility="{Binding HasImages, Converter={StaticResource InverseBoolToVis}}" />
+                                </StackPanel>
+                                <Button Grid.Column="1" Style="{StaticResource SecondaryButton}"
+                                        Command="{Binding PickImagesCommand}"
+                                        IsEnabled="{Binding IsRunning, Converter={StaticResource InverseBool}}"
+                                        Content="{DynamicResource AiOcr_PickImages}" />
+                            </Grid>
+
+                            <TextBlock Text="{DynamicResource AiOcr_LanguagesLabel}" Style="{StaticResource CaptionText}" Margin="0,0,0,6" />
+                            <ItemsControl ItemsSource="{Binding Languages}" Margin="0,0,0,12">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <WrapPanel />
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <CheckBox IsChecked="{Binding IsSelected}" Margin="0,0,16,6">
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock Text="{Binding Label}" VerticalAlignment="Center" />
+                                                <Ellipse Width="6" Height="6" Margin="6,0,0,0" VerticalAlignment="Center"
+                                                         Fill="{DynamicResource SuccessBrush}"
+                                                         Visibility="{Binding IsInstalled, Converter={StaticResource BoolToVis}}" />
+                                            </StackPanel>
+                                        </CheckBox>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+
+                            <WrapPanel VerticalAlignment="Center">
+                                <Button Style="{StaticResource PrimaryButton}" Margin="0,0,10,4"
+                                        Command="{Binding RunOcrCommand}" IsEnabled="{Binding CanRun}"
+                                        Content="{DynamicResource AiOcr_StartBtn}" />
+                                <Button Style="{StaticResource SecondaryButton}" Margin="0,0,10,4"
+                                        Visibility="{Binding IsRunning, Converter={StaticResource BoolToVis}}"
+                                        Command="{Binding CancelWorkCommand}" Content="{DynamicResource Action_Cancel}" />
+                            </WrapPanel>
+
+                            <ProgressBar IsIndeterminate="True" Height="4" Margin="0,10,0,0"
+                                         Visibility="{Binding IsRunning, Converter={StaticResource BoolToVis}}" />
+                            <TextBlock Text="{Binding StatusText}" Style="{StaticResource CaptionText}" Margin="0,6,0,0"
+                                       Visibility="{Binding StatusText, Converter={StaticResource StringToVis}}" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Extracted Editable Text -->
+                    <Border Style="{StaticResource SurfacePanel}" Padding="16,14" Margin="0,0,0,16"
+                            Visibility="{Binding HasExtractedText, Converter={StaticResource BoolToVis}}">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,8">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock Text="{DynamicResource AiOcr_ResultTitle}" Style="{StaticResource SectionHeadingText}" />
+                                    <TextBlock Text="{Binding MetricsText}" Style="{StaticResource CaptionText}" Margin="10,0,0,0" VerticalAlignment="Center" />
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                    <Button Style="{StaticResource SecondaryButton}" Padding="10,4" MinHeight="28" FontSize="12" Margin="0,0,8,0"
+                                            Command="{Binding CopyTextCommand}" Content="{DynamicResource AiTool_CopyText}" />
+                                    <Button Style="{StaticResource PrimaryButton}" Padding="10,4" MinHeight="28" FontSize="12"
+                                            Command="{Binding ExportTxtCommand}" Content="{DynamicResource AiOcr_ExportTxt}" />
+                                </StackPanel>
+                            </Grid>
+                            <TextBox Text="{Binding ExtractedText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     AcceptsReturn="True" TextWrapping="Wrap" MinHeight="180" MaxHeight="360"
+                                     VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Top" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
+                <!-- ==================== TOOL v2.4.4: AI IMAGE UPSCALE (REAL-ESRGAN VULKAN) ==================== -->
+                <StackPanel DataContext="{Binding AiUpscale}"
+                            Visibility="{Binding DataContext.IsAiUpscaleActive, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource BoolToVis}}">
+                    <Border Style="{StaticResource SurfacePanel}" Padding="16,12" Margin="0,0,0,12"
+                            Background="{DynamicResource AccentSubtleBrush}" BorderBrush="{DynamicResource AccentSubtleBorderBrush}"
+                            Visibility="{Binding NeedsComponentInstall, Converter={StaticResource BoolToVis}}">
+                        <StackPanel>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="{Binding MissingComponentLabel}" FontSize="12.5" TextWrapping="Wrap"
+                                           VerticalAlignment="Center" Margin="0,0,12,0" />
+                                <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                    <Button Style="{StaticResource PrimaryButton}" Padding="12,5" MinHeight="30" FontSize="12"
+                                            Visibility="{Binding IsInstallingComponent, Converter={StaticResource InverseBoolToVis}}"
+                                            Command="{Binding InstallRequiredComponentCommand}"
+                                            Content="{DynamicResource AiTool_InstallModelBtn}" />
+                                    <Button Style="{StaticResource SecondaryButton}" Padding="10,5" MinHeight="30" FontSize="12"
+                                            Visibility="{Binding IsInstallingComponent, Converter={StaticResource BoolToVis}}"
+                                            Command="{Binding CancelWorkCommand}" Content="{DynamicResource Action_Cancel}" />
+                                </StackPanel>
+                            </Grid>
+                            <ProgressBar Value="{Binding InstallProgressPercent}" Maximum="100" Height="4" Margin="0,8,0,0"
+                                         Visibility="{Binding IsInstallingComponent, Converter={StaticResource BoolToVis}}" />
+                        </StackPanel>
+                    </Border>
+
+                    <Border Style="{StaticResource SurfacePanel}" Padding="18,16" Margin="0,0,0,12">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
+                                    <TextBlock Text="{DynamicResource AiUpscale_SelectedImage}" Style="{StaticResource CaptionText}" />
+                                    <TextBlock Text="{Binding InputImageName}" FontSize="13.5" FontWeight="SemiBold" Margin="0,2,0,0"
+                                               Visibility="{Binding HasInputImage, Converter={StaticResource BoolToVis}}" />
+                                    <TextBlock Text="{DynamicResource AiUpscale_NoImageHint}" Style="{StaticResource SecondaryText}" Margin="0,2,0,0"
+                                               Visibility="{Binding HasInputImage, Converter={StaticResource InverseBoolToVis}}" />
+                                    <TextBlock Text="{Binding ProjectedDimensionsText}" Style="{StaticResource CaptionText}" Margin="0,3,0,0"
+                                               Foreground="{DynamicResource AccentBrush}"
+                                               Visibility="{Binding ProjectedDimensionsText, Converter={StaticResource StringToVis}}" />
+                                </StackPanel>
+                                <Button Grid.Column="1" Style="{StaticResource SecondaryButton}"
+                                        Command="{Binding PickImageCommand}"
+                                        IsEnabled="{Binding IsRunning, Converter={StaticResource InverseBool}}"
+                                        Content="{DynamicResource AiUpscale_PickImage}" />
+                            </Grid>
+
+                            <WrapPanel Margin="0,0,0,12">
+                                <StackPanel Width="120" Margin="0,0,12,8">
+                                    <TextBlock Text="{DynamicResource AiUpscale_ScaleLabel}" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                                    <ComboBox ItemsSource="{Binding Scales}" SelectedItem="{Binding SelectedScale}"
+                                              IsEnabled="{Binding IsRunning, Converter={StaticResource InverseBool}}">
+                                        <ComboBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding Converter={StaticResource EnumLabel}}" />
+                                            </DataTemplate>
+                                        </ComboBox.ItemTemplate>
+                                    </ComboBox>
+                                </StackPanel>
+
+                                <StackPanel Width="220" Margin="0,0,12,8">
+                                    <TextBlock Text="{DynamicResource AiUpscale_ModelLabel}" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                                    <ComboBox ItemsSource="{Binding Models}" SelectedItem="{Binding SelectedModel}"
+                                              IsEnabled="{Binding IsRunning, Converter={StaticResource InverseBool}}">
+                                        <ComboBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding Converter={StaticResource EnumLabel}}" />
+                                            </DataTemplate>
+                                        </ComboBox.ItemTemplate>
+                                    </ComboBox>
+                                </StackPanel>
+
+                                <StackPanel Width="120" Margin="0,0,12,8">
+                                    <TextBlock Text="{DynamicResource Preview_Format}" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                                    <ComboBox ItemsSource="{Binding OutputFormats}" SelectedItem="{Binding SelectedOutputFormat}"
+                                              IsEnabled="{Binding IsRunning, Converter={StaticResource InverseBool}}">
+                                        <ComboBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding Converter={StaticResource EnumLabel}}" />
+                                            </DataTemplate>
+                                        </ComboBox.ItemTemplate>
+                                    </ComboBox>
+                                </StackPanel>
+                            </WrapPanel>
+
+                            <WrapPanel VerticalAlignment="Center">
+                                <Button Style="{StaticResource PrimaryButton}" Margin="0,0,10,4"
+                                        Command="{Binding RunUpscaleCommand}" IsEnabled="{Binding CanRun}"
+                                        Content="{DynamicResource AiUpscale_StartBtn}" />
+                                <Button Style="{StaticResource SecondaryButton}" Margin="0,0,10,4"
+                                        Visibility="{Binding IsRunning, Converter={StaticResource BoolToVis}}"
+                                        Command="{Binding CancelWorkCommand}" Content="{DynamicResource Action_Cancel}" />
+                                <Button Style="{StaticResource GhostButton}" Margin="0,0,8,4"
+                                        Command="{Binding PickOutputDirectoryCommand}"
+                                        IsEnabled="{Binding IsRunning, Converter={StaticResource InverseBool}}"
+                                        Content="{DynamicResource Tools_FramesChooseDir}" />
+                                <Button Style="{StaticResource SecondaryButton}" Margin="0,0,8,4"
+                                        Visibility="{Binding HasOutputImage, Converter={StaticResource BoolToVis}}"
+                                        Command="{Binding OpenOutputFolderCommand}" Content="{DynamicResource Action_OpenFolder}" />
+                                <Button Style="{StaticResource GhostButton}" Margin="0,0,0,4"
+                                        Visibility="{Binding HasOutputImage, Converter={StaticResource BoolToVis}}"
+                                        Command="{Binding PreviewComparisonCommand}" Content="{DynamicResource Viewer_OpenQuickPreview}" />
+                            </WrapPanel>
+
+                            <ProgressBar Value="{Binding ProgressPercent}" Maximum="100" Height="4" Margin="0,10,0,0"
+                                         Visibility="{Binding IsRunning, Converter={StaticResource BoolToVis}}" />
+                            <TextBlock Text="{Binding StatusText}" Style="{StaticResource CaptionText}" Margin="0,6,0,0"
+                                       Visibility="{Binding StatusText, Converter={StaticResource StringToVis}}" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Before / After Visual Comparison -->
+                    <Border Style="{StaticResource SurfacePanel}" Padding="16,14" Margin="0,0,0,16"
+                            Visibility="{Binding HasOutputImage, Converter={StaticResource BoolToVis}}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="12" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0">
+                                <TextBlock Text="{DynamicResource AiTool_Before}" Style="{StaticResource CaptionText}" Margin="0,0,0,6" />
+                                <Border Height="220" CornerRadius="8" Background="{DynamicResource InputFillBrush}" ClipToBounds="True">
+                                    <Image Source="{Binding InputImagePath, Converter={StaticResource FilePathToImg}}" Stretch="Uniform" />
+                                </Border>
+                            </StackPanel>
+                            <StackPanel Grid.Column="2">
+                                <TextBlock Text="{DynamicResource AiTool_After}" Style="{StaticResource CaptionText}" Margin="0,0,0,6" />
+                                <Border Height="220" CornerRadius="8" Background="{DynamicResource InputFillBrush}" ClipToBounds="True">
+                                    <Image Source="{Binding OutputImagePath, Converter={StaticResource FilePathToImg}}" Stretch="Uniform" />
+                                </Border>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+                </StackPanel>
+
+                <!-- ==================== TOOL v2.4.5: AI AUDIO NOISE REDUCTION (DEEPFILTERNET3) ==================== -->
+                <StackPanel DataContext="{Binding AiAudioEnhance}"
+                            Visibility="{Binding DataContext.IsAiAudioEnhanceActive, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource BoolToVis}}">
+                    <Border Style="{StaticResource SurfacePanel}" Padding="16,12" Margin="0,0,0,12"
+                            Background="{DynamicResource AccentSubtleBrush}" BorderBrush="{DynamicResource AccentSubtleBorderBrush}"
+                            Visibility="{Binding NeedsComponentInstall, Converter={StaticResource BoolToVis}}">
+                        <StackPanel>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="{Binding MissingComponentLabel}" FontSize="12.5" TextWrapping="Wrap"
+                                           VerticalAlignment="Center" Margin="0,0,12,0" />
+                                <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                    <Button Style="{StaticResource PrimaryButton}" Padding="12,5" MinHeight="30" FontSize="12"
+                                            Visibility="{Binding IsInstallingComponent, Converter={StaticResource InverseBoolToVis}}"
+                                            Command="{Binding InstallRequiredComponentCommand}"
+                                            Content="{DynamicResource AiTool_InstallModelBtn}" />
+                                    <Button Style="{StaticResource SecondaryButton}" Padding="10,5" MinHeight="30" FontSize="12"
+                                            Visibility="{Binding IsInstallingComponent, Converter={StaticResource BoolToVis}}"
+                                            Command="{Binding CancelWorkCommand}" Content="{DynamicResource Action_Cancel}" />
+                                </StackPanel>
+                            </Grid>
+                            <ProgressBar Value="{Binding InstallProgressPercent}" Maximum="100" Height="4" Margin="0,8,0,0"
+                                         Visibility="{Binding IsInstallingComponent, Converter={StaticResource BoolToVis}}" />
+                        </StackPanel>
+                    </Border>
+
+                    <Border Style="{StaticResource SurfacePanel}" Padding="18,16" Margin="0,0,0,16">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,14">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
+                                    <TextBlock Text="{DynamicResource AiAudio_SelectedFile}" Style="{StaticResource CaptionText}" />
+                                    <TextBlock Text="{Binding InputFileName}" FontSize="13.5" FontWeight="SemiBold" Margin="0,2,0,0"
+                                               Visibility="{Binding HasInputFile, Converter={StaticResource BoolToVis}}" />
+                                    <TextBlock Text="{DynamicResource AiAudio_NoFileHint}" Style="{StaticResource SecondaryText}" Margin="0,2,0,0"
+                                               Visibility="{Binding HasInputFile, Converter={StaticResource InverseBoolToVis}}" />
+                                </StackPanel>
+                                <Button Grid.Column="1" Style="{StaticResource SecondaryButton}"
+                                        Command="{Binding PickFileCommand}"
+                                        IsEnabled="{Binding IsRunning, Converter={StaticResource InverseBool}}"
+                                        Content="{DynamicResource AiAudio_PickFile}" />
+                            </Grid>
+
+                            <WrapPanel Margin="0,0,0,12" VerticalAlignment="Center">
+                                <StackPanel Width="220" Margin="0,0,16,8">
+                                    <Grid Margin="0,0,0,4">
+                                        <TextBlock Text="{DynamicResource AiAudio_StrengthLabel}" Style="{StaticResource CaptionText}" />
+                                        <TextBlock Text="{Binding AttenuationDisplay}" HorizontalAlignment="Right" FontSize="11.5"
+                                                   FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" />
+                                    </Grid>
+                                    <Slider Minimum="12" Maximum="100" Value="{Binding AttenuationLimitDb, Mode=TwoWay}"
+                                            IsEnabled="{Binding IsRunning, Converter={StaticResource InverseBool}}" />
+                                </StackPanel>
+
+                                <StackPanel Width="140" Margin="0,0,16,8">
+                                    <TextBlock Text="{DynamicResource Preview_Format}" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                                    <ComboBox ItemsSource="{Binding OutputFormats}" SelectedItem="{Binding SelectedOutputFormat}"
+                                              IsEnabled="{Binding IsRunning, Converter={StaticResource InverseBool}}">
+                                        <ComboBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding Converter={StaticResource EnumLabel}}" />
+                                            </DataTemplate>
+                                        </ComboBox.ItemTemplate>
+                                    </ComboBox>
+                                </StackPanel>
+
+                                <CheckBox IsChecked="{Binding EnablePostFilter}" VerticalAlignment="Center" Margin="0,10,0,8"
+                                          Content="{DynamicResource AiAudio_PostFilter}" />
+                            </WrapPanel>
+
+                            <WrapPanel VerticalAlignment="Center">
+                                <Button Style="{StaticResource PrimaryButton}" Margin="0,0,10,4"
+                                        Command="{Binding RunDenoiseCommand}" IsEnabled="{Binding CanRun}"
+                                        Content="{DynamicResource AiAudio_StartBtn}" />
+                                <Button Style="{StaticResource SecondaryButton}" Margin="0,0,10,4"
+                                        Visibility="{Binding IsRunning, Converter={StaticResource BoolToVis}}"
+                                        Command="{Binding CancelWorkCommand}" Content="{DynamicResource Action_Cancel}" />
+                                <Button Style="{StaticResource GhostButton}" Margin="0,0,8,4"
+                                        Command="{Binding PickOutputDirectoryCommand}"
+                                        IsEnabled="{Binding IsRunning, Converter={StaticResource InverseBool}}"
+                                        Content="{DynamicResource Tools_FramesChooseDir}" />
+                            </WrapPanel>
+
+                            <ProgressBar Value="{Binding ProgressPercent}" Maximum="100" Height="4" Margin="0,10,0,0"
+                                         Visibility="{Binding IsRunning, Converter={StaticResource BoolToVis}}" />
+                            <TextBlock Text="{Binding StatusText}" Style="{StaticResource CaptionText}" Margin="0,6,0,0"
+                                       Visibility="{Binding StatusText, Converter={StaticResource StringToVis}}" />
+
+                            <!-- Before / After Audio Preview -->
+                            <Border Margin="0,12,0,0" Padding="12,10" CornerRadius="8" Background="{DynamicResource InputFillBrush}"
+                                    Visibility="{Binding HasOutputFile, Converter={StaticResource BoolToVis}}">
+                                <WrapPanel VerticalAlignment="Center">
+                                    <Button Style="{StaticResource SecondaryButton}" Padding="10,5" MinHeight="30" Margin="0,0,8,4"
+                                            Command="{Binding PlayBeforeCommand}" Content="{DynamicResource AiAudio_PlayBefore}" />
+                                    <Button Style="{StaticResource PrimaryButton}" Padding="10,5" MinHeight="30" Margin="0,0,8,4"
+                                            Command="{Binding PlayAfterCommand}" Content="{DynamicResource AiAudio_PlayAfter}" />
+                                    <Button Style="{StaticResource GhostButton}" Padding="10,5" MinHeight="30" Margin="0,0,10,4"
+                                            Visibility="{Binding IsPlayingPreview, Converter={StaticResource BoolToVis}}"
+                                            Command="{Binding StopPreviewCommand}" Content="{DynamicResource AiAudio_StopPreview}" />
+                                    <Button Style="{StaticResource SecondaryButton}" Padding="10,5" MinHeight="30" Margin="0,0,8,4"
+                                            Command="{Binding OpenOutputFolderCommand}" Content="{DynamicResource Action_OpenFolder}" />
+                                    <Button Style="{StaticResource GhostButton}" Padding="10,5" MinHeight="30" Margin="0,0,0,4"
+                                            Command="{Binding CopyOutputFileCommand}" Content="{DynamicResource Action_CopyFile}" />
+                                </WrapPanel>
+                            </Border>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
 
                 <!-- ==================== TOOL 2.2: BATCH FRAME EXTRACTION ==================== -->
                 <StackPanel Visibility="{Binding IsFrameExtractorActive, Converter={StaticResource BoolToVis}}">

@@ -767,3 +767,164 @@ public sealed record DuplicateScanResult(
     int TotalFilesScanned,
     IReadOnlyList<DuplicateGroup> Groups,
     long TotalReclaimableBytes);
+
+// ==================== v2.4 LOCAL AI & OPTIONAL COMPONENTS MODELS ====================
+
+public sealed record OptionalComponentDescriptor
+{
+    public string Id { get; init; } = string.Empty;
+    public string DisplayName { get; init; } = string.Empty;
+    public string DescriptionKey { get; init; } = string.Empty;
+    public OptionalComponentKind Kind { get; init; }
+    public OptionalComponentCategory Category { get; init; }
+    public string Version { get; init; } = string.Empty;
+    public long EstimatedSizeBytes { get; init; }
+    public string License { get; init; } = string.Empty;
+    public string LicenseUrl { get; init; } = string.Empty;
+    public string RequirementsKey { get; init; } = string.Empty;
+    public string DownloadUrlX64 { get; init; } = string.Empty;
+    public string ExpectedSha256X64 { get; init; } = string.Empty;
+    public string? DownloadUrlArm64 { get; init; }
+    public string? ExpectedSha256Arm64 { get; init; }
+    public bool IsArchive { get; init; }
+    public string RelativeEntryPath { get; init; } = string.Empty;
+    public IReadOnlyList<string> RequiredComponentIds { get; init; } = [];
+    public bool SupportsGpu { get; init; }
+    public bool RequiresVulkanGpu { get; init; }
+    public bool ManagedByDependencyManager { get; init; }
+}
+
+public sealed record InstalledComponentRecord
+{
+    public string ComponentId { get; init; } = string.Empty;
+    public string Version { get; init; } = string.Empty;
+    public string InstalledPath { get; init; } = string.Empty;
+    public long SizeBytes { get; init; }
+    public string Sha256 { get; init; } = string.Empty;
+    public string License { get; init; } = string.Empty;
+    public DateTime InstalledAtUtc { get; init; } = DateTime.UtcNow;
+}
+
+public sealed record OptionalComponentStatus
+{
+    public OptionalComponentDescriptor Descriptor { get; init; } = new();
+    public bool IsInstalled { get; init; }
+    public bool IsIntegrityVerified { get; init; }
+    public bool UpdateAvailable { get; init; }
+    public string? InstalledVersion { get; init; }
+    public string? InstalledPath { get; init; }
+    public long InstalledSizeBytes { get; init; }
+    public DateTime? InstalledAtUtc { get; init; }
+}
+
+public sealed record OptionalComponentInstallResult(
+    bool Success,
+    string ComponentId,
+    string? InstalledPath = null,
+    long SizeBytes = 0,
+    string? ErrorResourceKey = null,
+    string? TechnicalDetails = null);
+
+public sealed record TranscriptionRequest
+{
+    public string InputFilePath { get; init; } = string.Empty;
+    public string? OutputDirectory { get; init; }
+    public WhisperModelSize ModelSize { get; init; } = WhisperModelSize.Base;
+    public string Language { get; init; } = "auto";
+    public bool TranslateToEnglish { get; init; }
+    public bool ExportSrt { get; init; } = true;
+    public bool ExportVtt { get; init; }
+    public bool ExportTxt { get; init; } = true;
+    public bool EmbedSubtitlesInVideo { get; init; }
+    public AiExecutionPreference ExecutionPreference { get; init; } = AiExecutionPreference.Auto;
+    public DuplicateFilePolicy DuplicatePolicy { get; init; } = DuplicateFilePolicy.AutoRename;
+}
+
+public sealed record TranscriptionResult(
+    bool Success,
+    string? SrtFilePath = null,
+    string? VttFilePath = null,
+    string? TxtFilePath = null,
+    string? EmbeddedVideoPath = null,
+    string? TranscriptText = null,
+    bool UsedCpuFallback = false,
+    string? MissingComponentId = null,
+    string? ErrorResourceKey = null,
+    string? TechnicalDetails = null);
+
+public sealed record BackgroundRemovalRequest
+{
+    public string InputFilePath { get; init; } = string.Empty;
+    public string? OutputDirectory { get; init; }
+    public BackgroundRemovalModel Model { get; init; } = BackgroundRemovalModel.U2NetP;
+    public ImageFormat OutputFormat { get; init; } = ImageFormat.Png;
+    public int Quality { get; init; } = 92;
+    public AiExecutionPreference ExecutionPreference { get; init; } = AiExecutionPreference.Auto;
+    public DuplicateFilePolicy DuplicatePolicy { get; init; } = DuplicateFilePolicy.AutoRename;
+}
+
+public sealed record BackgroundRemovalResult(
+    bool Success,
+    string? OutputFilePath = null,
+    long OutputSizeBytes = 0,
+    bool UsedGpuDirectMl = false,
+    bool UsedCpuFallback = false,
+    string? MissingComponentId = null,
+    string? ErrorResourceKey = null,
+    string? TechnicalDetails = null);
+
+public sealed record OcrRequest
+{
+    public string InputFilePath { get; init; } = string.Empty;
+    public IReadOnlyList<string> Languages { get; init; } = ["por", "eng"];
+    public int PageSegmentationMode { get; init; } = 3; // 3 = Fully automatic page segmentation
+}
+
+public sealed record OcrResult(
+    bool Success,
+    string ExtractedText = "",
+    int CharacterCount = 0,
+    int WordCount = 0,
+    string? MissingComponentId = null,
+    string? ErrorResourceKey = null,
+    string? TechnicalDetails = null);
+
+public sealed record ImageUpscaleRequest
+{
+    public string InputFilePath { get; init; } = string.Empty;
+    public string? OutputDirectory { get; init; }
+    public ImageUpscaleScale Scale { get; init; } = ImageUpscaleScale.X2;
+    public ImageUpscaleModel Model { get; init; } = ImageUpscaleModel.General;
+    public ImageFormat OutputFormat { get; init; } = ImageFormat.Png;
+    public int TileSize { get; init; } = 0; // 0 = auto
+    public DuplicateFilePolicy DuplicatePolicy { get; init; } = DuplicateFilePolicy.AutoRename;
+}
+
+public sealed record ImageUpscaleResult(
+    bool Success,
+    string? OutputFilePath = null,
+    int OutputWidth = 0,
+    int OutputHeight = 0,
+    long OutputSizeBytes = 0,
+    bool UsedReducedTileFallback = false,
+    string? MissingComponentId = null,
+    string? ErrorResourceKey = null,
+    string? TechnicalDetails = null);
+
+public sealed record AudioEnhanceRequest
+{
+    public string InputFilePath { get; init; } = string.Empty;
+    public string? OutputDirectory { get; init; }
+    public double AttenuationLimitDb { get; init; } = 100.0; // 0..100 dB (100 = full denoising)
+    public bool EnablePostFilter { get; init; } = true;
+    public AudioFormat OutputFormat { get; init; } = AudioFormat.Wav;
+    public DuplicateFilePolicy DuplicatePolicy { get; init; } = DuplicateFilePolicy.AutoRename;
+}
+
+public sealed record AudioEnhanceResult(
+    bool Success,
+    string? OutputFilePath = null,
+    long OutputSizeBytes = 0,
+    string? MissingComponentId = null,
+    string? ErrorResourceKey = null,
+    string? TechnicalDetails = null);

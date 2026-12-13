@@ -25,6 +25,10 @@
                              Command="{Binding SelectCategoryCommand}" CommandParameter="downloads"
                              Content="{DynamicResource Settings_TabDownloads}" />
                 <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="SettingsCat" Padding="16,7" Margin="4,0,0,0"
+                             IsChecked="{Binding IsComponentsTab, Mode=OneWay}"
+                             Command="{Binding SelectCategoryCommand}" CommandParameter="components"
+                             Content="{DynamicResource Settings_TabComponents}" />
+                <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="SettingsCat" Padding="16,7" Margin="4,0,0,0"
                              IsChecked="{Binding IsAdvancedTab, Mode=OneWay}"
                              Command="{Binding SelectCategoryCommand}" CommandParameter="advanced"
                              Content="{DynamicResource Settings_TabAdvanced}" />
@@ -618,6 +622,191 @@
                                 <CheckBox IsChecked="{Binding SaveLyricsWhenAvailable}" Margin="0,0,0,6" Content="{DynamicResource Audio_SaveLyrics}" />
                             </WrapPanel>
                         </StackPanel>
+                    </Border>
+                </StackPanel>
+
+                <!-- ==================== COMPONENTS & AI TAB (v2.4) ==================== -->
+                <StackPanel Visibility="{Binding IsComponentsTab, Converter={StaticResource BoolToVis}}">
+
+                    <!-- Privacy & Global AI Execution Settings -->
+                    <Border Style="{StaticResource SurfacePanel}" Padding="20,18" Margin="0,0,0,12">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Margin="0,0,12,0">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="{DynamicResource AiComp_HeaderTitle}" Style="{StaticResource SectionHeadingText}" VerticalAlignment="Center" />
+                                        <Border Margin="10,0,0,0" Padding="7,1.5" CornerRadius="5" VerticalAlignment="Center"
+                                                Background="{DynamicResource AccentSubtleBrush}">
+                                            <TextBlock Text="{DynamicResource AiComp_OfflineBadge}" FontSize="10.5" FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource AccentBrush}" />
+                                        </Border>
+                                    </StackPanel>
+                                    <TextBlock Text="{DynamicResource AiComp_HeaderDesc}" Style="{StaticResource SecondaryText}" Margin="0,3,0,0" TextWrapping="Wrap" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right">
+                                    <Border Padding="9,4" CornerRadius="6" Background="{DynamicResource BadgeNeutralBgBrush}">
+                                        <TextBlock FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}">
+                                            <Run Text="{DynamicResource AiComp_TotalDiskPrefix}" /><Run Text=" " /><Run Text="{Binding AiTotalDiskUsageText, Mode=OneWay}" />
+                                        </TextBlock>
+                                    </Border>
+                                </StackPanel>
+                            </Grid>
+
+                            <Grid Margin="0,0,0,12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Margin="0,0,10,0">
+                                    <TextBlock Text="{DynamicResource AiComp_ExecPref}" Style="{StaticResource CaptionText}" Margin="0,0,0,5" />
+                                    <ComboBox ItemsSource="{Binding AiExecutionPreferences}" SelectedItem="{Binding AiExecutionPreference}">
+                                        <ComboBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding Converter={StaticResource EnumLabel}}" />
+                                            </DataTemplate>
+                                        </ComboBox.ItemTemplate>
+                                    </ComboBox>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1">
+                                    <TextBlock Text="{DynamicResource AiComp_DefaultBgModel}" Style="{StaticResource CaptionText}" Margin="0,0,0,5" />
+                                    <ComboBox ItemsSource="{Binding BgRemovalModelOptions}" SelectedValue="{Binding DefaultBgRemovalModel}"
+                                              SelectedValuePath="Value" DisplayMemberPath="Label" />
+                                </StackPanel>
+                            </Grid>
+
+                            <Grid Margin="0,0,0,12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Margin="0,0,10,0">
+                                    <TextBlock Text="{DynamicResource AiComp_DefaultWhisperModel}" Style="{StaticResource CaptionText}" Margin="0,0,0,5" />
+                                    <ComboBox ItemsSource="{Binding WhisperModelOptions}" SelectedValue="{Binding DefaultWhisperModel}"
+                                              SelectedValuePath="Value" DisplayMemberPath="Label" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="1">
+                                    <TextBlock Text="{DynamicResource AiComp_DefaultWhisperLang}" Style="{StaticResource CaptionText}" Margin="0,0,0,5" />
+                                    <ComboBox ItemsSource="{Binding WhisperLanguageOptions}" SelectedValue="{Binding DefaultWhisperLanguage}"
+                                              SelectedValuePath="Value" DisplayMemberPath="Label" />
+                                </StackPanel>
+                            </Grid>
+
+                            <WrapPanel VerticalAlignment="Center">
+                                <Button Style="{StaticResource SecondaryButton}" Padding="12,5" MinHeight="32" Margin="0,0,8,4"
+                                        Command="{Binding OpenModelsFolderCommand}"
+                                        Content="{DynamicResource AiComp_OpenModelsFolder}" />
+                                <Button Style="{StaticResource GhostButton}" Padding="10,5" MinHeight="32" Margin="0,0,8,4"
+                                        Command="{Binding RefreshOptionalComponentsCommand}"
+                                        Content="{DynamicResource AiComp_Refresh}" />
+                                <TextBlock Text="{Binding ModelsFolderDisplay}" Style="{StaticResource CaptionText}"
+                                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="360"
+                                           ToolTip="{Binding ModelsFolderDisplay}" />
+                            </WrapPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Optional Modules & AI Models List -->
+                    <ItemsControl ItemsSource="{Binding OptionalComponents}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Style="{StaticResource SurfacePanel}" Padding="16,13" Margin="0,0,0,10">
+                                    <StackPanel>
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+
+                                            <StackPanel Grid.Column="0" Margin="0,0,14,0">
+                                                <WrapPanel VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding DisplayName}" FontSize="13.5" FontWeight="SemiBold"
+                                                               Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" Margin="0,0,8,2" />
+                                                    <Border Padding="6,1.5" CornerRadius="4" Margin="0,0,6,2" VerticalAlignment="Center"
+                                                            Background="{DynamicResource BadgeNeutralBgBrush}">
+                                                        <TextBlock Text="{Binding CategoryBadge}" FontSize="10.5" FontWeight="SemiBold"
+                                                                   Foreground="{DynamicResource TextSecondaryBrush}" />
+                                                    </Border>
+                                                    <Border Padding="6,1.5" CornerRadius="4" Margin="0,0,6,2" VerticalAlignment="Center">
+                                                        <Border.Style>
+                                                            <Style TargetType="Border">
+                                                                <Setter Property="Background" Value="{DynamicResource BadgeNeutralBgBrush}" />
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding IsInstalled}" Value="True">
+                                                                        <Setter Property="Background" Value="{DynamicResource SuccessBgBrush}" />
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </Border.Style>
+                                                        <TextBlock Text="{Binding StatusBadgeText}" FontSize="10.5" FontWeight="SemiBold">
+                                                            <TextBlock.Style>
+                                                                <Style TargetType="TextBlock">
+                                                                    <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding IsInstalled}" Value="True">
+                                                                            <Setter Property="Foreground" Value="{DynamicResource SuccessBrush}" />
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </TextBlock.Style>
+                                                        </TextBlock>
+                                                    </Border>
+                                                    <Button Style="{StaticResource GhostButton}" Padding="5,1" MinHeight="20" Margin="0,0,6,2"
+                                                            Command="{Binding DataContext.OpenComponentLicenseCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                            CommandParameter="{Binding}" ToolTip="{Binding LicenseUrl}">
+                                                        <TextBlock Text="{Binding License}" FontSize="10.5" Foreground="{DynamicResource AccentBrush}" />
+                                                    </Button>
+                                                </WrapPanel>
+
+                                                <TextBlock Text="{Binding Description}" Style="{StaticResource SecondaryText}"
+                                                           FontSize="12" Margin="0,3,0,0" TextWrapping="Wrap" />
+
+                                                <WrapPanel Margin="0,4,0,0">
+                                                    <TextBlock Text="{Binding SizeDisplayText}" Style="{StaticResource CaptionText}" FontWeight="SemiBold" Margin="0,0,12,0" />
+                                                    <TextBlock Text="{Binding VersionText}" Style="{StaticResource CaptionText}" Margin="0,0,12,0" />
+                                                    <TextBlock Text="{Binding Requirements}" Style="{StaticResource CaptionText}" />
+                                                </WrapPanel>
+                                            </StackPanel>
+
+                                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                                <Button Style="{StaticResource SecondaryButton}" Padding="11,5" MinHeight="30" FontSize="12"
+                                                        Visibility="{Binding IsBusy, Converter={StaticResource InverseBoolToVis}}"
+                                                        IsEnabled="{Binding CanInstall}"
+                                                        Command="{Binding DataContext.InstallOrUpdateComponentCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                        CommandParameter="{Binding}"
+                                                        Content="{Binding PrimaryActionText}" />
+                                                <Button Style="{StaticResource GhostButton}" Padding="10,5" MinHeight="30" FontSize="12"
+                                                        Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}"
+                                                        Command="{Binding DataContext.CancelComponentInstallCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                        Content="{DynamicResource Action_Cancel}" />
+                                                <Button Style="{StaticResource DangerGhostButton}" Padding="9,5" MinHeight="30" FontSize="12" Margin="6,0,0,0"
+                                                        Visibility="{Binding CanRemove, Converter={StaticResource BoolToVis}}"
+                                                        Command="{Binding DataContext.RemoveOptionalComponentCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                        CommandParameter="{Binding}"
+                                                        Content="{DynamicResource AiComp_ActionRemove}" />
+                                            </StackPanel>
+                                        </Grid>
+
+                                        <StackPanel Margin="0,8,0,0" Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}">
+                                            <ProgressBar Value="{Binding ProgressPercent}" Maximum="100" Height="4" />
+                                            <TextBlock Text="{Binding ProgressMessage}" Style="{StaticResource CaptionText}" Margin="0,3,0,0" />
+                                        </StackPanel>
+                                        <StackPanel Visibility="{Binding IsBusy, Converter={StaticResource InverseBoolToVis}}">
+                                            <TextBlock Text="{Binding ProgressMessage}" Style="{StaticResource CaptionText}" Margin="0,6,0,0"
+                                                       Visibility="{Binding ProgressMessage, Converter={StaticResource StringToVis}}" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+
+                    <!-- Transparent Spike Note -->
+                    <Border Style="{StaticResource SurfacePanel}" Padding="16,12" Margin="0,4,0,20">
+                        <TextBlock Text="{DynamicResource AiComp_SecurityFooterNote}" Style="{StaticResource CaptionText}" TextWrapping="Wrap" />
                     </Border>
                 </StackPanel>
 

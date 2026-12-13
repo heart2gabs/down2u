@@ -10,6 +10,7 @@ using UniversalVideoDownloader.App.Services;
 using UniversalVideoDownloader.App.ViewModels;
 using UniversalVideoDownloader.Core.Interfaces;
 using UniversalVideoDownloader.Core.Services;
+using UniversalVideoDownloader.Infrastructure.AI;
 using UniversalVideoDownloader.Infrastructure.Companion;
 using UniversalVideoDownloader.Infrastructure.Dependencies;
 using UniversalVideoDownloader.Infrastructure.Downloads;
@@ -259,9 +260,19 @@ public partial class App : Application
             await Task.Delay(250);
             await SnapAsync("qa_4_tools_dark.png");
 
+            vm.Tools.OpenToolById("ai_subtitles");
+            await Task.Delay(250);
+            await SnapAsync("qa_4b_tools_ai_subtitles_dark.png");
+            vm.Tools.BackToCatalogCommand.Execute(null);
+
             vm.SelectedTabIndex = 5;
             await Task.Delay(450);
             await SnapAsync("qa_5_settings_dark.png");
+
+            vm.Settings.SelectCategoryCommand.Execute("components");
+            await Task.Delay(450);
+            await SnapAsync("qa_5b_settings_components_dark.png");
+            vm.Settings.SelectCategoryCommand.Execute("general");
 
             // Narrow Snap 50/50 resolution (768x640 = 1080p @ 125% half-screen, compact sidebar active)
             window.WindowState = WindowState.Normal;
@@ -443,6 +454,7 @@ public partial class App : Application
                 converter?.CancelForShutdown();
 
                 _serviceProvider.GetService<ToolsViewModel>()?.CancelForShutdown();
+                _serviceProvider.GetService<SettingsViewModel>()?.CancelComponentInstallCommand.Execute(null);
                 _serviceProvider.GetService<MediaViewerViewModel>()?.CloseCommand.Execute(null);
                 _serviceProvider.GetService<HomeViewModel>()?.StopAudioPreview();
 
@@ -459,6 +471,7 @@ public partial class App : Application
                 _serviceProvider.GetService<ClipboardMonitorService>()?.Dispose();
                 _serviceProvider.GetService<NotificationService>()?.Dispose();
                 _serviceProvider.GetService<TrayIconService>()?.Dispose();
+                _serviceProvider.GetService<AiExecutionGate>()?.Dispose();
                 _serviceProvider.GetService<ProcessRunner>()?.Dispose();
                 _serviceProvider.Dispose();
             }
@@ -483,7 +496,9 @@ public partial class App : Application
         services.AddSingleton<IDownloadQueueRepository, SqliteDownloadQueueRepository>();
         services.AddSingleton<IRssSubscriptionRepository, SqliteRssRepository>();
         services.AddSingleton<IMediaProfileRepository, SqliteMediaProfileRepository>();
+        services.AddSingleton<IOptionalComponentRepository, SqliteOptionalComponentRepository>();
         services.AddSingleton<IProfileService, ProfileService>();
+        services.AddSingleton<AiExecutionGate>();
         services.AddSingleton<ProcessRunner>();
 
         services.AddSingleton(_ =>
@@ -559,6 +574,12 @@ public partial class App : Application
         services.AddSingleton<ILocalImageProcessingService, LocalImageProcessingService>();
         services.AddSingleton<IDownloadManager, DownloadManager>();
         services.AddSingleton<ILocalMediaConverterService, LocalMediaConverterService>();
+        services.AddSingleton<IOptionalComponentManager, OptionalComponentManager>();
+        services.AddSingleton<ILocalTranscriptionService, LocalTranscriptionService>();
+        services.AddSingleton<ILocalBackgroundRemovalService, LocalBackgroundRemovalService>();
+        services.AddSingleton<ILocalOcrService, LocalOcrService>();
+        services.AddSingleton<ILocalImageUpscaleService, LocalImageUpscaleService>();
+        services.AddSingleton<ILocalAudioEnhanceService, LocalAudioEnhanceService>();
         services.AddSingleton<IAppUpdateService, AppUpdateService>();
         services.AddSingleton<CompanionBridgeServer>();
 
@@ -578,6 +599,11 @@ public partial class App : Application
         services.AddSingleton<MetadataEditorViewModel>();
         services.AddSingleton<BatchRenameViewModel>();
         services.AddSingleton<DuplicateFinderViewModel>();
+        services.AddSingleton<AiTranscriptionViewModel>();
+        services.AddSingleton<AiBackgroundRemovalViewModel>();
+        services.AddSingleton<AiOcrViewModel>();
+        services.AddSingleton<AiUpscaleViewModel>();
+        services.AddSingleton<AiAudioEnhanceViewModel>();
         services.AddSingleton<ToolsViewModel>();
         services.AddSingleton<MediaViewerViewModel>();
         services.AddSingleton<SettingsViewModel>();

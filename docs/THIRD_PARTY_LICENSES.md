@@ -27,7 +27,8 @@ O **down2u** é distribuído sob a licença **MIT** (`LICENSE`) e utiliza ou int
 |---|---|---|---|
 | `.NET 10 Runtime / WPF` | 10.0 LTS | MIT | Plataforma e interface gráfica nativa Windows |
 | `CommunityToolkit.Mvvm` | 8.4.0 | MIT | Arquitetura MVVM (`ObservableObject`, `RelayCommand`) |
-| `Microsoft.Data.Sqlite` | 10.0.0 | MIT | Persistência local do histórico e recuperação da fila |
+| `Microsoft.Data.Sqlite` | 10.0.0 | MIT | Persistência local do histórico, fila, perfis e catálogo de componentes |
+| `Microsoft.ML.OnnxRuntime.Managed` | 1.24.4 | MIT | Bindings gerenciados (.NET IL, ~250 KB, zero binários nativos embutidos) para carregar sob demanda o `onnxruntime.dll` verificado via SHA-256 |
 | `SQLitePCLRaw.lib.e_sqlite3` | 2.1.14 | Apache-2.0 / Public Domain (SQLite) | Engine SQLite nativa embarcada (sem vulnerabilidades conhecidas) |
 | `Microsoft.Extensions.DependencyInjection` | 10.0.0 | MIT | Injeção de dependências modular |
 | `Microsoft.Toolkit.Uwp.Notifications` | 7.1.3 | MIT | Notificações nativas interativas (Toast) do Windows 10/11 |
@@ -35,7 +36,25 @@ O **down2u** é distribuído sob a licença **MIT** (`LICENSE`) e utiliza ou int
 | `TagLibSharp` (`mono/taglib-sharp`) | 2.3.0 | **LGPL-2.1-only** | Leitura e gravação 100% offline de tags de áudio (ID3v2, Vorbis, FLAC, MP4/ALAC, WAV, AIFF, WMA) e arte de capa. Distribuído como assembly `.NET` vinculado dinamicamente (`TagLibSharp.dll` com `PublishSingleFile=false`), permitindo substituição livre pelo usuário conforme a LGPL-2.1; código-fonte oficial em https://github.com/mono/taglib-sharp |
 | `Geist Font (Vercel)` | 1.9.2 | SIL Open Font License 1.1 (OFL-1.1) | Tipografia nativa embarcada (`Geist` Regular/Medium/SemiBold/Bold) |
 
-## 3. Ferramenta de Empacotamento
+## 3. Componentes & Modelos de IA 100% Locais (Opcionais — Instalados Sob Demanda, 0 MB no Instalador Base)
+
+Nenhum dos binários nativos ou pesos de IA abaixo é empacotado no instalador base ou no ZIP portátil do **down2u**. Cada módulo é baixado exclusivamente sob demanda pelo usuário em `%LocalAppData%\down2u\models\` (ou `./data/models/` no modo portátil), validado por **SHA-256 em tempo constante** antes da gravação atômica, e pode ser removido completamente em 1 clique em **Configurações → Componentes & IA**. Modelos com licenças não-comerciais (como `CC-BY-NC`) são explicitamente excluídos.
+
+| Componente / Modelo | Fonte Oficial | Versão / Revisão | Licença | Finalidade |
+|---|---|---|---|---|
+| **Whisper.cpp (`whisper-cli.exe`)** | https://github.com/ggml-org/whisper.cpp | `b5907` | **MIT** | Transcrição e legendagem offline (`.srt`, `.vtt`, `.txt`) sem Python |
+| **Modelos Whisper GGML** (`tiny`, `base`, `small`, `medium`) | https://huggingface.co/ggerganov/whisper.cpp | `ggml-v1` | **MIT** | Pesos multilíngues de reconhecimento de fala (74 MB – 1,43 GB sob demanda) |
+| **ONNX Runtime DirectML (`onnxruntime.dll`)** | https://www.nuget.org/packages/Microsoft.ML.OnnxRuntime.DirectML | `1.24.4` | **MIT** | Inferência local acelerada via GPU DirectML (NVIDIA/AMD/Intel) com fallback automático para CPU |
+| **U²-Netp (`u2netp.onnx`)** | https://github.com/xuebinqin/U-2-Net / `danielgatis/rembg` `v0.0.0` | `1.0` | **Apache-2.0** | Remoção rápida de fundo em imagens (~4,4 MB) |
+| **BiRefNet Lite FP16** (`onnx-community/BiRefNet_lite-ONNX`) | https://huggingface.co/onnx-community/BiRefNet_lite-ONNX | `de15b22b` | **MIT** | Remoção de fundo de alta precisão para cabelos e bordas complexas (~109 MB) |
+| **Tesseract OCR 5.5 + Leptonica 1.87** (`TesseractOCR` NuGet) | https://github.com/tesseract-ocr/tesseract | `5.5.5` (`5.5.8`) | **Apache-2.0** + BSD-2-Clause (Leptonica) | Reconhecimento óptico de texto (OCR) offline em imagens |
+| **Tesseract `tessdata_fast`** (`por`, `eng`, `spa`, `fra`, `deu`, `ita`) | https://github.com/tesseract-ocr/tessdata_fast | `87416418` | **Apache-2.0** | Pacotes rápidos de idioma para OCR offline (~1,1–4,1 MB/idioma) |
+| **Real-ESRGAN (`realesrgan-ncnn-vulkan`)** | https://github.com/xinntao/Real-ESRGAN | `v0.2.5.0` | **BSD-3-Clause** / **MIT** | Upscale local 2× / 4× via GPU Vulkan (modelos geral e ilustração/anime) |
+| **DeepFilterNet3 (`deep-filter.exe`)** | https://github.com/Rikorose/DeepFilterNet | `v0.5.6` | **MIT** / **Apache-2.0** | Binário nativo Rust sem Python para redução de ruído de voz em 48 kHz *(aprovado no Spike Técnico v2.4)* |
+
+> **Nota do Spike Técnico (`Demucs`):** A separação de voz/instrumental (`Demucs`) foi avaliada e mantida fora da v2.4 (decisão *No-Go*) por exigir PyTorch/Python (~2 GB+) na distribuição oficial ou depender de exports comunitários não oficiais sem declaração clara de licença (`NOASSERTION`).
+
+## 4. Ferramenta de Empacotamento
 
 ### Inno Setup 6
 - **Fonte oficial**: https://jrsoftware.org/isinfo.php

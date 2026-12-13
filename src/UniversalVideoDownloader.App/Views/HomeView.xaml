@@ -1509,11 +1509,18 @@
                                     <TextBlock Text="{DynamicResource QuickAccess_Compress}" VerticalAlignment="Center" />
                                 </StackPanel>
                             </Button>
-                            <Button Style="{StaticResource SecondaryButton}" Padding="11,5" MinHeight="28" FontSize="12"
+                            <Button Style="{StaticResource SecondaryButton}" Padding="11,5" MinHeight="28" Margin="0,0,8,0" FontSize="12"
                                     Command="{Binding OpenQuickToolCommand}" CommandParameter="Resize">
                                 <StackPanel Orientation="Horizontal">
                                     <TextBlock Text="&#xE740;" Style="{StaticResource GlyphIcon}" FontSize="11.5" Margin="0,0,6,0" />
                                     <TextBlock Text="{DynamicResource QuickAccess_Resize}" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                            <Button Style="{StaticResource SecondaryButton}" Padding="11,5" MinHeight="28" FontSize="12"
+                                    Command="{Binding OpenQuickToolCommand}" CommandParameter="Subtitles">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="&#xED1E;" Style="{StaticResource GlyphIcon}" FontSize="11.5" Margin="0,0,6,0" />
+                                    <TextBlock Text="{DynamicResource QuickAccess_Subtitles}" VerticalAlignment="Center" />
                                 </StackPanel>
                             </Button>
                         </WrapPanel>

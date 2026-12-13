@@ -753,4 +753,171 @@
     <sys:String x:Key="Viewer_FitToScreen">Fit to screen</sys:String>
     <sys:String x:Key="Viewer_Previous">Previous (←)</sys:String>
     <sys:String x:Key="Viewer_Next">Next (→)</sys:String>
+
+    <!-- v2.4: 100% Local AI & Optional Components Manager -->
+    <sys:String x:Key="Action_Clear">Clear</sys:String>
+    <sys:String x:Key="Action_FileCopied">File copied to clipboard.</sys:String>
+    <sys:String x:Key="Error_FileNotFound">File not found on disk.</sys:String>
+    <sys:String x:Key="Error_FfmpegMissing">FFmpeg not found or unverified. Install or update it in Settings → Advanced.</sys:String>
+    <sys:String x:Key="Tools_FramesChooseDir">Output folder</sys:String>
+    <sys:String x:Key="QuickAccess_Subtitles">Subtitles (AI)</sys:String>
+    <sys:String x:Key="Converter_GenerateAiSubtitles">Generate subtitles (Local AI)...</sys:String>
+
+    <sys:String x:Key="Settings_TabComponents">Components &amp; AI</sys:String>
+    <sys:String x:Key="Tools_FilterAi">Local AI</sys:String>
+    <sys:String x:Key="Tools_BadgeLocalAi">Local AI</sys:String>
+
+    <sys:String x:Key="AiExec_Auto">Automatic (GPU with CPU fallback)</sys:String>
+    <sys:String x:Key="AiExec_Gpu">Prefer GPU (DirectML / Vulkan)</sys:String>
+    <sys:String x:Key="AiExec_CpuOnly">CPU only</sys:String>
+
+    <sys:String x:Key="AiComp_HeaderTitle">Optional Components &amp; Local AI</sys:String>
+    <sys:String x:Key="AiComp_OfflineBadge">100% Offline · 0 MB in base installer</sys:String>
+    <sys:String x:Key="AiComp_HeaderDesc">All AI modules are optional, downloaded on demand with SHA-256 verification, and run strictly on your PC — no files are ever sent to cloud APIs.</sys:String>
+    <sys:String x:Key="AiComp_TotalDiskPrefix">Disk space used:</sys:String>
+    <sys:String x:Key="AiComp_ExecPref">AI acceleration (CPU / GPU)</sys:String>
+    <sys:String x:Key="AiComp_DefaultWhisperModel">Default Whisper model</sys:String>
+    <sys:String x:Key="AiComp_DefaultWhisperLang">Default transcription language</sys:String>
+    <sys:String x:Key="AiComp_DefaultBgModel">Default background removal model</sys:String>
+    <sys:String x:Key="AiComp_OpenModelsFolder">Open models folder</sys:String>
+    <sys:String x:Key="AiComp_Refresh">Refresh status</sys:String>
+    <sys:String x:Key="AiComp_CatDownload">Download</sys:String>
+    <sys:String x:Key="AiComp_CatTranscription">AI Subtitles</sys:String>
+    <sys:String x:Key="AiComp_CatVision">AI Vision</sys:String>
+    <sys:String x:Key="AiComp_CatAudio">AI Audio</sys:String>
+    <sys:String x:Key="AiComp_StatusInstalled">Installed</sys:String>
+    <sys:String x:Key="AiComp_StatusNotInstalled">Not installed</sys:String>
+    <sys:String x:Key="AiComp_StatusUpdate">Update available</sys:String>
+    <sys:String x:Key="AiComp_DiskUsed">{0} on disk</sys:String>
+    <sys:String x:Key="AiComp_EstDownload">~{0} download</sys:String>
+    <sys:String x:Key="AiComp_ActionInstall">Install</sys:String>
+    <sys:String x:Key="AiComp_ActionUpdate">Update</sys:String>
+    <sys:String x:Key="AiComp_ActionReinstall">Reinstall</sys:String>
+    <sys:String x:Key="AiComp_ActionRemove">Remove</sys:String>
+    <sys:String x:Key="AiComp_Downloading">Downloading and verifying SHA-256...</sys:String>
+    <sys:String x:Key="AiComp_InstallSuccess">Component installed and verified successfully.</sys:String>
+    <sys:String x:Key="AiComp_InstalledItemNotice">{0} installed and verified via SHA-256.</sys:String>
+    <sys:String x:Key="AiComp_InstallFailed">Failed to download or install the optional component.</sys:String>
+    <sys:String x:Key="AiComp_ErrorSha256">SHA-256 integrity failure: downloaded file was rejected for security.</sys:String>
+    <sys:String x:Key="AiComp_ErrorUntrustedOrigin">Untrusted download origin rejected for security.</sys:String>
+    <sys:String x:Key="AiComp_UnknownComponent">Unknown component in catalog.</sys:String>
+    <sys:String x:Key="AiComp_MissingRequired">Install the required AI module/model before running.</sys:String>
+    <sys:String x:Key="AiComp_RemoveTitle">Remove optional component</sys:String>
+    <sys:String x:Key="AiComp_RemoveConfirm">Remove "{0}" and reclaim its disk space? You can re-download it anytime.</sys:String>
+    <sys:String x:Key="AiComp_RemovedItemNotice">{0} removed successfully.</sys:String>
+    <sys:String x:Key="AiComp_RemoveFailed">Could not remove the component. Make sure it is not currently in use.</sys:String>
+    <sys:String x:Key="AiComp_SecurityFooterNote">v2.4 transparency policy: only audited open-license binaries and weights (MIT, Apache-2.0, BSD-3-Clause, and external GPL-2.0 for gallery-dl) are admitted. CC-BY-NC weights and heavy PyTorch stacks (~2 GB+, such as official Demucs) were excluded after technical validation to keep down2u lightweight and Python-free.</sys:String>
+
+    <sys:String x:Key="AiComp_GalleryDlDesc">Optional engine for downloading image galleries, carousels, and profiles (Pixiv, Flickr, DeviantArt, Instagram, Pinterest, etc.).</sys:String>
+    <sys:String x:Key="AiComp_WhisperCliDesc">Native Whisper.cpp CLI runtime (MIT) for 100% offline speech transcription and subtitling without Python.</sys:String>
+    <sys:String x:Key="AiComp_WhisperTinyDesc">Ultra-fast multilingual model (~74 MB). Best for quick drafts and modest CPUs.</sys:String>
+    <sys:String x:Key="AiComp_WhisperBaseDesc">Balanced multilingual model (~141 MB). Great speed and solid accuracy across Portuguese/English/Spanish.</sys:String>
+    <sys:String x:Key="AiComp_WhisperSmallDesc">High-accuracy multilingual model (~465 MB). Recommended for podcasts, interviews, and lectures.</sys:String>
+    <sys:String x:Key="AiComp_WhisperMediumDesc">Maximum-accuracy multilingual model (~1.43 GB). Requires more RAM and processing time.</sys:String>
+    <sys:String x:Key="AiComp_OnnxDmlDesc">Native ONNX Runtime (MIT) with DirectML GPU acceleration (NVIDIA/AMD/Intel) and automatic CPU fallback.</sys:String>
+    <sys:String x:Key="AiComp_BgU2NetPDesc">Lightweight U²-Netp model (Apache-2.0, ~4.4 MB) for fast background removal on CPU or GPU.</sys:String>
+    <sys:String x:Key="AiComp_BgBiRefNetDesc">BiRefNet Lite FP16 model (MIT, ~109 MB) for fine hair, product, and complex edge cutouts.</sys:String>
+    <sys:String x:Key="AiComp_TesseractCliDesc">Native Tesseract OCR 5.5 + Leptonica engine (Apache-2.0) for offline image text recognition.</sys:String>
+    <sys:String x:Key="AiComp_TessLangDesc">tessdata_fast language pack (Apache-2.0) for offline OCR recognition.</sys:String>
+    <sys:String x:Key="AiComp_RealEsrganDesc">Real-ESRGAN upscaler (ncnn-vulkan, BSD-3-Clause/MIT) with general and illustration/anime models for 2× and 4× scaling.</sys:String>
+    <sys:String x:Key="AiComp_DeepFilterDesc">Standalone native Rust DeepFilterNet3 binary (MIT/Apache-2.0, zero Python) for 48 kHz speech noise reduction.</sys:String>
+
+    <sys:String x:Key="AiReq_CpuLight">Standard CPU · ~512 MB RAM</sys:String>
+    <sys:String x:Key="AiReq_CpuOrGpu">CPU or GPU · 1–2 GB RAM</sys:String>
+    <sys:String x:Key="AiReq_Ram1Gb">Requires ~1 GB RAM</sys:String>
+    <sys:String x:Key="AiReq_Ram2Gb">Requires ~2 GB RAM</sys:String>
+    <sys:String x:Key="AiReq_Ram4Gb">Requires ~4 GB RAM</sys:String>
+    <sys:String x:Key="AiReq_DirectMlOrCpu">DirectML GPU (NVIDIA/AMD/Intel) or CPU</sys:String>
+    <sys:String x:Key="AiReq_Ram2GbGpu">~2 GB RAM · DirectML GPU recommended</sys:String>
+    <sys:String x:Key="AiReq_VulkanGpu">Requires Vulkan-capable GPU · 2+ GB VRAM</sys:String>
+    <sys:String x:Key="AiReq_Cpu48k">Standard CPU · 48 kHz processing</sys:String>
+
+    <!-- AI Tools Catalog & Common Controls -->
+    <sys:String x:Key="Tools_AiSubtitlesTitle">Generate Subtitles (AI)</sys:String>
+    <sys:String x:Key="Tools_AiSubtitlesDesc">Transcribe videos and audio 100% offline with Whisper.cpp into .SRT, .VTT, and .TXT, with optional video embedding.</sys:String>
+    <sys:String x:Key="Tools_AiBgTitle">Remove Background (AI)</sys:String>
+    <sys:String x:Key="Tools_AiBgDesc">Remove image backgrounds locally via ONNX Runtime (U²-Netp / BiRefNet) into transparent PNG or WebP.</sys:String>
+    <sys:String x:Key="Tools_AiOcrTitle">Extract Text — OCR (AI)</sys:String>
+    <sys:String x:Key="Tools_AiOcrDesc">Recognize and copy text from screenshots, documents, and photos 100% offline with multi-language Tesseract 5.5.</sys:String>
+    <sys:String x:Key="Tools_AiUpscaleTitle">Upscale Image (AI)</sys:String>
+    <sys:String x:Key="Tools_AiUpscaleDesc">Enlarge images 2× or 4× with Real-ESRGAN (Vulkan) using general photography or illustration/anime models.</sys:String>
+    <sys:String x:Key="Tools_AiAudioDenoiseTitle">Audio Noise Reduction (AI)</sys:String>
+    <sys:String x:Key="Tools_AiAudioDenoiseDesc">Clean hiss, fans, and background noise from voice and podcasts 100% offline with DeepFilterNet3.</sys:String>
+
+    <sys:String x:Key="AiTool_InstallRequiredHint">Optional module required: {0} (~{1}). Verified via SHA-256 and stored locally.</sys:String>
+    <sys:String x:Key="AiTool_InstallModelBtn">Install now</sys:String>
+    <sys:String x:Key="AiTool_Processing">Processing locally...</sys:String>
+    <sys:String x:Key="AiTool_DoneCpuFallback">Completed (CPU fallback)</sys:String>
+    <sys:String x:Key="AiTool_CopyText">Copy text</sys:String>
+    <sys:String x:Key="AiTool_TextCopied">Text copied to clipboard.</sys:String>
+    <sys:String x:Key="AiTool_Before">Before</sys:String>
+    <sys:String x:Key="AiTool_After">After</sys:String>
+
+    <!-- Whisper -->
+    <sys:String x:Key="AiWhisper_PickFiles">Add videos / audio</sys:String>
+    <sys:String x:Key="AiWhisper_ModelLabel">Whisper model</sys:String>
+    <sys:String x:Key="AiWhisper_ModelTiny">Tiny (~74 MB · Fastest)</sys:String>
+    <sys:String x:Key="AiWhisper_ModelBase">Base (~141 MB · Balanced)</sys:String>
+    <sys:String x:Key="AiWhisper_ModelSmall">Small (~465 MB · High accuracy)</sys:String>
+    <sys:String x:Key="AiWhisper_ModelMedium">Medium (~1.43 GB · Maximum accuracy)</sys:String>
+    <sys:String x:Key="AiWhisper_LangLabel">Spoken language</sys:String>
+    <sys:String x:Key="AiWhisper_LangAuto">Auto-detect</sys:String>
+    <sys:String x:Key="AiWhisper_TranslateEn">Translate to English</sys:String>
+    <sys:String x:Key="AiWhisper_EmbedInVideo">Embed subtitles into video (MP4/MKV)</sys:String>
+    <sys:String x:Key="AiWhisper_StartBtn">Generate subtitles</sys:String>
+    <sys:String x:Key="AiWhisper_PreviewTitle">Transcribed text (editable)</sys:String>
+    <sys:String x:Key="AiWhisper_BatchDone">Transcription finished: {0} of {1} file(s).</sys:String>
+    <sys:String x:Key="AiWhisper_ExtractAudioFailed">Could not extract 16 kHz audio from the selected media.</sys:String>
+    <sys:String x:Key="AiWhisper_Failed">Local Whisper transcription failed. Check logs in Settings → Advanced.</sys:String>
+
+    <!-- Background Removal -->
+    <sys:String x:Key="AiBg_PickImages">Add images</sys:String>
+    <sys:String x:Key="AiBg_ModelLabel">Cutout model</sys:String>
+    <sys:String x:Key="AiBg_ModelU2NetP">U²-Netp (~4.4 MB · Fast)</sys:String>
+    <sys:String x:Key="AiBg_ModelBiRefNet">BiRefNet Lite (~109 MB · Fine edges)</sys:String>
+    <sys:String x:Key="AiBg_StartBtn">Remove background</sys:String>
+    <sys:String x:Key="AiBg_BatchDone">Background removal completed: {0} of {1} image(s).</sys:String>
+    <sys:String x:Key="AiBg_InferenceFailed">ONNX inference failed during background removal.</sys:String>
+
+    <!-- OCR -->
+    <sys:String x:Key="AiOcr_PickImages">Select images</sys:String>
+    <sys:String x:Key="AiOcr_SelectedImages">Selected images</sys:String>
+    <sys:String x:Key="AiOcr_NoImagesHint">Select or drop images containing text (PNG, JPG, WebP, BMP, TIFF, AVIF, HEIC).</sys:String>
+    <sys:String x:Key="AiOcr_FilesSelected">{0} image(s) selected</sys:String>
+    <sys:String x:Key="AiOcr_LanguagesLabel">Recognition languages (green dot = installed)</sys:String>
+    <sys:String x:Key="AiOcr_StartBtn">Extract text</sys:String>
+    <sys:String x:Key="AiOcr_ResultTitle">Extracted text</sys:String>
+    <sys:String x:Key="AiOcr_MetricsFormat">{0} word(s) · {1} character(s)</sys:String>
+    <sys:String x:Key="AiOcr_ExportTxt">Export .TXT</sys:String>
+    <sys:String x:Key="AiOcr_ExportedNotice">Text exported to {0}.</sys:String>
+    <sys:String x:Key="AiOcr_NoTextDetected">No readable text was detected in the image.</sys:String>
+    <sys:String x:Key="AiOcr_Failed">Failed to run local OCR with Tesseract.</sys:String>
+
+    <!-- Upscale -->
+    <sys:String x:Key="AiUpscale_PickImage">Select image</sys:String>
+    <sys:String x:Key="AiUpscale_SelectedImage">Input image</sys:String>
+    <sys:String x:Key="AiUpscale_NoImageHint">Select or drop an image to upscale 2× or 4× using Real-ESRGAN (Vulkan).</sys:String>
+    <sys:String x:Key="AiUpscale_ScaleLabel">Scale</sys:String>
+    <sys:String x:Key="AiUpscale_ModelLabel">Style / Model</sys:String>
+    <sys:String x:Key="AiUpscale_ModelGeneral">General / Photography (realesrgan-x4plus)</sys:String>
+    <sys:String x:Key="AiUpscale_ModelAnime">Illustration / Anime</sys:String>
+    <sys:String x:Key="AiUpscale_StartBtn">Upscale image</sys:String>
+    <sys:String x:Key="AiUpscale_DoneNotice">Upscaled image saved: {0}.</sys:String>
+    <sys:String x:Key="AiUpscale_VulkanUnavailable">No Vulkan-compatible GPU was detected on this Windows PC to run Real-ESRGAN.</sys:String>
+    <sys:String x:Key="AiUpscale_VramExceeded">Insufficient GPU memory (VRAM) even with reduced tile size. Try 2× or a smaller input image.</sys:String>
+    <sys:String x:Key="AiUpscale_OutputTooLarge">Target output resolution exceeds the safe limit (16,384 px / 128 MP). Choose 2× or a smaller input.</sys:String>
+    <sys:String x:Key="AiUpscale_Failed">Failed to upscale image with Real-ESRGAN.</sys:String>
+
+    <!-- Audio Noise Reduction -->
+    <sys:String x:Key="AiAudio_PickFile">Select audio / video</sys:String>
+    <sys:String x:Key="AiAudio_SelectedFile">Input file (original preserved)</sys:String>
+    <sys:String x:Key="AiAudio_NoFileHint">Select or drop an audio or video file to clean voice noise with DeepFilterNet3 (48 kHz).</sys:String>
+    <sys:String x:Key="AiAudio_StrengthLabel">Attenuation strength</sys:String>
+    <sys:String x:Key="AiAudio_PostFilter">Enable smooth post-filter (--pf)</sys:String>
+    <sys:String x:Key="AiAudio_StartBtn">Clean audio noise</sys:String>
+    <sys:String x:Key="AiAudio_PlayBefore">Listen original (Before)</sys:String>
+    <sys:String x:Key="AiAudio_PlayAfter">Listen cleaned (After)</sys:String>
+    <sys:String x:Key="AiAudio_StopPreview">Stop preview</sys:String>
+    <sys:String x:Key="AiAudio_DoneNotice">Cleaned audio saved: {0}.</sys:String>
+    <sys:String x:Key="AiAudio_Failed">Failed to run noise reduction with DeepFilterNet3.</sys:String>
 </ResourceDictionary>

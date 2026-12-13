@@ -310,6 +310,12 @@ public sealed class SettingsService : ISettingsService
         s.RssAutoCheckIntervalMinutes = s.RssAutoCheckIntervalMinutes is 30 or 60 or 180 or 360 or 720 or 1440
             ? s.RssAutoCheckIntervalMinutes
             : 0;
+        if (s.DefaultWhisperModel is not ("tiny" or "base" or "small" or "medium"))
+            s.DefaultWhisperModel = "base";
+        var safeWhisperLang = FormatSelectionEngine.SanitizeLanguageCode(s.DefaultWhisperLanguage);
+        s.DefaultWhisperLanguage = string.IsNullOrWhiteSpace(safeWhisperLang) ? "auto" : safeWhisperLang.ToLowerInvariant();
+        if (s.DefaultBgRemovalModel is not ("u2netp" or "birefnet"))
+            s.DefaultBgRemovalModel = "u2netp";
         if (string.IsNullOrWhiteSpace(s.FilenameTemplate))
             s.FilenameTemplate = "{title}";
         if (string.IsNullOrWhiteSpace(s.SubtitleLanguages))

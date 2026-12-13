@@ -148,6 +148,7 @@ public sealed partial class ConverterViewModel : ObservableObject
 
     public event EventHandler? ConversionProgressChanged;
     public event EventHandler<string>? InspectMediaRequested;
+    public event EventHandler<string>? SendToAiSubtitlesRequested;
     public event EventHandler<(IReadOnlyList<string> Paths, int StartIndex)>? OpenMediaViewerRequested;
     public event EventHandler<(string Message, bool IsError)>? TransientNoticeRequested;
     public event EventHandler<string?>? PreviewSourceChanged;
@@ -2123,6 +2124,18 @@ public sealed partial class ConverterViewModel : ObservableObject
     {
         if (item is null) return;
         InspectMediaRequested?.Invoke(this, item.InspectTargetPath);
+    }
+
+    [RelayCommand]
+    private void SendItemToAiSubtitles(ConverterItemViewModel? item)
+    {
+        if (item is null) return;
+        var path = item.InspectTargetPath;
+        if (!string.IsNullOrWhiteSpace(path) &&
+            (LocalMediaConverterService.IsSupportedVideoFile(path) || LocalMediaConverterService.IsSupportedAudioFile(path)))
+        {
+            SendToAiSubtitlesRequested?.Invoke(this, path);
+        }
     }
 
     [RelayCommand]

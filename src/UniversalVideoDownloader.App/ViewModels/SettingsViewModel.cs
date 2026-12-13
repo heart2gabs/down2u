@@ -18,10 +18,94 @@ namespace UniversalVideoDownloader.App.ViewModels;
 
 public sealed record AccentSwatch(string Name, string Value, string PreviewHex);
 
+public sealed partial class OptionalComponentItemViewModel : ObservableObject
+{
+    public string Id { get; }
+    public string DisplayName { get; }
+    public string DescriptionKey { get; }
+    public string RequirementsKey { get; }
+    public string License { get; }
+    public string LicenseUrl { get; }
+    public OptionalComponentCategory Category { get; }
+    public long EstimatedSizeBytes { get; }
+
+    [ObservableProperty] private bool _isInstalled;
+    [ObservableProperty] private bool _updateAvailable;
+    [ObservableProperty] private string _versionText = string.Empty;
+    [ObservableProperty] private long _installedSizeBytes;
+    [ObservableProperty] private bool _isBusy;
+    [ObservableProperty] private double _progressPercent;
+    [ObservableProperty] private string _progressMessage = string.Empty;
+
+    public string Description => LocalizationService.Instance[DescriptionKey];
+    public string Requirements => LocalizationService.Instance[RequirementsKey];
+    public string CategoryBadge => Category switch
+    {
+        OptionalComponentCategory.Download => LocalizationService.Instance["AiComp_CatDownload"],
+        OptionalComponentCategory.Transcription => LocalizationService.Instance["AiComp_CatTranscription"],
+        OptionalComponentCategory.Vision => LocalizationService.Instance["AiComp_CatVision"],
+        _ => LocalizationService.Instance["AiComp_CatAudio"]
+    };
+    public string StatusBadgeText => IsInstalled
+        ? (UpdateAvailable ? LocalizationService.Instance["AiComp_StatusUpdate"] : LocalizationService.Instance["AiComp_StatusInstalled"])
+        : LocalizationService.Instance["AiComp_StatusNotInstalled"];
+    public string SizeDisplayText => IsInstalled && InstalledSizeBytes > 0
+        ? LocalizationService.Instance.Format("AiComp_DiskUsed", ByteFormatter.FormatBytes(InstalledSizeBytes))
+        : LocalizationService.Instance.Format("AiComp_EstDownload", ByteFormatter.FormatBytes(EstimatedSizeBytes));
+    public string PrimaryActionText => !IsInstalled
+        ? LocalizationService.Instance["AiComp_ActionInstall"]
+        : (UpdateAvailable ? LocalizationService.Instance["AiComp_ActionUpdate"] : LocalizationService.Instance["AiComp_ActionReinstall"]);
+    public bool CanInstall => !IsBusy;
+    public bool CanRemove => !IsBusy && IsInstalled;
+
+    public OptionalComponentItemViewModel(OptionalComponentStatus status)
+    {
+        Id = status.Descriptor.Id;
+        DisplayName = status.Descriptor.DisplayName;
+        DescriptionKey = status.Descriptor.DescriptionKey;
+        RequirementsKey = status.Descriptor.RequirementsKey;
+        License = status.Descriptor.License;
+        LicenseUrl = status.Descriptor.LicenseUrl;
+        Category = status.Descriptor.Category;
+        EstimatedSizeBytes = status.Descriptor.EstimatedSizeBytes;
+        ApplyStatus(status);
+    }
+
+    public void ApplyStatus(OptionalComponentStatus status)
+    {
+        IsInstalled = status.IsInstalled;
+        UpdateAvailable = status.UpdateAvailable;
+        InstalledSizeBytes = status.InstalledSizeBytes;
+        var rawVer = status.IsInstalled && !string.IsNullOrWhiteSpace(status.InstalledVersion)
+            ? status.InstalledVersion.Trim()
+            : status.Descriptor.Version.Trim();
+        VersionText = rawVer.Length > 0 && char.IsDigit(rawVer[0]) ? $"v{rawVer}" : rawVer;
+        RefreshLabels();
+    }
+
+    public void RefreshLabels()
+    {
+        OnPropertyChanged(nameof(Description));
+        OnPropertyChanged(nameof(Requirements));
+        OnPropertyChanged(nameof(CategoryBadge));
+        OnPropertyChanged(nameof(StatusBadgeText));
+        OnPropertyChanged(nameof(SizeDisplayText));
+        OnPropertyChanged(nameof(PrimaryActionText));
+        OnPropertyChanged(nameof(CanInstall));
+        OnPropertyChanged(nameof(CanRemove));
+    }
+
+    partial void OnIsInstalledChanged(bool value) => RefreshLabels();
+    partial void OnUpdateAvailableChanged(bool value) => RefreshLabels();
+    partial void OnInstalledSizeBytesChanged(long value) => RefreshLabels();
+    partial void OnIsBusyChanged(bool value) => RefreshLabels();
+}
+
 public sealed partial class SettingsViewModel : ObservableObject
 {
     private readonly ISettingsService _settingsService;
     private readonly IDependencyManager _dependencyManager;
+    private readonly IOptionalComponentManager _componentManager;
     private readonly IHardwareAccelerationDetector _hwDetector;
     private readonly IDownloadManager _downloadManager;
     private readonly IAppUpdateService _appUpdateService;
@@ -36,6 +120,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     private DependencyStatus? _lastDepStatus;
     private HardwareEncoderCapabilities? _lastHwCaps;
     private CacheUsageInfo? _lastCacheUsage;
+    private CancellationTokenSource? _componentInstallCts;
 
     public event EventHandler<AppUpdateInfo>? AppUpdateAvailable;
     public event EventHandler<(string Message, bool IsError)>? TransientNoticeRequested;
@@ -106,6 +191,20 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private bool _saveLyricsWhenAvailable;
     [ObservableProperty] private string _rssAutoCheckIntervalKey = "0";
 
+    // Local AI & Optional Components (v2.4)
+    [ObservableProperty] private AiExecutionPreference _aiExecutionPreference = AiExecutionPreference.Auto;
+    [ObservableProperty] private string _defaultWhisperModel = "base";
+    [ObservableProperty] private string _defaultWhisperLanguage = "auto";
+    [ObservableProperty] private string _defaultBgRemovalModel = "u2netp";
+    [ObservableProperty] private string _aiTotalDiskUsageText = "0 B";
+    [ObservableProperty] private string _modelsFolderDisplay = string.Empty;
+    [ObservableProperty] private bool _isComponentOperationRunning;
+    public ObservableCollection<OptionalComponentItemViewModel> OptionalComponents { get; } = [];
+    public IReadOnlyList<AiExecutionPreference> AiExecutionPreferences { get; } = Enum.GetValues<AiExecutionPreference>();
+    public ObservableCollection<FilterOption> WhisperModelOptions { get; } = [];
+    public ObservableCollection<FilterOption> WhisperLanguageOptions { get; } = [];
+    public ObservableCollection<FilterOption> BgRemovalModelOptions { get; } = [];
+
     // Advanced
     [ObservableProperty] private string _customDependenciesDirectory = string.Empty;
     [ObservableProperty] private bool _autoCheckDependencyUpdates;
@@ -167,11 +266,13 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     public bool IsGeneralTab => SelectedCategory == "general";
     public bool IsDownloadsTab => SelectedCategory == "downloads";
+    public bool IsComponentsTab => SelectedCategory == "components";
     public bool IsAdvancedTab => SelectedCategory == "advanced";
 
     public SettingsViewModel(
         ISettingsService settingsService,
         IDependencyManager dependencyManager,
+        IOptionalComponentManager componentManager,
         IHardwareAccelerationDetector hwDetector,
         IDownloadManager downloadManager,
         IAppUpdateService appUpdateService,
@@ -185,6 +286,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         _settingsService = settingsService;
         _dependencyManager = dependencyManager;
+        _componentManager = componentManager;
         _hwDetector = hwDetector;
         _downloadManager = downloadManager;
         _appUpdateService = appUpdateService;
@@ -195,12 +297,24 @@ public sealed partial class SettingsViewModel : ObservableObject
         _shell = shell;
         _logger = logger;
         _paths = paths;
+        ModelsFolderDisplay = _componentManager.ModelsDirectory;
 
         RebuildPreferredAudioLanguageOptions();
         RebuildAudioDefaultsOptions();
+        RebuildAiOptions();
+        foreach (var desc in _componentManager.GetCatalog())
+        {
+            OptionalComponents.Add(new OptionalComponentItemViewModel(new OptionalComponentStatus
+            {
+                Descriptor = desc,
+                IsInstalled = false
+            }));
+        }
         LoadFromModel(settingsService.Current);
         RefreshCompanionStatus();
         UpdateOutputDriveFreeSpace();
+
+        _componentManager.ComponentsChanged += (_, _) => _ = RefreshOptionalComponentsAsync();
 
         _settingsService.SettingsChanged += (_, s) =>
         {
@@ -231,6 +345,9 @@ public sealed partial class SettingsViewModel : ObservableObject
         {
             RebuildPreferredAudioLanguageOptions();
             RebuildAudioDefaultsOptions();
+            RebuildAiOptions();
+            foreach (var comp in OptionalComponents)
+                comp.RefreshLabels();
             RefreshCompanionStatus();
             RefreshLocalizedDiagnosticsDisplay();
             UpdateOutputDriveFreeSpace();
@@ -331,7 +448,186 @@ public sealed partial class SettingsViewModel : ObservableObject
             RefreshCacheUsageDisplay();
             UpdateOutputDriveFreeSpace();
         });
+        await RefreshOptionalComponentsAsync();
         await RefreshLogsAsync();
+    }
+
+    private void RebuildAiOptions()
+    {
+        var curWModel = DefaultWhisperModel;
+        var curWLang = DefaultWhisperLanguage;
+        var curBg = DefaultBgRemovalModel;
+        var prevSuppress = _suppressSave;
+        _suppressSave = true;
+        try
+        {
+            var loc = LocalizationService.Instance;
+            WhisperModelOptions.Clear();
+            WhisperModelOptions.Add(new("tiny", loc["AiWhisper_ModelTiny"]));
+            WhisperModelOptions.Add(new("base", loc["AiWhisper_ModelBase"]));
+            WhisperModelOptions.Add(new("small", loc["AiWhisper_ModelSmall"]));
+            WhisperModelOptions.Add(new("medium", loc["AiWhisper_ModelMedium"]));
+
+            WhisperLanguageOptions.Clear();
+            WhisperLanguageOptions.Add(new("auto", loc["AiWhisper_LangAuto"]));
+            WhisperLanguageOptions.Add(new("pt", "Português (pt)"));
+            WhisperLanguageOptions.Add(new("en", "English (en)"));
+            WhisperLanguageOptions.Add(new("es", "Español (es)"));
+            WhisperLanguageOptions.Add(new("fr", "Français (fr)"));
+            WhisperLanguageOptions.Add(new("de", "Deutsch (de)"));
+            WhisperLanguageOptions.Add(new("it", "Italiano (it)"));
+            WhisperLanguageOptions.Add(new("ja", "日本語 (ja)"));
+
+            BgRemovalModelOptions.Clear();
+            BgRemovalModelOptions.Add(new("u2netp", loc["AiBg_ModelU2NetP"]));
+            BgRemovalModelOptions.Add(new("birefnet", loc["AiBg_ModelBiRefNet"]));
+
+            DefaultWhisperModel = string.IsNullOrWhiteSpace(curWModel) ? "base" : curWModel;
+            DefaultWhisperLanguage = string.IsNullOrWhiteSpace(curWLang) ? "auto" : curWLang;
+            DefaultBgRemovalModel = string.IsNullOrWhiteSpace(curBg) ? "u2netp" : curBg;
+        }
+        finally
+        {
+            _suppressSave = prevSuppress;
+        }
+    }
+
+    [RelayCommand]
+    public async Task RefreshOptionalComponentsAsync()
+    {
+        try
+        {
+            var statuses = await _componentManager.GetStatusesAsync();
+            var totalBytes = _componentManager.CalculateTotalInstalledBytes();
+            await Application.Current.Dispatcher.InvokeAsync(() =>
+            {
+                AiTotalDiskUsageText = ByteFormatter.FormatBytes(totalBytes);
+                if (OptionalComponents.Count == 0)
+                {
+                    foreach (var st in statuses)
+                        OptionalComponents.Add(new OptionalComponentItemViewModel(st));
+                }
+                else
+                {
+                    var map = statuses.ToDictionary(s => s.Descriptor.Id, StringComparer.OrdinalIgnoreCase);
+                    foreach (var vm in OptionalComponents)
+                    {
+                        if (map.TryGetValue(vm.Id, out var st))
+                            vm.ApplyStatus(st);
+                    }
+                }
+            });
+        }
+        catch (Exception ex)
+        {
+            _logger.Warn("Settings", $"Failed refreshing optional components: {ex.Message}");
+        }
+    }
+
+    [RelayCommand]
+    private async Task InstallOrUpdateComponentAsync(OptionalComponentItemViewModel? item)
+    {
+        if (item is null || item.IsBusy || IsComponentOperationRunning)
+            return;
+
+        _componentInstallCts?.Cancel();
+        _componentInstallCts?.Dispose();
+        _componentInstallCts = new CancellationTokenSource();
+
+        IsComponentOperationRunning = true;
+        item.IsBusy = true;
+        item.ProgressPercent = 0;
+        var loc = LocalizationService.Instance;
+        item.ProgressMessage = loc["AiComp_Downloading"];
+
+        try
+        {
+            var prog = new Progress<(double Percent, string Message)>(p =>
+            {
+                item.ProgressPercent = p.Percent;
+                item.ProgressMessage = p.Message;
+            });
+
+            var result = await _componentManager.InstallAsync(
+                item.Id,
+                prog,
+                forceReinstall: item.IsInstalled,
+                _componentInstallCts.Token);
+
+            await RefreshOptionalComponentsAsync();
+            if (result.Success)
+            {
+                item.ProgressMessage = string.Empty;
+                TransientNoticeRequested?.Invoke(this, (loc.Format("AiComp_InstalledItemNotice", item.DisplayName), false));
+            }
+            else
+            {
+                var err = loc[result.ErrorResourceKey ?? "AiComp_InstallFailed"];
+                item.ProgressMessage = err;
+                TransientNoticeRequested?.Invoke(this, (err, true));
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            item.ProgressMessage = loc["Status_Cancelled"];
+        }
+        finally
+        {
+            item.IsBusy = false;
+            IsComponentOperationRunning = false;
+        }
+    }
+
+    [RelayCommand]
+    private void CancelComponentInstall()
+    {
+        try { _componentInstallCts?.Cancel(); } catch { }
+    }
+
+    [RelayCommand]
+    private async Task RemoveOptionalComponentAsync(OptionalComponentItemViewModel? item)
+    {
+        if (item is null || item.IsBusy || !item.IsInstalled || IsComponentOperationRunning)
+            return;
+
+        var loc = LocalizationService.Instance;
+        var confirm = MessageBox.Show(
+            loc.Format("AiComp_RemoveConfirm", item.DisplayName),
+            loc["AiComp_RemoveTitle"],
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question);
+        if (confirm != MessageBoxResult.Yes)
+            return;
+
+        IsComponentOperationRunning = true;
+        item.IsBusy = true;
+        try
+        {
+            var ok = await _componentManager.RemoveAsync(item.Id);
+            await RefreshOptionalComponentsAsync();
+            TransientNoticeRequested?.Invoke(this, ok
+                ? (loc.Format("AiComp_RemovedItemNotice", item.DisplayName), false)
+                : (loc["AiComp_RemoveFailed"], true));
+        }
+        finally
+        {
+            item.IsBusy = false;
+            IsComponentOperationRunning = false;
+        }
+    }
+
+    [RelayCommand]
+    private void OpenModelsFolder()
+    {
+        Directory.CreateDirectory(_componentManager.ModelsDirectory);
+        _shell.OpenDirectory(_componentManager.ModelsDirectory);
+    }
+
+    [RelayCommand]
+    private void OpenComponentLicense(OptionalComponentItemViewModel? item)
+    {
+        if (item is not null && !string.IsNullOrWhiteSpace(item.LicenseUrl))
+            _shell.OpenUrl(item.LicenseUrl);
     }
 
     private void RefreshCacheUsageDisplay()
@@ -442,6 +738,11 @@ public sealed partial class SettingsViewModel : ObservableObject
             SaveLyricsWhenAvailable = s.SaveLyricsWhenAvailable;
             RssAutoCheckIntervalKey = s.RssAutoCheckIntervalMinutes.ToString(CultureInfo.InvariantCulture);
 
+            AiExecutionPreference = s.AiExecutionPreference;
+            DefaultWhisperModel = string.IsNullOrWhiteSpace(s.DefaultWhisperModel) ? "base" : s.DefaultWhisperModel;
+            DefaultWhisperLanguage = string.IsNullOrWhiteSpace(s.DefaultWhisperLanguage) ? "auto" : s.DefaultWhisperLanguage;
+            DefaultBgRemovalModel = string.IsNullOrWhiteSpace(s.DefaultBgRemovalModel) ? "u2netp" : s.DefaultBgRemovalModel;
+
             CustomDependenciesDirectory = s.CustomDependenciesDirectory;
             AutoCheckDependencyUpdates = s.AutoCheckDependencyUpdates;
             ConversionPreset = s.ConversionPreset;
@@ -460,11 +761,16 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         OnPropertyChanged(nameof(IsGeneralTab));
         OnPropertyChanged(nameof(IsDownloadsTab));
+        OnPropertyChanged(nameof(IsComponentsTab));
         OnPropertyChanged(nameof(IsAdvancedTab));
         if (value == "advanced")
         {
             _ = RefreshLogsAsync();
             _ = RefreshCacheUsageAsync();
+        }
+        else if (value == "components")
+        {
+            _ = RefreshOptionalComponentsAsync();
         }
         else if (value == "downloads")
         {
@@ -635,6 +941,10 @@ public sealed partial class SettingsViewModel : ObservableObject
     partial void OnNormalizeDownloadedAudioChanged(bool value) => PersistSettings();
     partial void OnSaveLyricsWhenAvailableChanged(bool value) => PersistSettings();
     partial void OnRssAutoCheckIntervalKeyChanged(string value) => PersistSettings();
+    partial void OnAiExecutionPreferenceChanged(AiExecutionPreference value) => PersistSettings();
+    partial void OnDefaultWhisperModelChanged(string value) => PersistSettings();
+    partial void OnDefaultWhisperLanguageChanged(string value) => PersistSettings();
+    partial void OnDefaultBgRemovalModelChanged(string value) => PersistSettings();
     partial void OnCustomDependenciesDirectoryChanged(string value) => PersistSettings();
     partial void OnAutoCheckDependencyUpdatesChanged(bool value) => PersistSettings();
     partial void OnConversionPresetChanged(string value) => PersistSettings();
@@ -719,6 +1029,11 @@ public sealed partial class SettingsViewModel : ObservableObject
         s.RssAutoCheckIntervalMinutes = int.TryParse(RssAutoCheckIntervalKey, NumberStyles.Integer, CultureInfo.InvariantCulture, out var rssMin) && rssMin is 30 or 60 or 180 or 360 or 720 or 1440
             ? rssMin
             : 0;
+
+        s.AiExecutionPreference = AiExecutionPreference;
+        s.DefaultWhisperModel = DefaultWhisperModel;
+        s.DefaultWhisperLanguage = DefaultWhisperLanguage;
+        s.DefaultBgRemovalModel = DefaultBgRemovalModel;
 
         s.CustomDependenciesDirectory = CustomDependenciesDirectory;
         s.AutoCheckDependencyUpdates = AutoCheckDependencyUpdates;

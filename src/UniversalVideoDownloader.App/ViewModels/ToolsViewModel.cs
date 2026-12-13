@@ -20,6 +20,7 @@ public sealed class ToolCatalogItemViewModel
     public string TitleKey { get; init; } = string.Empty;
     public string DescriptionKey { get; init; } = string.Empty;
     public string SearchKeywords { get; init; } = string.Empty;
+    public bool IsAiTool { get; init; }
     public bool RoutesToConverter { get; init; }
     public MediaCategory ConverterCategory { get; init; } = MediaCategory.Video;
     public LocalConversionPreset? ConverterPreset { get; init; }
@@ -63,6 +64,11 @@ public sealed partial class ToolsViewModel : ObservableObject
     public MetadataEditorViewModel MetadataEditor { get; }
     public BatchRenameViewModel BatchRename { get; }
     public DuplicateFinderViewModel DuplicateFinder { get; }
+    public AiTranscriptionViewModel AiTranscription { get; }
+    public AiBackgroundRemovalViewModel AiBgRemoval { get; }
+    public AiOcrViewModel AiOcr { get; }
+    public AiUpscaleViewModel AiUpscale { get; }
+    public AiAudioEnhanceViewModel AiAudioEnhance { get; }
 
     public ObservableCollection<ToolCatalogItemViewModel> FilteredCatalog { get; } = [];
 
@@ -110,12 +116,18 @@ public sealed partial class ToolsViewModel : ObservableObject
     public bool IsMetadataEditorActive => ActiveToolId == "metadata";
     public bool IsBatchRenameActive => ActiveToolId == "batch_rename";
     public bool IsDuplicateFinderActive => ActiveToolId == "duplicates";
+    public bool IsAiTranscriptionActive => ActiveToolId == "ai_subtitles";
+    public bool IsAiBgRemovalActive => ActiveToolId == "ai_bg_removal";
+    public bool IsAiOcrActive => ActiveToolId == "ai_ocr";
+    public bool IsAiUpscaleActive => ActiveToolId == "ai_upscale";
+    public bool IsAiAudioEnhanceActive => ActiveToolId == "ai_audio_denoise";
 
     public bool IsFilterAll => SelectedCategoryFilter == "all";
     public bool IsFilterVideo => SelectedCategoryFilter == "video";
     public bool IsFilterAudio => SelectedCategoryFilter == "audio";
     public bool IsFilterImage => SelectedCategoryFilter == "image";
     public bool IsFilterOrg => SelectedCategoryFilter == "organization";
+    public bool IsFilterAi => SelectedCategoryFilter == "ai";
     public bool IsCatalogEmpty => FilteredCatalog.Count == 0;
 
     public bool HasFrameVideo => !string.IsNullOrWhiteSpace(FrameVideoPath) && File.Exists(FrameVideoPath);
@@ -136,6 +148,11 @@ public sealed partial class ToolsViewModel : ObservableObject
         MetadataEditorViewModel metadataEditor,
         BatchRenameViewModel batchRename,
         DuplicateFinderViewModel duplicateFinder,
+        AiTranscriptionViewModel aiTranscription,
+        AiBackgroundRemovalViewModel aiBgRemoval,
+        AiOcrViewModel aiOcr,
+        AiUpscaleViewModel aiUpscale,
+        AiAudioEnhanceViewModel aiAudioEnhance,
         ISettingsService settingsService,
         ShellService shell)
     {
@@ -144,6 +161,11 @@ public sealed partial class ToolsViewModel : ObservableObject
         MetadataEditor = metadataEditor;
         BatchRename = batchRename;
         DuplicateFinder = duplicateFinder;
+        AiTranscription = aiTranscription;
+        AiBgRemoval = aiBgRemoval;
+        AiOcr = aiOcr;
+        AiUpscale = aiUpscale;
+        AiAudioEnhance = aiAudioEnhance;
         _settingsService = settingsService;
         _shell = shell;
 
@@ -151,6 +173,13 @@ public sealed partial class ToolsViewModel : ObservableObject
         BatchRename.TransientNoticeRequested += (_, n) => TransientNoticeRequested?.Invoke(this, n);
         DuplicateFinder.TransientNoticeRequested += (_, n) => TransientNoticeRequested?.Invoke(this, n);
         DuplicateFinder.OpenMediaViewerRequested += (_, args) => OpenMediaViewerRequested?.Invoke(this, args);
+        AiTranscription.TransientNoticeRequested += (_, n) => TransientNoticeRequested?.Invoke(this, n);
+        AiBgRemoval.TransientNoticeRequested += (_, n) => TransientNoticeRequested?.Invoke(this, n);
+        AiBgRemoval.OpenMediaViewerRequested += (_, args) => OpenMediaViewerRequested?.Invoke(this, args);
+        AiOcr.TransientNoticeRequested += (_, n) => TransientNoticeRequested?.Invoke(this, n);
+        AiUpscale.TransientNoticeRequested += (_, n) => TransientNoticeRequested?.Invoke(this, n);
+        AiUpscale.OpenMediaViewerRequested += (_, args) => OpenMediaViewerRequested?.Invoke(this, args);
+        AiAudioEnhance.TransientNoticeRequested += (_, n) => TransientNoticeRequested?.Invoke(this, n);
 
         SequenceImages.CollectionChanged += (_, _) =>
         {
@@ -172,6 +201,56 @@ public sealed partial class ToolsViewModel : ObservableObject
     {
         _allCatalogItems.Clear();
         _allCatalogItems.AddRange([
+            new ToolCatalogItemViewModel
+            {
+                Id = "ai_subtitles",
+                CategoryKey = "video",
+                Glyph = "\uED1E",
+                TitleKey = "Tools_AiSubtitlesTitle",
+                DescriptionKey = "Tools_AiSubtitlesDesc",
+                SearchKeywords = "ia ai legendas subtitles whisper transcrever transcricao srt vtt txt audio video",
+                IsAiTool = true
+            },
+            new ToolCatalogItemViewModel
+            {
+                Id = "ai_bg_removal",
+                CategoryKey = "image",
+                Glyph = "\uEF1F",
+                TitleKey = "Tools_AiBgTitle",
+                DescriptionKey = "Tools_AiBgDesc",
+                SearchKeywords = "ia ai remover fundo background cutout png transparente onnx u2net birefnet",
+                IsAiTool = true
+            },
+            new ToolCatalogItemViewModel
+            {
+                Id = "ai_ocr",
+                CategoryKey = "image",
+                Glyph = "\uE8D2",
+                TitleKey = "Tools_AiOcrTitle",
+                DescriptionKey = "Tools_AiOcrDesc",
+                SearchKeywords = "ia ai ocr texto imagem tesseract extrair copiar documento print",
+                IsAiTool = true
+            },
+            new ToolCatalogItemViewModel
+            {
+                Id = "ai_upscale",
+                CategoryKey = "image",
+                Glyph = "\uE740",
+                TitleKey = "Tools_AiUpscaleTitle",
+                DescriptionKey = "Tools_AiUpscaleDesc",
+                SearchKeywords = "ia ai upscale ampliar melhorar qualidade resolucao 2x 4x realesrgan anime foto",
+                IsAiTool = true
+            },
+            new ToolCatalogItemViewModel
+            {
+                Id = "ai_audio_denoise",
+                CategoryKey = "audio",
+                Glyph = "\uE995",
+                TitleKey = "Tools_AiAudioDenoiseTitle",
+                DescriptionKey = "Tools_AiAudioDenoiseDesc",
+                SearchKeywords = "ia ai audio ruido denoise limpar voz podcast microfone deepfilternet",
+                IsAiTool = true
+            },
             new ToolCatalogItemViewModel
             {
                 Id = "frames",
@@ -278,17 +357,26 @@ public sealed partial class ToolsViewModel : ObservableObject
         OnPropertyChanged(nameof(IsFilterAudio));
         OnPropertyChanged(nameof(IsFilterImage));
         OnPropertyChanged(nameof(IsFilterOrg));
+        OnPropertyChanged(nameof(IsFilterAi));
         RebuildFilteredCatalog();
     }
 
     partial void OnActiveToolIdChanged(string? value)
     {
+        if (value != "ai_audio_denoise")
+            AiAudioEnhance.StopPreviewCommand.Execute(null);
+
         OnPropertyChanged(nameof(IsCatalogVisible));
         OnPropertyChanged(nameof(IsFrameExtractorActive));
         OnPropertyChanged(nameof(IsGifMakerActive));
         OnPropertyChanged(nameof(IsMetadataEditorActive));
         OnPropertyChanged(nameof(IsBatchRenameActive));
         OnPropertyChanged(nameof(IsDuplicateFinderActive));
+        OnPropertyChanged(nameof(IsAiTranscriptionActive));
+        OnPropertyChanged(nameof(IsAiBgRemovalActive));
+        OnPropertyChanged(nameof(IsAiOcrActive));
+        OnPropertyChanged(nameof(IsAiUpscaleActive));
+        OnPropertyChanged(nameof(IsAiAudioEnhanceActive));
         OnPropertyChanged(nameof(ActiveToolTitle));
         OnPropertyChanged(nameof(ActiveToolSubtitle));
     }
@@ -313,8 +401,10 @@ public sealed partial class ToolsViewModel : ObservableObject
         foreach (var item in _allCatalogItems)
         {
             var catOk = SelectedCategoryFilter == "all" ||
+                        (SelectedCategoryFilter == "ai" && item.IsAiTool) ||
                         string.Equals(item.CategoryKey, SelectedCategoryFilter, StringComparison.OrdinalIgnoreCase) ||
-                        (item.Id == "metadata" && SelectedCategoryFilter is "video" or "audio" or "image");
+                        (item.Id == "metadata" && SelectedCategoryFilter is "video" or "audio" or "image") ||
+                        (item.Id == "ai_subtitles" && SelectedCategoryFilter == "audio");
 
             if (!catOk)
                 continue;
@@ -359,6 +449,28 @@ public sealed partial class ToolsViewModel : ObservableObject
     private void BackToCatalog()
     {
         ActiveToolId = null;
+    }
+
+    public void OpenToolById(string toolId, string? initialFilePath = null)
+    {
+        if (string.IsNullOrWhiteSpace(toolId))
+            return;
+
+        ActiveToolId = toolId;
+
+        if (!string.IsNullOrWhiteSpace(initialFilePath) && File.Exists(initialFilePath))
+        {
+            if (toolId == "ai_subtitles")
+                AiTranscription.AddFilePaths([initialFilePath]);
+            else if (toolId == "ai_bg_removal")
+                AiBgRemoval.AddImagePaths([initialFilePath]);
+            else if (toolId == "ai_ocr")
+                AiOcr.SetImagePaths([initialFilePath]);
+            else if (toolId == "ai_upscale")
+                _ = AiUpscale.LoadImageAsync(initialFilePath);
+            else if (toolId == "ai_audio_denoise")
+                AiAudioEnhance.SetInputFile(initialFilePath);
+        }
     }
 
     // ==================== TOOL 2.2: BATCH FRAME EXTRACTION ====================
@@ -620,6 +732,12 @@ public sealed partial class ToolsViewModel : ObservableObject
                 DuplicateFinder.CancelScanCommand.Execute(null);
         }
         catch { }
+
+        AiTranscription.CancelForShutdown();
+        AiBgRemoval.CancelForShutdown();
+        AiOcr.CancelForShutdown();
+        AiUpscale.CancelForShutdown();
+        AiAudioEnhance.CancelForShutdown();
     }
 
     public async Task HandleDroppedPathsAsync(IReadOnlyList<string> paths)
@@ -627,7 +745,32 @@ public sealed partial class ToolsViewModel : ObservableObject
         if (paths.Count == 0)
             return;
 
-        if (IsFrameExtractorActive)
+        if (IsAiTranscriptionActive)
+        {
+            AiTranscription.AddFilePaths(paths);
+        }
+        else if (IsAiBgRemovalActive)
+        {
+            AiBgRemoval.AddImagePaths(paths);
+        }
+        else if (IsAiOcrActive)
+        {
+            AiOcr.SetImagePaths(paths);
+        }
+        else if (IsAiUpscaleActive)
+        {
+            var img = paths.FirstOrDefault(LocalMediaConverterService.IsSupportedImageFile);
+            if (!string.IsNullOrWhiteSpace(img))
+                await AiUpscale.LoadImageAsync(img);
+        }
+        else if (IsAiAudioEnhanceActive)
+        {
+            var media = paths.FirstOrDefault(p =>
+                LocalMediaConverterService.IsSupportedAudioFile(p) || LocalMediaConverterService.IsSupportedVideoFile(p));
+            if (!string.IsNullOrWhiteSpace(media))
+                AiAudioEnhance.SetInputFile(media);
+        }
+        else if (IsFrameExtractorActive)
         {
             var vid = paths.FirstOrDefault(LocalMediaConverterService.IsSupportedVideoFile);
             if (!string.IsNullOrWhiteSpace(vid))

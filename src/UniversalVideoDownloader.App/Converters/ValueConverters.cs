@@ -354,6 +354,34 @@ public sealed class EnumFriendlyNameConverter : IValueConverter
                 DuplicateScanMode.SimilarImages => loc["Tools_DupModeSimilar"],
                 _ => dsm.ToString()
             },
+            AiExecutionPreference aep => aep switch
+            {
+                AiExecutionPreference.Auto => loc["AiExec_Auto"],
+                AiExecutionPreference.Gpu => loc["AiExec_Gpu"],
+                AiExecutionPreference.CpuOnly => loc["AiExec_CpuOnly"],
+                _ => aep.ToString()
+            },
+            WhisperModelSize wms => wms switch
+            {
+                WhisperModelSize.Tiny => loc["AiWhisper_ModelTiny"],
+                WhisperModelSize.Base => loc["AiWhisper_ModelBase"],
+                WhisperModelSize.Small => loc["AiWhisper_ModelSmall"],
+                WhisperModelSize.Medium => loc["AiWhisper_ModelMedium"],
+                _ => wms.ToString()
+            },
+            BackgroundRemovalModel brm => brm switch
+            {
+                BackgroundRemovalModel.U2NetP => loc["AiBg_ModelU2NetP"],
+                BackgroundRemovalModel.BiRefNetLite => loc["AiBg_ModelBiRefNet"],
+                _ => brm.ToString()
+            },
+            ImageUpscaleModel ium => ium switch
+            {
+                ImageUpscaleModel.General => loc["AiUpscale_ModelGeneral"],
+                ImageUpscaleModel.Anime => loc["AiUpscale_ModelAnime"],
+                _ => ium.ToString()
+            },
+            ImageUpscaleScale ius => $"{(int)ius}×",
             AppThemeMode tm => tm switch
             {
                 AppThemeMode.System => loc["Settings_ThemeSystem"],

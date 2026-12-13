@@ -64,6 +64,12 @@ public sealed class AppSettings
     public bool SaveLyricsWhenAvailable { get; set; } = false;
     public int RssAutoCheckIntervalMinutes { get; set; } = 0; // 0 = manual only (zero background network calls by default)
 
+    // Local AI & Optional Components (v2.4 — 100% offline & opt-in)
+    public AiExecutionPreference AiExecutionPreference { get; set; } = AiExecutionPreference.Auto;
+    public string DefaultWhisperModel { get; set; } = "base"; // tiny, base, small, medium
+    public string DefaultWhisperLanguage { get; set; } = "auto";
+    public string DefaultBgRemovalModel { get; set; } = "u2netp"; // u2netp, birefnet
+
     // Advanced
     public string CustomDependenciesDirectory { get; set; } = string.Empty;
     public bool AutoCheckDependencyUpdates { get; set; } = false; // Disabled by default (no background network calls on startup)

@@ -216,11 +216,13 @@ public static partial class FilenameSanitizer
         return SanitizeSegment(trimmed, DateTime.Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), 16);
     }
 
-    private static bool IsSubPathOf(string candidate, string root)
+    public static bool IsSubPathOf(string candidate, string root)
     {
-        var normalizedRoot = root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
-        return candidate.Equals(root, StringComparison.OrdinalIgnoreCase) ||
-               candidate.StartsWith(normalizedRoot, StringComparison.OrdinalIgnoreCase);
+        var fullCandidate = Path.GetFullPath(candidate).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var fullRoot = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var normalizedRoot = fullRoot + Path.DirectorySeparatorChar;
+        return fullCandidate.Equals(fullRoot, StringComparison.OrdinalIgnoreCase) ||
+               fullCandidate.StartsWith(normalizedRoot, StringComparison.OrdinalIgnoreCase);
     }
 
     public static (string FinalPath, bool SkippedDueToDuplicate) ResolveUniqueFilePath(

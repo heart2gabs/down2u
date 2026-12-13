@@ -11,6 +11,7 @@ public sealed class AppPaths
     public string ThumbnailCacheDirectory { get; }
     public string ManagedToolsDirectory { get; }
     public string BundledToolsDirectory { get; }
+    public string ModelsDirectory { get; }
 
     public AppPaths(string? customDataDirectory = null)
     {
@@ -51,6 +52,7 @@ public sealed class AppPaths
         ManagedToolsDirectory = IsPortableMode
             ? BundledToolsDirectory
             : Path.Combine(DataDirectory, "bin");
+        ModelsDirectory = Path.Combine(DataDirectory, "models");
 
         Directory.CreateDirectory(DataDirectory);
         Directory.CreateDirectory(LogsDirectory);

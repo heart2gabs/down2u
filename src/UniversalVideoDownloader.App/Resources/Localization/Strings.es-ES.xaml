@@ -753,4 +753,171 @@
     <sys:String x:Key="Viewer_FitToScreen">Ajustar a pantalla</sys:String>
     <sys:String x:Key="Viewer_Previous">Anterior (←)</sys:String>
     <sys:String x:Key="Viewer_Next">Siguiente (→)</sys:String>
+
+    <!-- v2.4: IA 100% Local y Gestor de Componentes Opcionales -->
+    <sys:String x:Key="Action_Clear">Limpiar</sys:String>
+    <sys:String x:Key="Action_FileCopied">Archivo copiado al portapapeles.</sys:String>
+    <sys:String x:Key="Error_FileNotFound">Archivo no encontrado en disco.</sys:String>
+    <sys:String x:Key="Error_FfmpegMissing">FFmpeg no encontrado o no verificado. Instálalo o actualízalo en Configuración → Avanzado.</sys:String>
+    <sys:String x:Key="Tools_FramesChooseDir">Carpeta de salida</sys:String>
+    <sys:String x:Key="QuickAccess_Subtitles">Subtitular (IA)</sys:String>
+    <sys:String x:Key="Converter_GenerateAiSubtitles">Generar subtítulos (IA local)...</sys:String>
+
+    <sys:String x:Key="Settings_TabComponents">Componentes e IA</sys:String>
+    <sys:String x:Key="Tools_FilterAi">IA Local</sys:String>
+    <sys:String x:Key="Tools_BadgeLocalAi">IA Local</sys:String>
+
+    <sys:String x:Key="AiExec_Auto">Automático (GPU con respaldo CPU)</sys:String>
+    <sys:String x:Key="AiExec_Gpu">Preferir GPU (DirectML / Vulkan)</sys:String>
+    <sys:String x:Key="AiExec_CpuOnly">Solo CPU</sys:String>
+
+    <sys:String x:Key="AiComp_HeaderTitle">Componentes Opcionales e IA Local</sys:String>
+    <sys:String x:Key="AiComp_OfflineBadge">100% Offline · 0 MB en el instalador base</sys:String>
+    <sys:String x:Key="AiComp_HeaderDesc">Todos los módulos de IA son opcionales, se descargan bajo demanda con verificación SHA-256 y se ejecutan estrictamente en tu PC — ningún archivo se envía a la nube.</sys:String>
+    <sys:String x:Key="AiComp_TotalDiskPrefix">Espacio en disco:</sys:String>
+    <sys:String x:Key="AiComp_ExecPref">Aceleración de IA (CPU / GPU)</sys:String>
+    <sys:String x:Key="AiComp_DefaultWhisperModel">Modelo predeterminado de Whisper</sys:String>
+    <sys:String x:Key="AiComp_DefaultWhisperLang">Idioma predeterminado de transcripción</sys:String>
+    <sys:String x:Key="AiComp_DefaultBgModel">Modelo predeterminado de eliminación de fondo</sys:String>
+    <sys:String x:Key="AiComp_OpenModelsFolder">Abrir carpeta de modelos</sys:String>
+    <sys:String x:Key="AiComp_Refresh">Actualizar estado</sys:String>
+    <sys:String x:Key="AiComp_CatDownload">Descarga</sys:String>
+    <sys:String x:Key="AiComp_CatTranscription">Subtítulos IA</sys:String>
+    <sys:String x:Key="AiComp_CatVision">Visión IA</sys:String>
+    <sys:String x:Key="AiComp_CatAudio">Audio IA</sys:String>
+    <sys:String x:Key="AiComp_StatusInstalled">Instalado</sys:String>
+    <sys:String x:Key="AiComp_StatusNotInstalled">No instalado</sys:String>
+    <sys:String x:Key="AiComp_StatusUpdate">Actualización disponible</sys:String>
+    <sys:String x:Key="AiComp_DiskUsed">{0} en disco</sys:String>
+    <sys:String x:Key="AiComp_EstDownload">~{0} de descarga</sys:String>
+    <sys:String x:Key="AiComp_ActionInstall">Instalar</sys:String>
+    <sys:String x:Key="AiComp_ActionUpdate">Actualizar</sys:String>
+    <sys:String x:Key="AiComp_ActionReinstall">Reinstalar</sys:String>
+    <sys:String x:Key="AiComp_ActionRemove">Eliminar</sys:String>
+    <sys:String x:Key="AiComp_Downloading">Descargando y verificando SHA-256...</sys:String>
+    <sys:String x:Key="AiComp_InstallSuccess">Componente instalado y verificado correctamente.</sys:String>
+    <sys:String x:Key="AiComp_InstalledItemNotice">{0} instalado y verificado mediante SHA-256.</sys:String>
+    <sys:String x:Key="AiComp_InstallFailed">Error al descargar o instalar el componente opcional.</sys:String>
+    <sys:String x:Key="AiComp_ErrorSha256">Error de integridad SHA-256: el archivo descargado fue rechazado por seguridad.</sys:String>
+    <sys:String x:Key="AiComp_ErrorUntrustedOrigin">Origen de descarga no autorizado rechazado por seguridad.</sys:String>
+    <sys:String x:Key="AiComp_UnknownComponent">Componente desconocido en el catálogo.</sys:String>
+    <sys:String x:Key="AiComp_MissingRequired">Instala el módulo/modelo de IA necesario antes de ejecutar.</sys:String>
+    <sys:String x:Key="AiComp_RemoveTitle">Eliminar componente opcional</sys:String>
+    <sys:String x:Key="AiComp_RemoveConfirm">¿Eliminar "{0}" y liberar su espacio en disco? Podrás volver a descargarlo cuando quieras.</sys:String>
+    <sys:String x:Key="AiComp_RemovedItemNotice">{0} eliminado correctamente.</sys:String>
+    <sys:String x:Key="AiComp_RemoveFailed">No se pudo eliminar el componente. Asegúrate de que no esté en uso.</sys:String>
+    <sys:String x:Key="AiComp_SecurityFooterNote">Política de transparencia v2.4: solo se admiten binarios y pesos con licencias abiertas auditadas (MIT, Apache-2.0, BSD-3-Clause y GPL-2.0 externa para gallery-dl). Los modelos CC-BY-NC y entornos PyTorch (~2 GB+, como Demucs oficial) se excluyeron tras la validación técnica para mantener la app ligera y sin Python.</sys:String>
+
+    <sys:String x:Key="AiComp_GalleryDlDesc">Motor opcional para descargar galerías de imágenes, carruseles y perfiles (Pixiv, Flickr, DeviantArt, Instagram, Pinterest, etc.).</sys:String>
+    <sys:String x:Key="AiComp_WhisperCliDesc">Binario nativo Whisper.cpp (MIT) para transcripción y subtitulado 100% offline sin Python.</sys:String>
+    <sys:String x:Key="AiComp_WhisperTinyDesc">Modelo multilingüe ultrarrápido (~74 MB). Ideal para borradores rápidos y equipos modestos.</sys:String>
+    <sys:String x:Key="AiComp_WhisperBaseDesc">Modelo multilingüe equilibrado (~141 MB). Gran velocidad y precisión en español/portugués/inglés.</sys:String>
+    <sys:String x:Key="AiComp_WhisperSmallDesc">Modelo multilingüe de alta precisión (~465 MB). Recomendado para podcasts, entrevistas y clases.</sys:String>
+    <sys:String x:Key="AiComp_WhisperMediumDesc">Modelo multilingüe de máxima precisión (~1,43 GB). Requiere más RAM y tiempo de proceso.</sys:String>
+    <sys:String x:Key="AiComp_OnnxDmlDesc">Runtime nativo ONNX Runtime (MIT) con aceleración DirectML para GPUs NVIDIA/AMD/Intel y respaldo CPU automático.</sys:String>
+    <sys:String x:Key="AiComp_BgU2NetPDesc">Modelo ligero U²-Netp (Apache-2.0, ~4,4 MB) para recorte rápido de fondo en CPU o GPU.</sys:String>
+    <sys:String x:Key="AiComp_BgBiRefNetDesc">Modelo BiRefNet Lite FP16 (MIT, ~109 MB) para recorte fino de cabello, productos y bordes complejos.</sys:String>
+    <sys:String x:Key="AiComp_TesseractCliDesc">Motor nativo Tesseract OCR 5.5 + Leptonica (Apache-2.0) para reconocimiento de texto en imágenes.</sys:String>
+    <sys:String x:Key="AiComp_TessLangDesc">Paquete de idioma tessdata_fast (Apache-2.0) para reconocimiento OCR offline.</sys:String>
+    <sys:String x:Key="AiComp_RealEsrganDesc">Escalador Real-ESRGAN (ncnn-vulkan, BSD-3-Clause/MIT) con modelos general e ilustración/anime para ampliación 2× y 4×.</sys:String>
+    <sys:String x:Key="AiComp_DeepFilterDesc">Binario nativo Rust DeepFilterNet3 (MIT/Apache-2.0, sin Python) para reducción de ruido de voz a 48 kHz.</sys:String>
+
+    <sys:String x:Key="AiReq_CpuLight">CPU estándar · ~512 MB RAM</sys:String>
+    <sys:String x:Key="AiReq_CpuOrGpu">CPU o GPU · 1–2 GB RAM</sys:String>
+    <sys:String x:Key="AiReq_Ram1Gb">Requiere ~1 GB RAM</sys:String>
+    <sys:String x:Key="AiReq_Ram2Gb">Requiere ~2 GB RAM</sys:String>
+    <sys:String x:Key="AiReq_Ram4Gb">Requiere ~4 GB RAM</sys:String>
+    <sys:String x:Key="AiReq_DirectMlOrCpu">GPU DirectML (NVIDIA/AMD/Intel) o CPU</sys:String>
+    <sys:String x:Key="AiReq_Ram2GbGpu">~2 GB RAM · Se recomienda GPU DirectML</sys:String>
+    <sys:String x:Key="AiReq_VulkanGpu">Requiere GPU compatible con Vulkan · 2+ GB VRAM</sys:String>
+    <sys:String x:Key="AiReq_Cpu48k">CPU estándar · Procesamiento a 48 kHz</sys:String>
+
+    <!-- Catálogo Herramientas IA y Controles Comunes -->
+    <sys:String x:Key="Tools_AiSubtitlesTitle">Generar Subtítulos (IA)</sys:String>
+    <sys:String x:Key="Tools_AiSubtitlesDesc">Transcribe videos y audios 100% offline con Whisper.cpp a .SRT, .VTT y .TXT, con opción de incrustar en el video.</sys:String>
+    <sys:String x:Key="Tools_AiBgTitle">Quitar Fondo (IA)</sys:String>
+    <sys:String x:Key="Tools_AiBgDesc">Elimina el fondo de imágenes localmente con ONNX Runtime (U²-Netp / BiRefNet) en PNG o WebP transparente.</sys:String>
+    <sys:String x:Key="Tools_AiOcrTitle">Extraer Texto — OCR (IA)</sys:String>
+    <sys:String x:Key="Tools_AiOcrDesc">Reconoce y copia texto de capturas, documentos y fotos 100% offline con Tesseract 5.5 en varios idiomas.</sys:String>
+    <sys:String x:Key="Tools_AiUpscaleTitle">Ampliar Imagen — Upscale (IA)</sys:String>
+    <sys:String x:Key="Tools_AiUpscaleDesc">Amplía imágenes 2× o 4× con Real-ESRGAN (Vulkan) usando modelos de fotografía general o ilustración/anime.</sys:String>
+    <sys:String x:Key="Tools_AiAudioDenoiseTitle">Reducir Ruido de Audio (IA)</sys:String>
+    <sys:String x:Key="Tools_AiAudioDenoiseDesc">Limpia siseos, ventiladores y ruido de fondo en voz y podcasts 100% offline con DeepFilterNet3.</sys:String>
+
+    <sys:String x:Key="AiTool_InstallRequiredHint">Módulo opcional necesario: {0} (~{1}). Verificado mediante SHA-256 y guardado localmente.</sys:String>
+    <sys:String x:Key="AiTool_InstallModelBtn">Instalar ahora</sys:String>
+    <sys:String x:Key="AiTool_Processing">Procesando localmente...</sys:String>
+    <sys:String x:Key="AiTool_DoneCpuFallback">Completado (respaldo CPU)</sys:String>
+    <sys:String x:Key="AiTool_CopyText">Copiar texto</sys:String>
+    <sys:String x:Key="AiTool_TextCopied">Texto copiado al portapapeles.</sys:String>
+    <sys:String x:Key="AiTool_Before">Antes</sys:String>
+    <sys:String x:Key="AiTool_After">Después</sys:String>
+
+    <!-- Whisper -->
+    <sys:String x:Key="AiWhisper_PickFiles">Agregar videos / audios</sys:String>
+    <sys:String x:Key="AiWhisper_ModelLabel">Modelo Whisper</sys:String>
+    <sys:String x:Key="AiWhisper_ModelTiny">Tiny (~74 MB · Más rápido)</sys:String>
+    <sys:String x:Key="AiWhisper_ModelBase">Base (~141 MB · Equilibrado)</sys:String>
+    <sys:String x:Key="AiWhisper_ModelSmall">Small (~465 MB · Alta precisión)</sys:String>
+    <sys:String x:Key="AiWhisper_ModelMedium">Medium (~1,43 GB · Máxima precisión)</sys:String>
+    <sys:String x:Key="AiWhisper_LangLabel">Idioma hablado</sys:String>
+    <sys:String x:Key="AiWhisper_LangAuto">Detección automática</sys:String>
+    <sys:String x:Key="AiWhisper_TranslateEn">Traducir al inglés</sys:String>
+    <sys:String x:Key="AiWhisper_EmbedInVideo">Incrustar subtítulos en el video (MP4/MKV)</sys:String>
+    <sys:String x:Key="AiWhisper_StartBtn">Generar subtítulos</sys:String>
+    <sys:String x:Key="AiWhisper_PreviewTitle">Texto transcrito (editable)</sys:String>
+    <sys:String x:Key="AiWhisper_BatchDone">Transcripción completada: {0} de {1} archivo(s).</sys:String>
+    <sys:String x:Key="AiWhisper_ExtractAudioFailed">No se pudo extraer el audio de 16 kHz del archivo seleccionado.</sys:String>
+    <sys:String x:Key="AiWhisper_Failed">Error en la transcripción local con Whisper. Revisa los registros en Configuración → Avanzado.</sys:String>
+
+    <!-- Quitar Fondo -->
+    <sys:String x:Key="AiBg_PickImages">Agregar imágenes</sys:String>
+    <sys:String x:Key="AiBg_ModelLabel">Modelo de recorte</sys:String>
+    <sys:String x:Key="AiBg_ModelU2NetP">U²-Netp (~4,4 MB · Rápido)</sys:String>
+    <sys:String x:Key="AiBg_ModelBiRefNet">BiRefNet Lite (~109 MB · Bordes finos)</sys:String>
+    <sys:String x:Key="AiBg_StartBtn">Quitar fondo</sys:String>
+    <sys:String x:Key="AiBg_BatchDone">Eliminación de fondo completada: {0} de {1} imagen(es).</sys:String>
+    <sys:String x:Key="AiBg_InferenceFailed">Error en la inferencia ONNX al quitar el fondo.</sys:String>
+
+    <!-- OCR -->
+    <sys:String x:Key="AiOcr_PickImages">Seleccionar imágenes</sys:String>
+    <sys:String x:Key="AiOcr_SelectedImages">Imágenes seleccionadas</sys:String>
+    <sys:String x:Key="AiOcr_NoImagesHint">Selecciona o arrastra imágenes con texto (PNG, JPG, WebP, BMP, TIFF, AVIF, HEIC).</sys:String>
+    <sys:String x:Key="AiOcr_FilesSelected">{0} imagen(es) seleccionada(s)</sys:String>
+    <sys:String x:Key="AiOcr_LanguagesLabel">Idiomas de reconocimiento (punto verde = instalado)</sys:String>
+    <sys:String x:Key="AiOcr_StartBtn">Extraer texto</sys:String>
+    <sys:String x:Key="AiOcr_ResultTitle">Texto extraído</sys:String>
+    <sys:String x:Key="AiOcr_MetricsFormat">{0} palabra(s) · {1} carácter(es)</sys:String>
+    <sys:String x:Key="AiOcr_ExportTxt">Exportar .TXT</sys:String>
+    <sys:String x:Key="AiOcr_ExportedNotice">Texto exportado a {0}.</sys:String>
+    <sys:String x:Key="AiOcr_NoTextDetected">No se detectó texto legible en la imagen.</sys:String>
+    <sys:String x:Key="AiOcr_Failed">Error al ejecutar OCR local con Tesseract.</sys:String>
+
+    <!-- Upscale -->
+    <sys:String x:Key="AiUpscale_PickImage">Seleccionar imagen</sys:String>
+    <sys:String x:Key="AiUpscale_SelectedImage">Imagen de entrada</sys:String>
+    <sys:String x:Key="AiUpscale_NoImageHint">Selecciona o arrastra una imagen para ampliar 2× o 4× con Real-ESRGAN (Vulkan).</sys:String>
+    <sys:String x:Key="AiUpscale_ScaleLabel">Escala</sys:String>
+    <sys:String x:Key="AiUpscale_ModelLabel">Estilo / Modelo</sys:String>
+    <sys:String x:Key="AiUpscale_ModelGeneral">General / Fotografía (realesrgan-x4plus)</sys:String>
+    <sys:String x:Key="AiUpscale_ModelAnime">Ilustración / Anime</sys:String>
+    <sys:String x:Key="AiUpscale_StartBtn">Ampliar imagen</sys:String>
+    <sys:String x:Key="AiUpscale_DoneNotice">Imagen ampliada guardada: {0}.</sys:String>
+    <sys:String x:Key="AiUpscale_VulkanUnavailable">No se detectó ninguna GPU compatible con Vulkan en este Windows para ejecutar Real-ESRGAN.</sys:String>
+    <sys:String x:Key="AiUpscale_VramExceeded">Memoria de video (VRAM) insuficiente incluso con bloques reducidos. Prueba 2× o una imagen más pequeña.</sys:String>
+    <sys:String x:Key="AiUpscale_OutputTooLarge">La resolución final supera el límite seguro (16.384 px / 128 MP). Elige 2× o una imagen menor.</sys:String>
+    <sys:String x:Key="AiUpscale_Failed">Error al ampliar la imagen con Real-ESRGAN.</sys:String>
+
+    <!-- Reducción de Ruido de Audio -->
+    <sys:String x:Key="AiAudio_PickFile">Seleccionar audio / video</sys:String>
+    <sys:String x:Key="AiAudio_SelectedFile">Archivo de entrada (original conservado)</sys:String>
+    <sys:String x:Key="AiAudio_NoFileHint">Selecciona o arrastra un audio o video para limpiar el ruido de voz con DeepFilterNet3 (48 kHz).</sys:String>
+    <sys:String x:Key="AiAudio_StrengthLabel">Intensidad de atenuación</sys:String>
+    <sys:String x:Key="AiAudio_PostFilter">Activar posfiltro suave (--pf)</sys:String>
+    <sys:String x:Key="AiAudio_StartBtn">Limpiar ruido de audio</sys:String>
+    <sys:String x:Key="AiAudio_PlayBefore">Escuchar original (Antes)</sys:String>
+    <sys:String x:Key="AiAudio_PlayAfter">Escuchar limpio (Después)</sys:String>
+    <sys:String x:Key="AiAudio_StopPreview">Detener vista previa</sys:String>
+    <sys:String x:Key="AiAudio_DoneNotice">Audio limpio guardado: {0}.</sys:String>
+    <sys:String x:Key="AiAudio_Failed">Error al procesar reducción de ruido con DeepFilterNet3.</sys:String>
 </ResourceDictionary>

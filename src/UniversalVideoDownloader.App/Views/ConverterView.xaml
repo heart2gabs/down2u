@@ -809,6 +809,9 @@
                                     <MenuItem Header="{DynamicResource Action_MediaDetails}"
                                               Command="{Binding PlacementTarget.Tag.InspectItemMediaCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
                                               CommandParameter="{Binding}" />
+                                    <MenuItem Header="{DynamicResource Converter_GenerateAiSubtitles}"
+                                              Command="{Binding PlacementTarget.Tag.SendItemToAiSubtitlesCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                              CommandParameter="{Binding}" />
                                     <Separator />
                                     <MenuItem Header="{DynamicResource Action_CopyFile}" InputGestureText="Ctrl+C"
                                               Command="{Binding PlacementTarget.Tag.CopyOutputFileCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"

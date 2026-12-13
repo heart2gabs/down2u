@@ -1180,3 +1180,128 @@ public sealed class SqliteMediaProfileRepository : IMediaProfileRepository
         };
     }
 }
+
+public sealed class SqliteOptionalComponentRepository : IOptionalComponentRepository
+{
+    private readonly SqliteConnectionFactory _factory;
+
+    public SqliteOptionalComponentRepository(SqliteConnectionFactory factory)
+    {
+        _factory = factory;
+    }
+
+    public async Task InitializeAsync(CancellationToken cancellationToken = default)
+    {
+        await using var conn = await _factory.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            CREATE TABLE IF NOT EXISTS InstalledComponents (
+                ComponentId TEXT PRIMARY KEY,
+                Version TEXT NOT NULL,
+                InstalledPath TEXT NOT NULL,
+                SizeBytes INTEGER NOT NULL DEFAULT 0,
+                Sha256 TEXT NOT NULL,
+                License TEXT NOT NULL DEFAULT '',
+                InstalledAtUtc TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS IX_InstalledComponents_InstalledAt ON InstalledComponents(InstalledAtUtc DESC);
+            """;
+        await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<IReadOnlyList<InstalledComponentRecord>> GetAllAsync(CancellationToken cancellationToken = default)
+    {
+        await using var conn = await _factory.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT ComponentId, Version, InstalledPath, SizeBytes, Sha256, License, InstalledAtUtc
+            FROM InstalledComponents
+            ORDER BY ComponentId COLLATE NOCASE ASC;
+            """;
+
+        var list = new List<InstalledComponentRecord>();
+        await using var reader = await cmd.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            list.Add(ReadRecord(reader));
+        }
+
+        return list;
+    }
+
+    public async Task<InstalledComponentRecord?> GetByIdAsync(string componentId, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(componentId))
+            return null;
+
+        await using var conn = await _factory.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT ComponentId, Version, InstalledPath, SizeBytes, Sha256, License, InstalledAtUtc
+            FROM InstalledComponents
+            WHERE ComponentId = $id
+            LIMIT 1;
+            """;
+        cmd.Parameters.AddWithValue("$id", componentId.Trim());
+
+        await using var reader = await cmd.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        return await reader.ReadAsync(cancellationToken).ConfigureAwait(false)
+            ? ReadRecord(reader)
+            : null;
+    }
+
+    public async Task UpsertAsync(InstalledComponentRecord record, CancellationToken cancellationToken = default)
+    {
+        await using var conn = await _factory.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO InstalledComponents (ComponentId, Version, InstalledPath, SizeBytes, Sha256, License, InstalledAtUtc)
+            VALUES ($id, $ver, $path, $size, $sha, $lic, $dt)
+            ON CONFLICT(ComponentId) DO UPDATE SET
+                Version = excluded.Version,
+                InstalledPath = excluded.InstalledPath,
+                SizeBytes = excluded.SizeBytes,
+                Sha256 = excluded.Sha256,
+                License = excluded.License,
+                InstalledAtUtc = excluded.InstalledAtUtc;
+            """;
+        cmd.Parameters.AddWithValue("$id", record.ComponentId.Trim());
+        cmd.Parameters.AddWithValue("$ver", record.Version ?? string.Empty);
+        cmd.Parameters.AddWithValue("$path", record.InstalledPath ?? string.Empty);
+        cmd.Parameters.AddWithValue("$size", Math.Max(0, record.SizeBytes));
+        cmd.Parameters.AddWithValue("$sha", (record.Sha256 ?? string.Empty).ToLowerInvariant());
+        cmd.Parameters.AddWithValue("$lic", record.License ?? string.Empty);
+        cmd.Parameters.AddWithValue("$dt", record.InstalledAtUtc.ToString("O", CultureInfo.InvariantCulture));
+        await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task DeleteAsync(string componentId, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(componentId))
+            return;
+
+        await using var conn = await _factory.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "DELETE FROM InstalledComponents WHERE ComponentId = $id;";
+        cmd.Parameters.AddWithValue("$id", componentId.Trim());
+        await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private static InstalledComponentRecord ReadRecord(SqliteDataReader reader)
+    {
+        var dt = DateTime.TryParse(reader.GetString(6), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsed)
+            ? parsed
+            : DateTime.UtcNow;
+
+        return new InstalledComponentRecord
+        {
+            ComponentId = reader.GetString(0),
+            Version = reader.GetString(1),
+            InstalledPath = reader.GetString(2),
+            SizeBytes = reader.GetInt64(3),
+            Sha256 = reader.GetString(4),
+            License = reader.GetString(5),
+            InstalledAtUtc = dt
+        };
+    }
+}

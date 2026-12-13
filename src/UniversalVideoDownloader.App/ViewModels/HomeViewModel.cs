@@ -204,6 +204,7 @@ public sealed partial class HomeViewModel : ObservableObject
     public event EventHandler<string>? InspectMediaRequested;
     public event EventHandler<(string Message, bool IsError)>? TransientNoticeRequested;
     public event EventHandler<ImageConversionOperation>? QuickToolRequested;
+    public event EventHandler<string>? OpenToolRequested;
 
     public ObservableCollection<RecentDownloadItemViewModel> RecentDownloads { get; } = [];
     [ObservableProperty] private bool _hasRecentDownloads;
@@ -1554,6 +1555,12 @@ public sealed partial class HomeViewModel : ObservableObject
     [RelayCommand]
     private void OpenQuickTool(string operationName)
     {
+        if (string.Equals(operationName, "Subtitles", StringComparison.OrdinalIgnoreCase))
+        {
+            OpenToolRequested?.Invoke(this, "ai_subtitles");
+            return;
+        }
+
         if (Enum.TryParse<ImageConversionOperation>(operationName, ignoreCase: true, out var op))
             QuickToolRequested?.Invoke(this, op);
     }

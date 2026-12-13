@@ -278,3 +278,54 @@ public enum DownloadErrorKind
     Interrupted,
     Unknown
 }
+
+// ==================== v2.4 LOCAL INTELLIGENCE ENUMS ====================
+
+public enum AiExecutionPreference
+{
+    Auto,
+    Gpu,
+    CpuOnly
+}
+
+public enum OptionalComponentKind
+{
+    Binary,
+    Runtime,
+    Model,
+    LanguagePack
+}
+
+public enum OptionalComponentCategory
+{
+    Download,
+    Transcription,
+    Vision,
+    AudioAi
+}
+
+public enum WhisperModelSize
+{
+    Tiny,
+    Base,
+    Small,
+    Medium
+}
+
+public enum BackgroundRemovalModel
+{
+    U2NetP,
+    BiRefNetLite
+}
+
+public enum ImageUpscaleModel
+{
+    General,
+    Anime
+}
+
+public enum ImageUpscaleScale
+{
+    X2 = 2,
+    X4 = 4
+}
