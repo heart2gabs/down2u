@@ -129,6 +129,10 @@ public sealed class ProcessRunner : IDisposable
             StandardErrorEncoding = Encoding.UTF8
         };
         psi.Environment["PYTHONUNBUFFERED"] = "1";
+        if (exeFileName.Equals("powershell.exe", StringComparison.OrdinalIgnoreCase))
+        {
+            psi.Environment.Remove("PSModulePath");
+        }
 
         if (!string.IsNullOrWhiteSpace(workingDirectory) && Directory.Exists(workingDirectory))
         {

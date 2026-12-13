@@ -28,7 +28,15 @@ if ($LASTEXITCODE -ne 0) {
 New-Item -ItemType Directory -Force -Path $Dist, $ToolsCache | Out-Null
 
 function Get-FileSha256([string]$Path) {
-    return (Get-FileHash -Path $Path -Algorithm SHA256).Hash.ToLowerInvariant()
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    $fs = [System.IO.File]::OpenRead($Path)
+    try {
+        $bytes = $sha.ComputeHash($fs)
+        return ([System.BitConverter]::ToString($bytes) -replace '-', '').ToLowerInvariant()
+    } finally {
+        $fs.Dispose()
+        $sha.Dispose()
+    }
 }
 
 function Fetch-Utf8Text([string]$Url) {

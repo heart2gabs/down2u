@@ -29,5 +29,22 @@ jobs:
       - name: Build solution (Release)
         run: dotnet build UniversalVideoDownloader.slnx -c Release --no-restore
 
-      - name: Run unit & infrastructure tests
-        run: dotnet test UniversalVideoDownloader.slnx -c Release --no-build --filter "Category!=LiveE2E" --verbosity normal
+      - name: Provision verified FFmpeg/FFprobe for mandatory MediaTools lane
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $toolsDir = Join-Path $env:RUNNER_TEMP 'down2u-test-bin'
+          & .\installer\provision-test-ffmpeg.ps1 -OutputDir $toolsDir
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "DOWN2U_TEST_TOOLS_DIR=$toolsDir" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Run unit, infrastructure & mandatory MediaTools tests
+        shell: pwsh
+        env:
+          DOWN2U_TEST_REQUIRE_MEDIA_TOOLS: '1'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet test UniversalVideoDownloader.slnx -c Release --no-build --filter "Category!=LiveE2E" --verbosity normal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

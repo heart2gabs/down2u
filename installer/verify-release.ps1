@@ -10,6 +10,18 @@ param(
 
 $ErrorActionPreference = "Stop"
 
+function Get-FileSha256Hex([string]$Path) {
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    $fs = [System.IO.File]::OpenRead($Path)
+    try {
+        $bytes = $sha.ComputeHash($fs)
+        return ([System.BitConverter]::ToString($bytes) -replace '-', '').ToLowerInvariant()
+    } finally {
+        $fs.Dispose()
+        $sha.Dispose()
+    }
+}
+
 if ([string]::IsNullOrWhiteSpace($DistDir)) {
     $DistDir = Join-Path $RepoRoot "dist"
 }
@@ -138,7 +150,7 @@ foreach ($pkg in $expectedPackages) {
     if (-not $checksumMap.ContainsKey($pkg)) {
         throw "CHECKSUMS.txt is missing entry for '$pkg'."
     }
-    $actualHash = (Get-FileHash -Path (Join-Path $DistDir $pkg) -Algorithm SHA256).Hash.ToLowerInvariant()
+    $actualHash = Get-FileSha256Hex (Join-Path $DistDir $pkg)
     if ($actualHash -ne $checksumMap[$pkg]) {
         throw "SHA-256 mismatch in CHECKSUMS.txt for '$pkg': expected $($checksumMap[$pkg]), got $actualHash"
     }

@@ -40,8 +40,21 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
-      - name: Run unit & infrastructure tests
+      - name: Provision verified FFmpeg/FFprobe for mandatory MediaTools lane
         shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $toolsDir = Join-Path $env:RUNNER_TEMP 'down2u-test-bin'
+          & .\installer\provision-test-ffmpeg.ps1 -OutputDir $toolsDir
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "DOWN2U_TEST_TOOLS_DIR=$toolsDir" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Run unit, infrastructure & mandatory MediaTools tests
+        shell: pwsh
+        env:
+          DOWN2U_TEST_REQUIRE_MEDIA_TOOLS: '1'
         run: |
           $ErrorActionPreference = 'Stop'
           dotnet test UniversalVideoDownloader.slnx -c Release --filter "Category!=LiveE2E"

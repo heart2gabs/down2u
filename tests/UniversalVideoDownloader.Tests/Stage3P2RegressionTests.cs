@@ -456,7 +456,7 @@ public sealed class Stage3P2RegressionTests : IDisposable
     // ==================== BUG-015: Opus sample rate compatibility across UI matrix, yt-dlp, and FFmpeg ====================
 
     [Fact]
-    public async Task Bug015_OpusSampleRate_Blocks44100AcrossMatrixYtDlpAndRealFfmpegEncode()
+    public void Bug015_OpusSampleRate_Blocks44100AcrossMatrixAndYtDlpArguments()
     {
         // 1. Shared sample rate matrix
         var opusRates = FormatSelectionEngine.GetSupportedAudioSampleRates(AudioFormat.Opus);
@@ -486,18 +486,18 @@ public sealed class Stage3P2RegressionTests : IDisposable
         Assert.True(ppIdx >= 0);
         Assert.Contains("-ar 48000", ytArgs[ppIdx + 1]);
         Assert.DoesNotContain("-ar 44100", ytArgs[ppIdx + 1]);
+    }
 
-        // 3. Real FFmpeg ConvertAsync with legacy/invalid Opus + 44100 Hz succeeds and delivers 48000 Hz mono Opus
-        var binDir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "down2u", "bin");
-        Assert.True(File.Exists(Path.Combine(binDir, "ffmpeg.exe")) && File.Exists(Path.Combine(binDir, "ffprobe.exe")));
-
+    [RequiresFfmpegFact]
+    [Trait("Category", "MediaTools")]
+    public async Task Bug015_OpusSampleRate_RealFfmpegCoercesLegacy44100To48000Hz()
+    {
+        // Real FFmpeg ConvertAsync with legacy/invalid Opus + 44100 Hz succeeds and delivers 48000 Hz mono Opus
         var convPaths = new AppPaths(Path.Combine(_tempDir, "appdata_bug015"));
+        var (ffmpegPath, _) = VerifiedMediaToolsHelper.ProvisionVerifiedPairInto(convPaths);
         var logger = new DiagnosticsLogger(convPaths);
         var settings = new SettingsService(convPaths);
         await settings.LoadAsync();
-        settings.Current.CustomDependenciesDirectory = binDir;
 
         using var runner = new ProcessRunner();
         using var http = new HttpClient();
@@ -506,7 +506,7 @@ public sealed class Stage3P2RegressionTests : IDisposable
         var converter = new LocalMediaConverterService(deps, hw, runner, logger);
 
         var srcMp4 = Path.Combine(_tempDir, "bug015_src.mp4");
-        var gen = await runner.RunBufferedAsync(Path.Combine(binDir, "ffmpeg.exe"), [
+        var gen = await runner.RunBufferedAsync(ffmpegPath, [
             "-y", "-loglevel", "error",
             "-f", "lavfi", "-i", "color=c=black:s=160x120:r=10:d=2",
             "-f", "lavfi", "-i", "sine=f=440:r=44100:d=2",
@@ -540,21 +540,15 @@ public sealed class Stage3P2RegressionTests : IDisposable
 
     // ==================== BUG-016: Normalization preserves sample rate, channels, and bitrate ====================
 
-    [Fact]
+    [RequiresFfmpegFact]
+    [Trait("Category", "MediaTools")]
     public async Task Bug016_AudioNormalization_PreservesBitrateSampleRateChannelsAndAvoids192kHzWavInflation()
     {
-        var binDir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "down2u", "bin");
-        var ffmpegPath = Path.Combine(binDir, "ffmpeg.exe");
-        var ffprobePath = Path.Combine(binDir, "ffprobe.exe");
-        Assert.True(File.Exists(ffmpegPath) && File.Exists(ffprobePath));
-
         var bug16Paths = new AppPaths(Path.Combine(_tempDir, "appdata_bug016"));
+        var (ffmpegPath, _) = VerifiedMediaToolsHelper.ProvisionVerifiedPairInto(bug16Paths);
         var logger = new DiagnosticsLogger(bug16Paths);
         var settings = new SettingsService(bug16Paths);
         var cfg = await settings.LoadAsync();
-        cfg.CustomDependenciesDirectory = binDir;
         cfg.AutoRetryAttempts = 0;
 
         using var runner = new ProcessRunner();
@@ -747,20 +741,15 @@ public sealed class Stage3P2RegressionTests : IDisposable
 
     // ==================== BUG-020: LosslessTrim keyframe variance notice & measured duration ====================
 
-    [Fact]
+    [RequiresFfmpegFact]
+    [Trait("Category", "MediaTools")]
     public async Task Bug020_LosslessTrim_ReportsMeasuredDurationAndKeyframeVarianceNotice()
     {
-        var binDir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "down2u", "bin");
-        var ffmpegPath = Path.Combine(binDir, "ffmpeg.exe");
-        Assert.True(File.Exists(ffmpegPath) && File.Exists(Path.Combine(binDir, "ffprobe.exe")));
-
         var convPaths = new AppPaths(Path.Combine(_tempDir, "appdata_bug020"));
+        var (ffmpegPath, _) = VerifiedMediaToolsHelper.ProvisionVerifiedPairInto(convPaths);
         var logger = new DiagnosticsLogger(convPaths);
         var settings = new SettingsService(convPaths);
         await settings.LoadAsync();
-        settings.Current.CustomDependenciesDirectory = binDir;
 
         using var runner = new ProcessRunner();
         using var http = new HttpClient();

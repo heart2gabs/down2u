@@ -878,6 +878,7 @@ public sealed class Stage2P1RegressionTests : IDisposable
                 RedirectStandardError = true,
                 RedirectStandardOutput = true
             };
+            psi.Environment.Remove("PSModulePath");
             psi.ArgumentList.Add("-NoProfile");
             psi.ArgumentList.Add("-ExecutionPolicy");
             psi.ArgumentList.Add("Bypass");
@@ -979,22 +980,15 @@ public sealed class Stage2P1RegressionTests : IDisposable
 
     // ==================== BUG-013: Screen recorder exit, stream probe & partial-recovery differentiation ====================
 
-    [Fact]
+    [RequiresFfmpegFact]
+    [Trait("Category", "MediaTools")]
     public async Task Bug013_ScreenRecorder_DifferentiatesFullSuccessPartialRecoveryAndUnreadableFailure()
     {
-        var binDir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "down2u", "bin");
-        var ffmpegPath = Path.Combine(binDir, "ffmpeg.exe");
-        var ffprobePath = Path.Combine(binDir, "ffprobe.exe");
-        Assert.True(File.Exists(ffmpegPath) && File.Exists(ffprobePath),
-            $"Real FFmpeg/FFprobe required in {binDir} to validate BUG-013 screen recording regression.");
-
         var recPaths = new AppPaths(Path.Combine(_tempDir, "appdata_bug013"));
+        var (_, ffprobePath) = VerifiedMediaToolsHelper.ProvisionVerifiedPairInto(recPaths);
         var logger = new DiagnosticsLogger(recPaths);
         var settings = new SettingsService(recPaths);
         await settings.LoadAsync();
-        settings.Current.CustomDependenciesDirectory = binDir;
 
         using var runner = new ProcessRunner();
         using var http = new HttpClient();
@@ -1141,7 +1135,7 @@ public sealed class Stage2P1RegressionTests : IDisposable
     // ==================== BUG-011: Strict target-size compression feasibility & ceiling enforcement ====================
 
     [Fact]
-    public async Task Bug011_TargetSizePresets_EnforceCapsAndRejectInfeasibleDurationsWithAndWithoutAudio()
+    public void Bug011_TargetSizePresets_EnforceCapsAndRejectInfeasibleDurationsWithAndWithoutAudio()
     {
         // 1. Exact feasibility matrix for all 3 presets (with and without audio, below & above duration limits)
         var discordReq = new LocalConversionRequest { Preset = LocalConversionPreset.CompressDiscord10Mb };
@@ -1162,21 +1156,18 @@ public sealed class Stage2P1RegressionTests : IDisposable
         Assert.False(LocalMediaConverterService.EvaluateTargetSizePlan(custom1MbReq, 240, hasAudio: true).IsFeasible);
         Assert.True(LocalMediaConverterService.EvaluateTargetSizePlan(custom1MbReq, 240, hasAudio: false).IsFeasible);
         Assert.False(LocalMediaConverterService.EvaluateTargetSizePlan(custom1MbReq, 400, hasAudio: false).IsFeasible);
+    }
 
-        // 2. End-to-end validation with real FFmpeg + FFprobe
-        var binDir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "down2u", "bin");
-        var ffmpegPath = Path.Combine(binDir, "ffmpeg.exe");
-        var ffprobePath = Path.Combine(binDir, "ffprobe.exe");
-        Assert.True(File.Exists(ffmpegPath) && File.Exists(ffprobePath),
-            $"Real FFmpeg/FFprobe required in {binDir} to validate BUG-011 target-size regression.");
-
+    [RequiresFfmpegFact]
+    [Trait("Category", "MediaTools")]
+    public async Task Bug011_TargetSizePresets_RealFfmpegEnforcesCapsAndRejectsInfeasibleClips()
+    {
+        // End-to-end validation with real verified FFmpeg + FFprobe
         var convPaths = new AppPaths(Path.Combine(_tempDir, "appdata_bug011"));
+        var (ffmpegPath, _) = VerifiedMediaToolsHelper.ProvisionVerifiedPairInto(convPaths);
         var logger = new DiagnosticsLogger(convPaths);
         var settings = new SettingsService(convPaths);
         await settings.LoadAsync();
-        settings.Current.CustomDependenciesDirectory = binDir;
 
         using var runner = new ProcessRunner();
         using var http = new HttpClient();

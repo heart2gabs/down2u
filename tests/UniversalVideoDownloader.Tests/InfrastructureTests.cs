@@ -893,6 +893,7 @@ public sealed class InfrastructureTests : IDisposable
             UseShellExecute = false,
             CreateNoWindow = true
         };
+        psi.Environment.Remove("PSModulePath");
         psi.ArgumentList.Add("-NoProfile");
         psi.ArgumentList.Add("-ExecutionPolicy");
         psi.ArgumentList.Add("Bypass");

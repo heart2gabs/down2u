@@ -113,7 +113,14 @@ public sealed class Stage5RegressionTests : IDisposable
             (typeof(V23MediaToolsTests), nameof(V23MediaToolsTests.LocalMediaConverter_CustomVideo_RealFfmpegConvertsMp4ToMkvAndGif)),
             (typeof(V23MediaToolsTests), nameof(V23MediaToolsTests.LocalMediaConverter_ExtractFramesBatchAsync_ExtractsPngSubfolderAndRespectsCap)),
             (typeof(V23MediaToolsTests), nameof(V23MediaToolsTests.AudioMetadataService_UpdateTags_UpdatesTextTagsAndRemovesCoverArt)),
-            (typeof(V23MediaToolsTests), nameof(V23MediaToolsTests.VideoMetadataService_LosslessRoundtrip_PreservesOriginalAndPersistsTags))
+            (typeof(V23MediaToolsTests), nameof(V23MediaToolsTests.VideoMetadataService_LosslessRoundtrip_PreservesOriginalAndPersistsTags)),
+            (typeof(Stage1P0RegressionTests), nameof(Stage1P0RegressionTests.Bug002_ConcatenateAsync_RealFfmpeg_PreservesFirstSecondLastInputsAndHandlesContainerChange)),
+            (typeof(Stage1P0RegressionTests), nameof(Stage1P0RegressionTests.Bug003_SyntheticRecording_PreservesSentinelOnCancelBeforeAndAfterFramesAndOverwritesOnlyOnSuccess)),
+            (typeof(Stage2P1RegressionTests), nameof(Stage2P1RegressionTests.Bug013_ScreenRecorder_DifferentiatesFullSuccessPartialRecoveryAndUnreadableFailure)),
+            (typeof(Stage2P1RegressionTests), nameof(Stage2P1RegressionTests.Bug011_TargetSizePresets_RealFfmpegEnforcesCapsAndRejectsInfeasibleClips)),
+            (typeof(Stage3P2RegressionTests), nameof(Stage3P2RegressionTests.Bug015_OpusSampleRate_RealFfmpegCoercesLegacy44100To48000Hz)),
+            (typeof(Stage3P2RegressionTests), nameof(Stage3P2RegressionTests.Bug016_AudioNormalization_PreservesBitrateSampleRateChannelsAndAvoids192kHzWavInflation)),
+            (typeof(Stage3P2RegressionTests), nameof(Stage3P2RegressionTests.Bug020_LosslessTrim_ReportsMeasuredDurationAndKeyframeVarianceNotice))
         };
 
         foreach (var (type, methodName) in requiredTests)
@@ -140,13 +147,15 @@ public sealed class Stage5RegressionTests : IDisposable
             Assert.Equal(JobObjectProtectionState.Active, realJob.ProtectionState);
             Assert.Equal(0, realJob.InitWin32ErrorCode);
 
-            using var child = Process.Start(new ProcessStartInfo
+            var childPsi = new ProcessStartInfo
             {
                 FileName = psExe,
                 UseShellExecute = false,
                 CreateNoWindow = true,
-                ArgumentList = { "-NoProfile", "-Command", "Start-Sleep -Seconds 30" }
-            })!;
+                ArgumentList = { "-NoProfile", "-Command", "[System.Threading.Thread]::Sleep(30000)" }
+            };
+            childPsi.Environment.Remove("PSModulePath");
+            using var child = Process.Start(childPsi)!;
 
             try
             {
@@ -197,7 +206,7 @@ public sealed class Stage5RegressionTests : IDisposable
             using var cancelCts = new CancellationTokenSource();
             var cancelTask = degradedRunner.RunStreamingAsync(
                 psExe,
-                ["-NoProfile", "-Command", "Write-Output READY; Start-Sleep -Seconds 30"],
+                ["-NoProfile", "-Command", "[Console]::WriteLine('READY'); [System.Threading.Thread]::Sleep(30000)"],
                 onStdoutLine: line =>
                 {
                     if (line.Contains("READY", StringComparison.Ordinal))
@@ -220,7 +229,7 @@ public sealed class Stage5RegressionTests : IDisposable
             var startedTcs = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
             var activeTask = degradedRunner.RunStreamingAsync(
                 psExe,
-                ["-NoProfile", "-Command", "Write-Output $PID; Start-Sleep -Seconds 30"],
+                ["-NoProfile", "-Command", "[Console]::WriteLine($PID); [System.Threading.Thread]::Sleep(30000)"],
                 onStdoutLine: line =>
                 {
                     if (int.TryParse(line.Trim(), out var pid))
@@ -243,7 +252,7 @@ public sealed class Stage5RegressionTests : IDisposable
         using (var strictRunner = new ProcessRunner(new WindowsJobObject(rejectNative), logger, JobObjectFailurePolicy.RejectUnsupervised))
         {
             var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                strictRunner.RunBufferedAsync(psExe, ["-NoProfile", "-Command", "Start-Sleep -Seconds 30"]));
+                strictRunner.RunBufferedAsync(psExe, ["-NoProfile", "-Command", "[System.Threading.Thread]::Sleep(30000)"]));
             Assert.Contains("Refusing unsupervised child process", ex.Message, StringComparison.Ordinal);
             Assert.Contains("Win32Error=5", ex.Message, StringComparison.Ordinal);
         }
@@ -531,6 +540,8 @@ public sealed class Stage5RegressionTests : IDisposable
             RedirectStandardError = true,
             CreateNoWindow = true
         };
+        // Isolate Windows PowerShell 5.1 from any inherited PowerShell 7 PSModulePath on CI runners
+        psi.Environment.Remove("PSModulePath");
         psi.ArgumentList.Add("-NoProfile");
         psi.ArgumentList.Add("-ExecutionPolicy");
         psi.ArgumentList.Add("Bypass");

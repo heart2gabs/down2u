@@ -604,22 +604,15 @@ public sealed class Stage1P0RegressionTests : IDisposable
         Assert.False(deepSet.Matches(deepOut), "Truncated base name must NEVER collide with first input");
     }
 
-    [Fact]
+    [RequiresFfmpegFact]
+    [Trait("Category", "MediaTools")]
     public async Task Bug002_ConcatenateAsync_RealFfmpeg_PreservesFirstSecondLastInputsAndHandlesContainerChange()
     {
-        var binDir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "down2u", "bin");
-        var ffmpegPath = Path.Combine(binDir, "ffmpeg.exe");
-        var ffprobePath = Path.Combine(binDir, "ffprobe.exe");
-        Assert.True(File.Exists(ffmpegPath) && File.Exists(ffprobePath),
-            $"Real FFmpeg/FFprobe required in {binDir} to validate BUG-002 concatenation regression.");
-
         var dbPaths = new AppPaths(Path.Combine(_tempDir, "appdata_bug002"));
+        var (ffmpegPath, _) = VerifiedMediaToolsHelper.ProvisionVerifiedPairInto(dbPaths);
         var logger = new DiagnosticsLogger(dbPaths);
         var settings = new SettingsService(dbPaths);
         await settings.LoadAsync();
-        settings.Current.CustomDependenciesDirectory = binDir;
 
         using var runner = new ProcessRunner();
         using var http = new HttpClient();
@@ -821,16 +814,11 @@ public sealed class Stage1P0RegressionTests : IDisposable
         Assert.Empty(Directory.GetFiles(outDir, ".d2u_rec_*"));
     }
 
-    [Fact]
+    [RequiresFfmpegFact]
+    [Trait("Category", "MediaTools")]
     public async Task Bug003_SyntheticRecording_PreservesSentinelOnCancelBeforeAndAfterFramesAndOverwritesOnlyOnSuccess()
     {
-        var binDir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "down2u", "bin");
-        var ffmpegPath = Path.Combine(binDir, "ffmpeg.exe");
-        var ffprobePath = Path.Combine(binDir, "ffprobe.exe");
-        Assert.True(File.Exists(ffmpegPath) && File.Exists(ffprobePath),
-            $"Real FFmpeg/FFprobe required in {binDir} to validate BUG-003 synthetic recording regression.");
+        var (ffmpegPath, ffprobePath) = VerifiedMediaToolsHelper.ProvisionVerifiedPairInto(_paths);
 
         var logger = new DiagnosticsLogger(_paths);
         using var runner = new ProcessRunner();

@@ -271,6 +271,8 @@ public sealed class AppUpdateService : IAppUpdateService
                     UseShellExecute = false,
                     CreateNoWindow = true
                 };
+                // Isolate Windows PowerShell 5.1 from any inherited PowerShell 7 PSModulePath
+                psi.Environment.Remove("PSModulePath");
                 psi.ArgumentList.Add("-NoProfile");
                 psi.ArgumentList.Add("-ExecutionPolicy");
                 psi.ArgumentList.Add("Bypass");
@@ -457,6 +459,17 @@ public sealed class AppUpdateService : IAppUpdateService
         psScript.AppendLine("$srcRoot = (Resolve-Path -LiteralPath $Src).Path.TrimEnd('\\', '/')");
         psScript.AppendLine("$dstRoot = (Resolve-Path -LiteralPath $Dst).Path.TrimEnd('\\', '/')");
         psScript.AppendLine("$utf8NoBom = New-Object System.Text.UTF8Encoding($false)");
+        psScript.AppendLine("function Get-Sha256Hex([string]$filePath) {");
+        psScript.AppendLine("    $sha = [System.Security.Cryptography.SHA256]::Create()");
+        psScript.AppendLine("    $fs = [System.IO.File]::OpenRead($filePath)");
+        psScript.AppendLine("    try {");
+        psScript.AppendLine("        $bytes = $sha.ComputeHash($fs)");
+        psScript.AppendLine("        return ([System.BitConverter]::ToString($bytes) -replace '-', '').ToLowerInvariant()");
+        psScript.AppendLine("    } finally {");
+        psScript.AppendLine("        $fs.Dispose()");
+        psScript.AppendLine("        $sha.Dispose()");
+        psScript.AppendLine("    }");
+        psScript.AppendLine("}");
         psScript.AppendLine("function Write-JournalFile([string]$path, $obj) {");
         psScript.AppendLine("    $tmp = $path + '.tmp'");
         psScript.AppendLine("    $json = $obj | ConvertTo-Json -Depth 6");
@@ -485,7 +498,7 @@ public sealed class AppUpdateService : IAppUpdateService
         psScript.AppendLine("    $rel = $f.FullName.Substring($srcRoot.Length).TrimStart('\\', '/')");
         psScript.AppendLine("    $topSegment = ($rel -split '[\\\\/]')[0]");
         psScript.AppendLine("    if ($topSegment -ieq 'data' -or $topSegment -ieq 'portable.marker' -or $topSegment.StartsWith('.d2u_update_tx_', [System.StringComparison]::OrdinalIgnoreCase)) { continue }");
-        psScript.AppendLine("    $hash = (Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash.ToLowerInvariant()");
+        psScript.AppendLine("    $hash = Get-Sha256Hex $f.FullName");
         psScript.AppendLine("    $entries.Add([pscustomobject]@{ rel = $rel; src = $f.FullName; expectedLength = [long]$f.Length; expectedSha256 = $hash; hadExisting = $false })");
         psScript.AppendLine("}");
         psScript.AppendLine("if ($entries.Count -eq 0) { exit 2 }");
@@ -509,7 +522,7 @@ public sealed class AppUpdateService : IAppUpdateService
         psScript.AppendLine("        Ensure-ParentDir $stagedPath $null");
         psScript.AppendLine("        Copy-Item -LiteralPath $e.src -Destination $stagedPath -Force");
         psScript.AppendLine("        $stagedItem = Get-Item -LiteralPath $stagedPath");
-        psScript.AppendLine("        $stagedHash = (Get-FileHash -LiteralPath $stagedPath -Algorithm SHA256).Hash.ToLowerInvariant()");
+        psScript.AppendLine("        $stagedHash = Get-Sha256Hex $stagedPath");
         psScript.AppendLine("        if ($stagedItem.Length -ne $e.expectedLength -or $stagedHash -ne $e.expectedSha256) {");
         psScript.AppendLine("            throw ('Staged payload verification failed for ' + $e.rel)");
         psScript.AppendLine("        }");
@@ -546,7 +559,7 @@ public sealed class AppUpdateService : IAppUpdateService
         psScript.AppendLine("        $targetFile = Join-Path $dstRoot $e.rel");
         psScript.AppendLine("        if (-not (Test-Path -LiteralPath $targetFile)) { throw ('Missing updated file: ' + $e.rel) }");
         psScript.AppendLine("        $item = Get-Item -LiteralPath $targetFile");
-        psScript.AppendLine("        $actualHash = (Get-FileHash -LiteralPath $targetFile -Algorithm SHA256).Hash.ToLowerInvariant()");
+        psScript.AppendLine("        $actualHash = Get-Sha256Hex $targetFile");
         psScript.AppendLine("        if ($item.Length -ne $e.expectedLength -or $actualHash -ne $e.expectedSha256) {");
         psScript.AppendLine("            throw ('Post-swap verification failed for ' + $e.rel)");
         psScript.AppendLine("        }");
