@@ -285,12 +285,21 @@
     <sys:String x:Key="Settings_BrowserCompanion">Browser companion extension (Chromium &amp; Firefox)</sys:String>
     <sys:String x:Key="Settings_BrowserCompanionDesc">Connects the Chrome, Edge, Brave, Opera, and Firefox extensions locally (127.0.0.1) strictly on compatible video sites.</sys:String>
     <sys:String x:Key="Settings_OpenExtensionFolder">Open extension folder</sys:String>
+    <sys:String x:Key="Settings_CompanionPairBtn">Pair extension</sys:String>
+    <sys:String x:Key="Settings_CompanionRevokeBtn">Revoke sessions</sys:String>
+    <sys:String x:Key="Settings_CompanionPairedCount">{0} paired</sys:String>
+    <sys:String x:Key="Settings_CompanionUnpaired">Not paired</sys:String>
+    <sys:String x:Key="Settings_CompanionPairingHint">One-time code (5 min) — paste into the browser extension:</sys:String>
+    <sys:String x:Key="Settings_CompanionPairingCodeCopied">Pairing code copied. Paste it into the browser extension.</sys:String>
+    <sys:String x:Key="Settings_CompanionSessionsRevoked">All companion extension sessions have been revoked.</sys:String>
+    <sys:String x:Key="Settings_CompanionCopyCode">Copy</sys:String>
     <sys:String x:Key="Settings_AppUpdates">App updates (GitHub Releases)</sys:String>
     <sys:String x:Key="Settings_AppUpdatesDesc">Checks official GitHub Releases on startup and asks before updating (SHA-256 verified).</sys:String>
     <sys:String x:Key="Settings_CheckAppUpdate">Check for app update</sys:String>
     <sys:String x:Key="Settings_OpenGitHub">Open on GitHub</sys:String>
     <sys:String x:Key="Settings_CheckingAppUpdate">Checking GitHub Releases...</sys:String>
     <sys:String x:Key="Settings_AppUpdateFound">New version v{0} is available on GitHub!</sys:String>
+    <sys:String x:Key="Settings_AppUpdateManualRequired">Version v{0} is available, but no compatible automatic package was found for this install channel. Download it manually from GitHub Releases.</sys:String>
     <sys:String x:Key="Settings_AppUpToDate">You are already on the latest version (v{0}).</sys:String>
 
     <sys:String x:Key="Update_PromptTitle">New down2u version available</sys:String>
@@ -319,6 +328,8 @@
     <sys:String x:Key="Error_AccessRestricted">Access restricted by the platform (region, age, or access policy).</sys:String>
     <sys:String x:Key="Error_NetworkFailure">Internet connection failed. Check your network and try again.</sys:String>
     <sys:String x:Key="Error_ConversionFailure">FFmpeg failed while merging or converting media.</sys:String>
+    <sys:String x:Key="Error_TargetSizeExceeded">Could not fit the video within the selected maximum file size limit. Reduce the duration or increase the size limit.</sys:String>
+    <sys:String x:Key="Error_ImageTargetSizeMissed">Could not reach the requested KB size target without exceeding the limit. Increase the target size or use a lossy format (JPG/WebP).</sys:String>
     <sys:String x:Key="Error_InsufficientDiskSpace">Not enough free disk space in the destination drive.</sys:String>
     <sys:String x:Key="Error_DuplicateFile">File already exists in the destination folder and was skipped per your settings.</sys:String>
     <sys:String x:Key="Error_OutdatedDependencies">The extractor may be outdated for this platform. Update yt-dlp in Settings &gt; Advanced.</sys:String>
@@ -357,7 +368,8 @@
     <sys:String x:Key="Notice_FileCopied">File copied to clipboard.</sys:String>
     <sys:String x:Key="Notice_FilesCopied">{0} files copied to clipboard.</sys:String>
 
-    <sys:String x:Key="Converter_PresetLosslessTrim">Lossless Trim (no re-encode)</sys:String>
+    <sys:String x:Key="Converter_PresetLosslessTrim">Lossless Trim (no re-encode · keyframe-aligned)</sys:String>
+    <sys:String x:Key="Converter_LosslessTrimKeyframeNotice">Lossless trim snapped to the preceding keyframe (measured duration: {0}s). For frame-accurate cuts, use Custom Video (re-encode).</sys:String>
     <sys:String x:Key="Converter_PresetEditorPrep">Prepare for Editors (HDR → SDR BT.709 + CFR)</sys:String>
     <sys:String x:Key="Converter_PresetNormalizeLufs">Normalize Audio (-14 LUFS)</sys:String>
     <sys:String x:Key="Converter_PresetResize">Resize Resolution (1080p / 720p / 480p)</sys:String>
@@ -1048,6 +1060,8 @@
     <sys:String x:Key="Capture_RecLowDiskWarn">Low disk space</sys:String>
     <sys:String x:Key="Capture_RecSavedNotice">Recording saved: {0}</sys:String>
     <sys:String x:Key="Capture_RecStoppedLowDiskNotice">Recording safely stopped due to low disk space: {0}</sys:String>
+    <sys:String x:Key="Capture_RecPartialMissingAudioNotice">Recording recovered without the requested audio track: {0}</sys:String>
+    <sys:String x:Key="Capture_RecPartialEncoderInterruptedNotice">Partial recording recovered after encoder interruption (please verify duration): {0}</sys:String>
 
     <!-- Settings -> Capture -->
     <sys:String x:Key="Capture_SettingsEnable">Enable Screen Capture &amp; Recording module</sys:String>

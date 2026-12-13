@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Net;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -7,6 +8,7 @@ using UniversalVideoDownloader.Core.Enums;
 using UniversalVideoDownloader.Core.Interfaces;
 using UniversalVideoDownloader.Core.Models;
 using UniversalVideoDownloader.Core.Services;
+using UniversalVideoDownloader.Infrastructure.Storage;
 
 namespace UniversalVideoDownloader.Infrastructure.Companion;
 
@@ -17,8 +19,14 @@ namespace UniversalVideoDownloader.Infrastructure.Companion;
 public sealed class CompanionBridgeServer : IDisposable
 {
     public const int DefaultPort = 47291;
+    public const int CurrentApiVersion = 2;
+    public const int MinSupportedApiVersion = 2;
+    public const string TokenHeaderName = "X-Down2u-Token";
     private const int MaxBodyBytes = 16 * 1024;
+    private const int MaxPairingFailedAttempts = 5;
+    private static readonly TimeSpan DefaultPairingCodeLifetime = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan AnalysisCacheTtl = TimeSpan.FromMinutes(3);
+    private const string PairingAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // Ambiguity-free Crockford-style alphabet
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -33,7 +41,29 @@ public sealed class CompanionBridgeServer : IDisposable
     private readonly ISettingsService _settingsService;
     private readonly IAppUpdateService _updateService;
     private readonly IDiagnosticsLogger _logger;
-    private readonly ConcurrentDictionary<string, (DateTime ExpiresUtc, MediaAnalysisResult Result)> _analysisCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly string? _sessionsFilePath;
+    private readonly object _authLock = new();
+    private readonly Dictionary<string, PairedSessionRecord> _sessions = new(StringComparer.OrdinalIgnoreCase);
+    private PendingPairingCode? _pendingPairingCode;
+    private readonly ConcurrentDictionary<string, (DateTime ExpiresUtc, MediaAnalysisResult Result)> _analysisCache = new(StringComparer.Ordinal);
+
+    private sealed class PairedSessionRecord
+    {
+        public string SessionId { get; set; } = string.Empty;
+        public string Origin { get; set; } = string.Empty;
+        public string ClientName { get; set; } = string.Empty;
+        public string SaltBase64 { get; set; } = string.Empty;
+        public string TokenHashBase64 { get; set; } = string.Empty;
+        public DateTime CreatedAtUtc { get; set; }
+    }
+
+    private sealed class PendingPairingCode
+    {
+        public required byte[] Salt { get; init; }
+        public required byte[] NormalizedCodeHash { get; init; }
+        public required DateTime ExpiresAtUtc { get; init; }
+        public int FailedAttempts { get; set; }
+    }
 
     private HttpListener? _listener;
     private CancellationTokenSource? _cts;
@@ -42,10 +72,19 @@ public sealed class CompanionBridgeServer : IDisposable
 
     public int Port { get; private set; } = DefaultPort;
     public bool IsRunning => _listener?.IsListening == true;
+    public int ActiveSessionCount
+    {
+        get
+        {
+            lock (_authLock)
+                return _sessions.Count;
+        }
+    }
 
     public event EventHandler<DownloadJob>? DownloadEnqueuedFromBrowser;
     public event EventHandler<string>? OpenAnalyzeRequested;
     public event EventHandler<string>? OpenJobFolderRequested;
+    public event EventHandler? PairedSessionsChanged;
 
     public CompanionBridgeServer(
         IMediaAnalysisService analysisService,
@@ -53,7 +92,8 @@ public sealed class CompanionBridgeServer : IDisposable
         IHistoryRepository historyRepo,
         ISettingsService settingsService,
         IAppUpdateService updateService,
-        IDiagnosticsLogger logger)
+        IDiagnosticsLogger logger,
+        AppPaths? paths = null)
     {
         _analysisService = analysisService;
         _downloadManager = downloadManager;
@@ -61,6 +101,110 @@ public sealed class CompanionBridgeServer : IDisposable
         _settingsService = settingsService;
         _updateService = updateService;
         _logger = logger;
+        _sessionsFilePath = paths is not null
+            ? Path.Combine(paths.DataDirectory, "companion-sessions.json")
+            : null;
+        LoadPersistedSessions();
+    }
+
+    /// <summary>
+    /// Generates a single-use, time-limited local pairing code to link an authorized browser extension
+    /// installation to this down2u instance. Never logs the code material.
+    /// </summary>
+    public string CreatePairingCode(TimeSpan? lifetime = null)
+    {
+        var effectiveLifetime = lifetime is { TotalSeconds: >= 10 and <= 1800 }
+            ? lifetime.Value
+            : DefaultPairingCodeLifetime;
+
+        Span<char> raw = stackalloc char[12];
+        for (var i = 0; i < raw.Length; i++)
+        {
+            raw[i] = PairingAlphabet[RandomNumberGenerator.GetInt32(PairingAlphabet.Length)];
+        }
+
+        var normalized = new string(raw);
+        var formatted = $"{normalized[..4]}-{normalized[4..8]}-{normalized[8..12]}";
+        var salt = RandomNumberGenerator.GetBytes(16);
+        var hash = ComputeSaltedSha256(salt, normalized);
+
+        lock (_authLock)
+        {
+            _pendingPairingCode = new PendingPairingCode
+            {
+                Salt = salt,
+                NormalizedCodeHash = hash,
+                ExpiresAtUtc = DateTime.UtcNow.Add(effectiveLifetime),
+                FailedAttempts = 0
+            };
+        }
+
+        _logger.Info("Companion", $"Generated single-use companion pairing code (valid for {(int)effectiveLifetime.TotalSeconds}s).");
+        return formatted;
+    }
+
+    /// <summary>
+    /// Issues a revocable, origin-bound session token for a specific browser extension origin.
+    /// Stores only the salted SHA-256 hash; never logs or persists plaintext tokens.
+    /// </summary>
+    public string PairExtensionDirectly(string extensionOrigin, string? clientName = null)
+    {
+        var normalizedOrigin = NormalizeOrigin(extensionOrigin);
+        if (!IsAllowedOrigin(normalizedOrigin))
+            throw new ArgumentException("Only valid browser extension origins may be paired.", nameof(extensionOrigin));
+
+        var (_, token) = IssueSessionForOrigin(normalizedOrigin, clientName);
+        return token;
+    }
+
+    /// <summary>
+    /// Revokes a single paired extension session by its identifier.
+    /// </summary>
+    public bool RevokeSession(string sessionId)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId))
+            return false;
+
+        bool removed;
+        lock (_authLock)
+        {
+            removed = _sessions.Remove(sessionId.Trim());
+            if (removed)
+                PersistSessionsLocked();
+        }
+
+        if (removed)
+        {
+            _logger.Info("Companion", "Revoked companion extension session.");
+            PairedSessionsChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        return removed;
+    }
+
+    /// <summary>
+    /// Revokes all paired extension sessions and invalidates any pending pairing code immediately.
+    /// </summary>
+    public int RevokeAllSessions()
+    {
+        int count;
+        bool hadPending;
+        lock (_authLock)
+        {
+            count = _sessions.Count;
+            hadPending = _pendingPairingCode is not null;
+            _sessions.Clear();
+            _pendingPairingCode = null;
+            PersistSessionsLocked();
+        }
+
+        if (count > 0 || hadPending)
+        {
+            _logger.Info("Companion", $"Revoked all companion sessions (count={count}).");
+            PairedSessionsChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        return count;
     }
 
     public bool Start(int port = DefaultPort)
@@ -213,7 +357,7 @@ public sealed class CompanionBridgeServer : IDisposable
                 resp.Headers["Access-Control-Allow-Origin"] = origin!;
                 resp.Headers["Vary"] = "Origin";
                 resp.Headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS";
-                resp.Headers["Access-Control-Allow-Headers"] = "Content-Type, X-Down2u-Client";
+                resp.Headers["Access-Control-Allow-Headers"] = "Content-Type, X-Down2u-Client, X-Down2u-Token, Authorization";
             }
 
             if (req.HttpMethod.Equals("OPTIONS", StringComparison.OrdinalIgnoreCase))
@@ -224,20 +368,25 @@ public sealed class CompanionBridgeServer : IDisposable
             }
 
             var path = (req.Url?.AbsolutePath ?? "/").TrimEnd('/').ToLowerInvariant();
+            var presentedToken = ExtractPresentedToken(req);
 
             if (isGet && path == "/api/ping")
             {
+                var isPaired = hasOrigin && TryValidateSession(origin!, presentedToken, out _);
                 await WriteJsonAsync(resp, 200, new
                 {
                     app = "down2u",
                     version = _updateService.CurrentVersion,
-                    apiVersion = 2,
-                    ready = true
+                    apiVersion = CurrentApiVersion,
+                    minApiVersion = MinSupportedApiVersion,
+                    ready = true,
+                    authRequired = true,
+                    paired = isPaired
                 }).ConfigureAwait(false);
                 return;
             }
 
-            // All mutating / heavy / queue endpoints require explicit extension custom header + allowed origin
+            // All endpoints beyond /api/ping require explicit extension custom header + allowed extension origin
             var clientHeader = req.Headers["X-Down2u-Client"];
             if (!string.Equals(clientHeader, "extension", StringComparison.OrdinalIgnoreCase))
             {
@@ -245,13 +394,48 @@ public sealed class CompanionBridgeServer : IDisposable
                 return;
             }
 
-            if (isGet && path == "/api/queue")
+            if (!hasOrigin)
             {
-                if (!hasOrigin)
+                await WriteJsonAsync(resp, 403, new { error = "Extension origin required." }).ConfigureAwait(false);
+                return;
+            }
+
+            // Pairing exchange endpoint: consumes a user-generated local pairing code and binds a session to this extension Origin
+            if (req.HttpMethod.Equals("POST", StringComparison.OrdinalIgnoreCase) && path == "/api/pair")
+            {
+                var pairBody = await ReadBodyJsonAsync<CompanionPairRequest>(req, ct).ConfigureAwait(false);
+                if (pairBody is null || string.IsNullOrWhiteSpace(pairBody.PairingCode))
                 {
-                    await WriteJsonAsync(resp, 403, new { error = "Extension origin required." }).ConfigureAwait(false);
+                    await WriteJsonAsync(resp, 400, new { error = "Missing pairing code." }).ConfigureAwait(false);
                     return;
                 }
+
+                if (!TryConsumePairingCode(pairBody.PairingCode))
+                {
+                    await WriteJsonAsync(resp, 401, new { error = "Invalid or expired pairing code.", pairingRequired = true }).ConfigureAwait(false);
+                    return;
+                }
+
+                var (sessionId, token) = IssueSessionForOrigin(NormalizeOrigin(origin!), pairBody.ClientName);
+                await WriteJsonAsync(resp, 200, new
+                {
+                    ok = true,
+                    sessionId,
+                    token,
+                    origin = NormalizeOrigin(origin!)
+                }).ConfigureAwait(false);
+                return;
+            }
+
+            // Operation-level authorization: queue, history, analysis, and all mutations require a valid origin-bound paired session
+            if (!TryValidateSession(origin!, presentedToken, out _))
+            {
+                await WriteJsonAsync(resp, 401, new { error = "Companion pairing required.", pairingRequired = true }).ConfigureAwait(false);
+                return;
+            }
+
+            if (isGet && path == "/api/queue")
+            {
                 var snapshot = _downloadManager.GetSnapshot();
                 var activeCount = snapshot.Count(j => j.Status is DownloadStatus.Queued
                     or DownloadStatus.Analyzing
@@ -494,11 +678,12 @@ public sealed class CompanionBridgeServer : IDisposable
     private async Task<MediaAnalysisResult> GetOrAnalyzeAsync(string normalizedUrl, CancellationToken ct)
     {
         PruneExpiredCache();
-        if (_analysisCache.TryGetValue(normalizedUrl, out var cached) && cached.ExpiresUtc > DateTime.UtcNow)
+        var cacheKey = UrlValidator.CanonicalizeUrlKey(normalizedUrl);
+        if (_analysisCache.TryGetValue(cacheKey, out var cached) && cached.ExpiresUtc > DateTime.UtcNow)
             return cached.Result;
 
         var result = await _analysisService.AnalyzeAsync(normalizedUrl, ct).ConfigureAwait(false);
-        _analysisCache[normalizedUrl] = (DateTime.UtcNow.Add(AnalysisCacheTtl), result);
+        _analysisCache[cacheKey] = (DateTime.UtcNow.Add(AnalysisCacheTtl), result);
         return result;
     }
 
@@ -770,12 +955,229 @@ public sealed class CompanionBridgeServer : IDisposable
         resp.Close();
     }
 
+    private static string NormalizeOrigin(string origin) =>
+        origin.Trim().TrimEnd('/').ToLowerInvariant();
+
+    private static string NormalizePairingCode(string rawCode)
+    {
+        var sb = new StringBuilder(rawCode.Length);
+        foreach (var ch in rawCode)
+        {
+            if (char.IsLetterOrDigit(ch))
+                sb.Append(char.ToUpperInvariant(ch));
+        }
+        return sb.ToString();
+    }
+
+    private static string? ExtractPresentedToken(HttpListenerRequest req)
+    {
+        var tokenHeader = req.Headers[TokenHeaderName];
+        if (!string.IsNullOrWhiteSpace(tokenHeader))
+            return tokenHeader.Trim();
+
+        var authHeader = req.Headers["Authorization"];
+        if (!string.IsNullOrWhiteSpace(authHeader) &&
+            authHeader.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+        {
+            var bearer = authHeader["Bearer ".Length..].Trim();
+            if (!string.IsNullOrWhiteSpace(bearer))
+                return bearer;
+        }
+
+        return null;
+    }
+
+    private static byte[] ComputeSaltedSha256(byte[] salt, string secret)
+    {
+        var secretBytes = Encoding.UTF8.GetBytes(secret);
+        var combined = new byte[salt.Length + secretBytes.Length];
+        Buffer.BlockCopy(salt, 0, combined, 0, salt.Length);
+        Buffer.BlockCopy(secretBytes, 0, combined, salt.Length, secretBytes.Length);
+        try
+        {
+            return SHA256.HashData(combined);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(combined);
+            CryptographicOperations.ZeroMemory(secretBytes);
+        }
+    }
+
+    private bool TryConsumePairingCode(string rawCode)
+    {
+        var normalized = NormalizePairingCode(rawCode);
+        if (normalized.Length < 8)
+            return false;
+
+        lock (_authLock)
+        {
+            if (_pendingPairingCode is null)
+                return false;
+
+            if (DateTime.UtcNow > _pendingPairingCode.ExpiresAtUtc)
+            {
+                _pendingPairingCode = null;
+                return false;
+            }
+
+            var candidateHash = ComputeSaltedSha256(_pendingPairingCode.Salt, normalized);
+            var matched = CryptographicOperations.FixedTimeEquals(candidateHash, _pendingPairingCode.NormalizedCodeHash);
+            if (matched)
+            {
+                _pendingPairingCode = null;
+                return true;
+            }
+
+            _pendingPairingCode.FailedAttempts++;
+            if (_pendingPairingCode.FailedAttempts >= MaxPairingFailedAttempts)
+            {
+                _pendingPairingCode = null;
+                _logger.Warn("Companion", "Companion pairing code invalidated after repeated failed attempts.");
+            }
+
+            return false;
+        }
+    }
+
+    private (string SessionId, string Token) IssueSessionForOrigin(string normalizedOrigin, string? clientName)
+    {
+        var sessionId = Guid.NewGuid().ToString("N");
+        var tokenBytes = RandomNumberGenerator.GetBytes(32);
+        var token = Convert.ToBase64String(tokenBytes)
+            .Replace('+', '-')
+            .Replace('/', '_')
+            .TrimEnd('=');
+        CryptographicOperations.ZeroMemory(tokenBytes);
+
+        var salt = RandomNumberGenerator.GetBytes(16);
+        var hash = ComputeSaltedSha256(salt, token);
+
+        var record = new PairedSessionRecord
+        {
+            SessionId = sessionId,
+            Origin = normalizedOrigin,
+            ClientName = string.IsNullOrWhiteSpace(clientName) ? "Browser Extension" : clientName.Trim()[..Math.Min(64, clientName.Trim().Length)],
+            SaltBase64 = Convert.ToBase64String(salt),
+            TokenHashBase64 = Convert.ToBase64String(hash),
+            CreatedAtUtc = DateTime.UtcNow
+        };
+
+        int activeCount;
+        lock (_authLock)
+        {
+            _sessions[sessionId] = record;
+            activeCount = _sessions.Count;
+            PersistSessionsLocked();
+        }
+
+        _logger.Info("Companion", $"Paired companion extension session (activeSessions={activeCount}).");
+        PairedSessionsChanged?.Invoke(this, EventArgs.Empty);
+        return (sessionId, token);
+    }
+
+    private bool TryValidateSession(string requestOrigin, string? presentedToken, out string? sessionId)
+    {
+        sessionId = null;
+        if (string.IsNullOrWhiteSpace(requestOrigin) || string.IsNullOrWhiteSpace(presentedToken))
+            return false;
+
+        var normalizedOrigin = NormalizeOrigin(requestOrigin);
+        List<PairedSessionRecord> candidates;
+        lock (_authLock)
+        {
+            if (_sessions.Count == 0)
+                return false;
+            candidates = _sessions.Values
+                .Where(s => string.Equals(s.Origin, normalizedOrigin, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+        }
+
+        foreach (var rec in candidates)
+        {
+            try
+            {
+                var salt = Convert.FromBase64String(rec.SaltBase64);
+                var expectedHash = Convert.FromBase64String(rec.TokenHashBase64);
+                var actualHash = ComputeSaltedSha256(salt, presentedToken);
+                if (CryptographicOperations.FixedTimeEquals(actualHash, expectedHash))
+                {
+                    sessionId = rec.SessionId;
+                    return true;
+                }
+            }
+            catch
+            {
+                // Ignore malformed stored record
+            }
+        }
+
+        return false;
+    }
+
+    private void LoadPersistedSessions()
+    {
+        if (string.IsNullOrWhiteSpace(_sessionsFilePath) || !File.Exists(_sessionsFilePath))
+            return;
+
+        try
+        {
+            var json = File.ReadAllText(_sessionsFilePath, Encoding.UTF8);
+            var list = JsonSerializer.Deserialize<List<PairedSessionRecord>>(json, JsonOptions);
+            if (list is null)
+                return;
+
+            lock (_authLock)
+            {
+                _sessions.Clear();
+                foreach (var rec in list)
+                {
+                    if (!string.IsNullOrWhiteSpace(rec.SessionId) &&
+                        IsAllowedOrigin(rec.Origin) &&
+                        !string.IsNullOrWhiteSpace(rec.SaltBase64) &&
+                        !string.IsNullOrWhiteSpace(rec.TokenHashBase64))
+                    {
+                        _sessions[rec.SessionId] = rec;
+                    }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.Warn("Companion", $"Failed loading persisted companion sessions: {ex.Message}");
+        }
+    }
+
+    private void PersistSessionsLocked()
+    {
+        if (string.IsNullOrWhiteSpace(_sessionsFilePath))
+            return;
+
+        try
+        {
+            var dir = Path.GetDirectoryName(_sessionsFilePath);
+            if (!string.IsNullOrWhiteSpace(dir))
+                Directory.CreateDirectory(dir);
+
+            var tmp = _sessionsFilePath + $".{Guid.NewGuid():N}.tmp";
+            var json = JsonSerializer.Serialize(_sessions.Values.ToList(), JsonOptions);
+            File.WriteAllText(tmp, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            File.Move(tmp, _sessionsFilePath, overwrite: true);
+        }
+        catch (Exception ex)
+        {
+            _logger.Warn("Companion", $"Failed persisting companion sessions: {ex.Message}");
+        }
+    }
+
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
         Stop();
     }
+
+    private sealed record CompanionPairRequest(string? PairingCode, string? ClientName);
 
     private sealed record CompanionAnalyzeRequest(string? Url);
 

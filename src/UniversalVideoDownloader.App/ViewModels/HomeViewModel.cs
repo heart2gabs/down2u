@@ -428,7 +428,10 @@ public sealed partial class HomeViewModel : ObservableObject
     public bool CanEnqueueBatch => !IsEnqueuing && BatchValidCount > 0;
     public bool IsCurrentUrlAnalyzed => HasAnalysisResult && !IsAnalyzing &&
         !string.IsNullOrWhiteSpace(_lastAnalyzedUrl) &&
-        string.Equals(UrlInput.Trim(), _lastAnalyzedUrl, StringComparison.OrdinalIgnoreCase);
+        string.Equals(
+            UrlValidator.CanonicalizeUrlKey(UrlInput.Trim()),
+            UrlValidator.CanonicalizeUrlKey(_lastAnalyzedUrl),
+            StringComparison.Ordinal);
 
     public string DownloadButtonText
     {
@@ -717,7 +720,8 @@ public sealed partial class HomeViewModel : ObservableObject
         ExportGalleryAsZip = s.ExportGalleryAsZip;
         KeepFilesAfterZip = s.KeepFilesAfterZip;
         PreserveOriginalAudioQuality = s.AudioPreserveOriginalQuality;
-        SelectedAudioSampleRateKey = s.DefaultAudioSampleRate.ToString(CultureInfo.InvariantCulture);
+        SelectedAudioSampleRateKey = FormatSelectionEngine.NormalizeAudioSampleRateForFormat(SelectedAudioFormat, s.DefaultAudioSampleRate)
+            .ToString(CultureInfo.InvariantCulture);
         SelectedAudioChannelsKey = s.DefaultAudioChannels.ToString(CultureInfo.InvariantCulture);
         SelectedAudioVbrKey = s.DefaultAudioVbrQuality.HasValue
             ? s.DefaultAudioVbrQuality.Value.ToString(CultureInfo.InvariantCulture)
@@ -732,15 +736,11 @@ public sealed partial class HomeViewModel : ObservableObject
     private void RebuildAudioOptionLabels()
     {
         var loc = LocalizationService.Instance;
-        var curSr = SelectedAudioSampleRateKey;
         var curCh = SelectedAudioChannelsKey;
         var curVbr = SelectedAudioVbrKey;
         var curLufs = SelectedLoudnessTargetKey;
 
-        AudioSampleRateOptions.Clear();
-        AudioSampleRateOptions.Add(new("0", loc["Audio_SampleRateOriginal"]));
-        AudioSampleRateOptions.Add(new("44100", "44.1 kHz"));
-        AudioSampleRateOptions.Add(new("48000", "48 kHz"));
+        RebuildAudioSampleRateOptionsForFormat();
 
         AudioChannelOptions.Clear();
         AudioChannelOptions.Add(new("0", loc["Audio_ChannelsOriginal"]));
@@ -759,10 +759,31 @@ public sealed partial class HomeViewModel : ObservableObject
         LoudnessTargetOptions.Add(new("-16", loc["Audio_Lufs16"]));
         LoudnessTargetOptions.Add(new("-23", loc["Audio_Lufs23"]));
 
-        SelectedAudioSampleRateKey = string.IsNullOrWhiteSpace(curSr) ? "0" : curSr;
         SelectedAudioChannelsKey = string.IsNullOrWhiteSpace(curCh) ? "0" : curCh;
         SelectedAudioVbrKey = string.IsNullOrWhiteSpace(curVbr) ? "off" : curVbr;
         SelectedLoudnessTargetKey = string.IsNullOrWhiteSpace(curLufs) ? "-14" : curLufs;
+    }
+
+    private void RebuildAudioSampleRateOptionsForFormat()
+    {
+        var loc = LocalizationService.Instance;
+        var curRaw = int.TryParse(SelectedAudioSampleRateKey, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) ? parsed : 0;
+        var normalized = FormatSelectionEngine.NormalizeAudioSampleRateForFormat(SelectedAudioFormat, curRaw);
+
+        AudioSampleRateOptions.Clear();
+        foreach (var sr in FormatSelectionEngine.GetSupportedAudioSampleRates(SelectedAudioFormat))
+        {
+            var label = sr switch
+            {
+                0 => loc["Audio_SampleRateOriginal"],
+                44100 => "44.1 kHz",
+                48000 => "48 kHz",
+                _ => $"{sr / 1000.0:0.#} kHz"
+            };
+            AudioSampleRateOptions.Add(new(sr.ToString(CultureInfo.InvariantCulture), label));
+        }
+
+        SelectedAudioSampleRateKey = normalized.ToString(CultureInfo.InvariantCulture);
     }
 
     private void SyncFolderShortcuts(AppSettings s)
@@ -882,7 +903,8 @@ public sealed partial class HomeViewModel : ObservableObject
         SelectedAudioFormat = cfg.AudioFormat;
         SelectedAudioBitrate = cfg.AudioBitrate;
         PreserveOriginalAudioQuality = cfg.PreserveOriginalAudioQuality;
-        SelectedAudioSampleRateKey = cfg.AudioSampleRate.ToString(CultureInfo.InvariantCulture);
+        SelectedAudioSampleRateKey = FormatSelectionEngine.NormalizeAudioSampleRateForFormat(SelectedAudioFormat, cfg.AudioSampleRate)
+            .ToString(CultureInfo.InvariantCulture);
         SelectedAudioChannelsKey = cfg.AudioChannels.ToString(CultureInfo.InvariantCulture);
         SelectedAudioVbrKey = string.IsNullOrWhiteSpace(cfg.AudioVbrKey) ? "off" : cfg.AudioVbrKey;
         NormalizeDownloadedAudio = cfg.NormalizeAudio;
@@ -1132,6 +1154,7 @@ public sealed partial class HomeViewModel : ObservableObject
     partial void OnSelectedVideoContainerChanged(VideoContainer value) => RecalculateAssessment();
     partial void OnSelectedAudioFormatChanged(AudioFormat value)
     {
+        RebuildAudioSampleRateOptionsForFormat();
         OnPropertyChanged(nameof(ShowEmbedAudioCoverArtCheckbox));
         OnPropertyChanged(nameof(ShowAudioBitratePicker));
         OnPropertyChanged(nameof(ShowAudioVbrPicker));
@@ -1571,7 +1594,15 @@ public sealed partial class HomeViewModel : ObservableObject
         if (IsAnalyzing || !HasMoreGalleryItems)
             return;
 
-        CurrentGalleryLimit = Math.Min(GalleryDlExtractor.HardMaxItemsCap, CurrentGalleryLimit + GalleryDlExtractor.DefaultMaxItems);
+        var isYtDlpPlaylist = AnalysisResult?.ExtractorUsed?.StartsWith("yt-dlp", StringComparison.OrdinalIgnoreCase) == true;
+        var step = isYtDlpPlaylist ? YtDlpExtractor.DefaultMaxPlaylistItems : GalleryDlExtractor.DefaultMaxItems;
+        var hardCap = isYtDlpPlaylist ? YtDlpExtractor.HardMaxPlaylistItemsCap : GalleryDlExtractor.HardMaxItemsCap;
+        var baseLimit = AnalysisResult?.LoadedItemLimit is > 0 ? AnalysisResult.LoadedItemLimit : CurrentGalleryLimit;
+        var nextLimit = Math.Min(hardCap, baseLimit + step);
+        if (nextLimit <= baseLimit)
+            return;
+
+        CurrentGalleryLimit = nextLimit;
         await AnalyzeCoreAsync(preserveLimit: true);
     }
 
@@ -1997,9 +2028,12 @@ public sealed partial class HomeViewModel : ObservableObject
                 refererToPass = refCheck.NormalizedUri.AbsoluteUri;
             }
 
-            var result = await _analysisService.AnalyzeAsync(raw, SelectedCategoryHint, CurrentGalleryLimit, refererToPass, localCts.Token);
+            var requestedLimit = preserveLimit ? CurrentGalleryLimit : (int?)null;
+            var result = await _analysisService.AnalyzeAsync(raw, SelectedCategoryHint, requestedLimit, refererToPass, localCts.Token);
             if (!ReferenceEquals(_analysisCts, localCts))
                 return;
+            if (result.LoadedItemLimit > 0)
+                CurrentGalleryLimit = result.LoadedItemLimit;
             _lastAnalyzedUrl = raw;
             ApplyAnalysisResult(result);
             await CheckDuplicatesAsync(result, localCts.Token);
@@ -2300,7 +2334,9 @@ public sealed partial class HomeViewModel : ObservableObject
     }
 
     private int ParseSampleRateKey() =>
-        int.TryParse(SelectedAudioSampleRateKey, NumberStyles.Integer, CultureInfo.InvariantCulture, out var sr) && sr is 44100 or 48000 ? sr : 0;
+        FormatSelectionEngine.NormalizeAudioSampleRateForFormat(
+            SelectedAudioFormat,
+            int.TryParse(SelectedAudioSampleRateKey, NumberStyles.Integer, CultureInfo.InvariantCulture, out var sr) ? sr : 0);
 
     private int ParseChannelsKey() =>
         int.TryParse(SelectedAudioChannelsKey, NumberStyles.Integer, CultureInfo.InvariantCulture, out var ch) && ch is 1 or 2 ? ch : 0;

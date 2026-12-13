@@ -20,11 +20,14 @@ public sealed class DependencyManager : IDependencyManager
     private const string GalleryDlGitHubFallbackApi = "https://api.github.com/repos/mikf/gallery-dl/releases/latest";
     private const long MaxExtractedBinaryBytes = 512L * 1024 * 1024; // 512 MB zip-bomb ceiling
     private const long IntegrityCacheMinBytes = 1024L * 1024; // Only cache hashes for binaries >= 1 MB
+    private const string TransactionDirPrefix = ".d2u_dep_tx_";
+    private const string TransactionJournalFileName = "tx.json";
     private static readonly TimeSpan MetadataRequestTimeout = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan ChunkReadTimeout = TimeSpan.FromSeconds(45);
 
     private static readonly Regex Sha256HexRegex = new(@"\A[0-9a-fA-F]{64}\z", RegexOptions.Compiled);
     private static readonly ConcurrentDictionary<string, IntegrityCacheEntry> IntegrityCache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly ConcurrentDictionary<string, byte> ActiveTransactionDirectories = new(StringComparer.OrdinalIgnoreCase);
 
     private sealed record IntegrityCacheEntry(
         long BinaryLength,
@@ -32,6 +35,26 @@ public sealed class DependencyManager : IDependencyManager
         long SidecarLength,
         long SidecarLastWriteTicks,
         bool IsValid);
+
+    private sealed class DependencyTransactionJournal
+    {
+        public string State { get; set; } = "preparing";
+        public List<DependencyTransactionEntry> Entries { get; set; } = new();
+    }
+
+    private sealed class DependencyTransactionEntry
+    {
+        public string FileName { get; set; } = string.Empty;
+        public string FinalBinaryPath { get; set; } = string.Empty;
+        public string FinalSidecarPath { get; set; } = string.Empty;
+        public string BackupBinaryPath { get; set; } = string.Empty;
+        public string BackupSidecarPath { get; set; } = string.Empty;
+        public string EvictedBinaryPath { get; set; } = string.Empty;
+        public string EvictedSidecarPath { get; set; } = string.Empty;
+        public bool HadExistingBinary { get; set; }
+        public bool HadExistingSidecar { get; set; }
+        public string ExpectedNewSha256 { get; set; } = string.Empty;
+    }
 
     private readonly AppPaths _paths;
     private readonly ISettingsService _settings;
@@ -74,7 +97,85 @@ public sealed class DependencyManager : IDependencyManager
         return _paths.ManagedToolsDirectory;
     }
 
-    public string ResolveToolPath(string exeName)
+    /// <summary>
+    /// Returns the target installation path for a managed tool binary without implying execution readiness.
+    /// Consumers that intend to execute a binary MUST call <see cref="TryResolveVerifiedTool"/> or
+    /// <see cref="TryResolveVerifiedFfmpegPair"/>.
+    /// </summary>
+    public string ResolveInstallPath(string exeName)
+    {
+        ValidateAllowedToolName(exeName);
+        return Path.Combine(ResolveWritableToolsDirectory(), exeName);
+    }
+
+    /// <summary>
+    /// Resolves a tool path ONLY if it passes recorded SHA-256 integrity verification (and for
+    /// <c>ffmpeg.exe</c>/<c>ffprobe.exe</c>, ONLY if both binaries in the pair are co-located and verified).
+    /// Returns <see langword="false"/> and an empty path when no verified installation exists.
+    /// </summary>
+    public bool TryResolveVerifiedTool(string exeName, out string verifiedPath)
+    {
+        ValidateAllowedToolName(exeName);
+        verifiedPath = string.Empty;
+
+        if (exeName.Equals("ffmpeg.exe", StringComparison.OrdinalIgnoreCase) ||
+            exeName.Equals("ffprobe.exe", StringComparison.OrdinalIgnoreCase))
+        {
+            if (TryResolveVerifiedFfmpegPair(out var ffmpegPath, out var ffprobePath, out _))
+            {
+                verifiedPath = exeName.Equals("ffmpeg.exe", StringComparison.OrdinalIgnoreCase)
+                    ? ffmpegPath
+                    : ffprobePath;
+                return true;
+            }
+            return false;
+        }
+
+        foreach (var dir in EnumerateCandidateToolDirectories())
+        {
+            var candidate = Path.Combine(dir, exeName);
+            if (HasRecordedIntegrity(candidate))
+            {
+                verifiedPath = candidate;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Resolves co-located <c>ffmpeg.exe</c> and <c>ffprobe.exe</c> ONLY when BOTH files exist
+    /// in the same directory and pass recorded SHA-256 integrity verification.
+    /// </summary>
+    public bool TryResolveVerifiedFfmpegPair(
+        out string ffmpegPath,
+        out string ffprobePath,
+        out string ffmpegDirectory)
+    {
+        var pairDir = ResolveFfmpegPairDirectory();
+        if (!string.IsNullOrWhiteSpace(pairDir))
+        {
+            ffmpegDirectory = pairDir;
+            ffmpegPath = Path.Combine(pairDir, "ffmpeg.exe");
+            ffprobePath = Path.Combine(pairDir, "ffprobe.exe");
+            return true;
+        }
+
+        ffmpegDirectory = string.Empty;
+        ffmpegPath = string.Empty;
+        ffprobePath = string.Empty;
+        return false;
+    }
+
+    /// <summary>
+    /// Execution-safe resolver that returns ONLY a verified executable path, or <see cref="string.Empty"/>
+    /// when no verified binary exists (never returning an unverified file path on disk).
+    /// </summary>
+    public string ResolveToolPath(string exeName) =>
+        TryResolveVerifiedTool(exeName, out var verifiedPath) ? verifiedPath : string.Empty;
+
+    private static void ValidateAllowedToolName(string exeName)
     {
         if (!exeName.Equals("yt-dlp.exe", StringComparison.OrdinalIgnoreCase) &&
             !exeName.Equals("ffmpeg.exe", StringComparison.OrdinalIgnoreCase) &&
@@ -83,43 +184,36 @@ public sealed class DependencyManager : IDependencyManager
         {
             throw new ArgumentException("Unexpected dependency name.", nameof(exeName));
         }
+    }
 
-        if (exeName.Equals("ffmpeg.exe", StringComparison.OrdinalIgnoreCase) ||
-            exeName.Equals("ffprobe.exe", StringComparison.OrdinalIgnoreCase))
-        {
-            var pairDir = ResolveFfmpegPairDirectory();
-            return pairDir is not null
-                ? Path.Combine(pairDir, exeName)
-                : Path.Combine(_paths.ManagedToolsDirectory, exeName);
-        }
-
-        var candidates = new List<string>();
+    private IEnumerable<string> EnumerateCandidateToolDirectories()
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var custom = _settings.Current.CustomDependenciesDirectory;
-        if (!string.IsNullOrWhiteSpace(custom) && Path.IsPathFullyQualified(custom))
-            candidates.Add(Path.Combine(custom, exeName));
-
-        candidates.Add(Path.Combine(_paths.ManagedToolsDirectory, exeName));
-        candidates.Add(Path.Combine(_paths.BundledToolsDirectory, exeName));
-
-        foreach (var path in candidates)
+        if (!string.IsNullOrWhiteSpace(custom) && Path.IsPathFullyQualified(custom) && seen.Add(custom))
         {
-            if (HasRecordedIntegrity(path))
-                return path;
+            ReconcileInterruptedTransactions(custom);
+            yield return custom;
         }
 
-        return Path.Combine(_paths.ManagedToolsDirectory, exeName);
+        if (seen.Add(_paths.ManagedToolsDirectory))
+        {
+            ReconcileInterruptedTransactions(_paths.ManagedToolsDirectory);
+            yield return _paths.ManagedToolsDirectory;
+        }
+
+        if (seen.Add(_paths.BundledToolsDirectory))
+        {
+            ReconcileInterruptedTransactions(_paths.BundledToolsDirectory);
+            yield return _paths.BundledToolsDirectory;
+        }
     }
 
     public async Task<DependencyStatus> GetStatusAsync(CancellationToken cancellationToken = default)
     {
-        var ytDlpPath = ResolveToolPath("yt-dlp.exe");
-        var ffmpegPath = ResolveToolPath("ffmpeg.exe");
-        var ffprobePath = ResolveToolPath("ffprobe.exe");
-        var galleryDlPath = ResolveToolPath("gallery-dl.exe");
-
-        var ytIntegrity = HasRecordedIntegrity(ytDlpPath);
-        var ffIntegrity = HasRecordedIntegrity(ffmpegPath) && HasRecordedIntegrity(ffprobePath);
-        var gdlIntegrity = HasRecordedIntegrity(galleryDlPath);
+        var ytIntegrity = TryResolveVerifiedTool("yt-dlp.exe", out var ytDlpPath);
+        var ffIntegrity = TryResolveVerifiedFfmpegPair(out var ffmpegPath, out var ffprobePath, out _);
+        var gdlIntegrity = TryResolveVerifiedTool("gallery-dl.exe", out var galleryDlPath);
 
         var ytVersionTask = ytIntegrity ? QueryYtDlpVersionAsync(ytDlpPath, cancellationToken) : Task.FromResult<string?>(null);
         var ffVersionTask = ffIntegrity ? QueryFfmpegVersionAsync(ffmpegPath, cancellationToken) : Task.FromResult<string?>(null);
@@ -129,17 +223,17 @@ public sealed class DependencyManager : IDependencyManager
         await Task.WhenAll(ytVersionTask, ffVersionTask, fpVersionTask, gdlVersionTask).ConfigureAwait(false);
 
         return new DependencyStatus(
-            YtDlpPath: ytDlpPath,
+            YtDlpPath: ytIntegrity ? ytDlpPath : string.Empty,
             YtDlpVersion: ytVersionTask.Result,
-            FfmpegPath: ffmpegPath,
+            FfmpegPath: ffIntegrity ? ffmpegPath : string.Empty,
             FfmpegVersion: ffVersionTask.Result,
-            FfprobePath: ffprobePath,
+            FfprobePath: ffIntegrity ? ffprobePath : string.Empty,
             FfprobeVersion: fpVersionTask.Result,
             IsYtDlpReady: ytIntegrity && !string.IsNullOrWhiteSpace(ytVersionTask.Result),
             IsFfmpegReady: ffIntegrity &&
                            !string.IsNullOrWhiteSpace(ffVersionTask.Result) &&
                            !string.IsNullOrWhiteSpace(fpVersionTask.Result),
-            GalleryDlPath: galleryDlPath,
+            GalleryDlPath: gdlIntegrity ? galleryDlPath : string.Empty,
             GalleryDlVersion: gdlVersionTask.Result,
             IsGalleryDlReady: gdlIntegrity && !string.IsNullOrWhiteSpace(gdlVersionTask.Result));
     }
@@ -198,8 +292,7 @@ public sealed class DependencyManager : IDependencyManager
         await _updateLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var existingPath = ResolveToolPath("yt-dlp.exe");
-            if (!forceUpdate && HasRecordedIntegrity(existingPath))
+            if (!forceUpdate && TryResolveVerifiedTool("yt-dlp.exe", out _))
             {
                 return true;
             }
@@ -276,9 +369,7 @@ public sealed class DependencyManager : IDependencyManager
         await _updateLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var existingFfmpeg = ResolveToolPath("ffmpeg.exe");
-            var existingFfprobe = ResolveToolPath("ffprobe.exe");
-            if (!forceUpdate && HasRecordedIntegrity(existingFfmpeg) && HasRecordedIntegrity(existingFfprobe))
+            if (!forceUpdate && TryResolveVerifiedFfmpegPair(out _, out _, out _))
             {
                 return true;
             }
@@ -325,24 +416,33 @@ public sealed class DependencyManager : IDependencyManager
 
                 progress?.Report((84, "Extracting ffmpeg.exe and ffprobe.exe..."));
                 using var archive = ZipFile.OpenRead(tempZip);
-                foreach (var binary in new[] { "ffmpeg.exe", "ffprobe.exe" })
+                var stagedTempFiles = new List<string>(2);
+                var stagedInstallItems = new List<(string TempBinaryPath, string FinalBinaryPath, string VerifiedSha256Hex)>(2);
+                try
                 {
-                    var matches = archive.Entries
-                        .Where(e => e.Name.Equals(binary, StringComparison.OrdinalIgnoreCase) &&
-                                    e.FullName.Contains("/bin/", StringComparison.OrdinalIgnoreCase))
-                        .ToList();
-
-                    if (matches.Count != 1 || matches[0].Length <= 0 || matches[0].Length > MaxExtractedBinaryBytes)
-                        throw new InvalidOperationException($"Missing, ambiguous or oversized archive entry: {binary}");
-
-                    var destTmp = Path.Combine(targetDir, $"{binary}.{Guid.NewGuid():N}.tmp");
-                    try
+                    foreach (var binary in new[] { "ffmpeg.exe", "ffprobe.exe" })
                     {
+                        var matches = archive.Entries
+                            .Where(e => e.Name.Equals(binary, StringComparison.OrdinalIgnoreCase) &&
+                                        e.FullName.Contains("/bin/", StringComparison.OrdinalIgnoreCase))
+                            .ToList();
+
+                        if (matches.Count != 1 || matches[0].Length <= 0 || matches[0].Length > MaxExtractedBinaryBytes)
+                            throw new InvalidOperationException($"Missing, ambiguous or oversized archive entry: {binary}");
+
+                        var destTmp = Path.Combine(targetDir, $"{binary}.{Guid.NewGuid():N}.tmp");
+                        stagedTempFiles.Add(destTmp);
                         ExtractEntryWithLimit(matches[0], destTmp, MaxExtractedBinaryBytes);
                         var binHash = ComputeSha256Hex(destTmp);
-                        InstallVerifiedBinary(destTmp, Path.Combine(targetDir, binary), binHash);
+                        stagedInstallItems.Add((destTmp, Path.Combine(targetDir, binary), binHash));
                     }
-                    finally
+
+                    progress?.Report((94, "Installing verified FFmpeg & FFprobe..."));
+                    InstallVerifiedBinarySet(stagedInstallItems);
+                }
+                finally
+                {
+                    foreach (var destTmp in stagedTempFiles)
                     {
                         if (File.Exists(destTmp))
                         {
@@ -382,8 +482,7 @@ public sealed class DependencyManager : IDependencyManager
         await _updateLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var existingPath = ResolveToolPath("gallery-dl.exe");
-            if (!forceUpdate && HasRecordedIntegrity(existingPath))
+            if (!forceUpdate && TryResolveVerifiedTool("gallery-dl.exe", out _))
             {
                 return true;
             }
@@ -524,15 +623,7 @@ public sealed class DependencyManager : IDependencyManager
 
     private string? ResolveFfmpegPairDirectory()
     {
-        var dirs = new List<string>();
-        var custom = _settings.Current.CustomDependenciesDirectory;
-        if (!string.IsNullOrWhiteSpace(custom) && Path.IsPathFullyQualified(custom))
-            dirs.Add(custom);
-
-        dirs.Add(_paths.ManagedToolsDirectory);
-        dirs.Add(_paths.BundledToolsDirectory);
-
-        foreach (var dir in dirs)
+        foreach (var dir in EnumerateCandidateToolDirectories())
         {
             if (HasRecordedIntegrity(Path.Combine(dir, "ffmpeg.exe")) &&
                 HasRecordedIntegrity(Path.Combine(dir, "ffprobe.exe")))
@@ -633,28 +724,383 @@ public sealed class DependencyManager : IDependencyManager
         return false;
     }
 
-    public static void InstallVerifiedBinary(string tempBinaryPath, string finalBinaryPath, string verifiedSha256Hex)
+    public static void InstallVerifiedBinary(string tempBinaryPath, string finalBinaryPath, string verifiedSha256Hex) =>
+        InstallVerifiedBinarySet([(tempBinaryPath, finalBinaryPath, verifiedSha256Hex)]);
+
+    /// <summary>
+    /// Atomically installs one or more verified binaries and their <c>.sha256</c> manifests as a
+    /// single reversible transaction. If any file in the set is locked or fails during replacement,
+    /// all previously active binaries and manifests are rolled back intact.
+    /// </summary>
+    public static void InstallVerifiedBinarySet(
+        IReadOnlyList<(string TempBinaryPath, string FinalBinaryPath, string VerifiedSha256Hex)> items) =>
+        InstallVerifiedBinarySetInternal(items, onPhaseHook: null);
+
+    internal static void InstallVerifiedBinarySetInternal(
+        IReadOnlyList<(string TempBinaryPath, string FinalBinaryPath, string VerifiedSha256Hex)> items,
+        Action<string>? onPhaseHook)
     {
-        if (!Sha256HexRegex.IsMatch(verifiedSha256Hex))
-            throw new InvalidOperationException($"Invalid SHA-256 hash recorded for {Path.GetFileName(finalBinaryPath)}.");
+        if (items is null || items.Count == 0)
+            throw new ArgumentException("At least one binary must be supplied.", nameof(items));
 
-        var sidecarPath = finalBinaryPath + ".sha256";
-        var sidecarTmp = $"{finalBinaryPath}.sha256.{Guid.NewGuid():N}.tmp";
+        var normalized = new List<(string TempBinaryPath, string FinalBinaryPath, string FinalSidecarPath, string NormalizedHash, string FileName)>(items.Count);
+        string? targetDir = null;
+        var seenFinalPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        File.WriteAllText(sidecarTmp, verifiedSha256Hex.ToLowerInvariant() + Environment.NewLine, Encoding.UTF8);
+        foreach (var (tempBinaryPath, finalBinaryPath, verifiedSha256Hex) in items)
+        {
+            if (string.IsNullOrWhiteSpace(tempBinaryPath) || !File.Exists(tempBinaryPath))
+                throw new FileNotFoundException("Staged binary not found.", tempBinaryPath);
+            if (string.IsNullOrWhiteSpace(finalBinaryPath))
+                throw new ArgumentException("Final binary path is required.", nameof(items));
+            if (string.IsNullOrWhiteSpace(verifiedSha256Hex) || !Sha256HexRegex.IsMatch(verifiedSha256Hex))
+                throw new InvalidOperationException($"Invalid SHA-256 hash recorded for {Path.GetFileName(finalBinaryPath)}.");
+
+            var fullTemp = Path.GetFullPath(tempBinaryPath);
+            var fullFinal = Path.GetFullPath(finalBinaryPath);
+            var dir = Path.GetDirectoryName(fullFinal)
+                ?? throw new InvalidOperationException("Target binary directory could not be resolved.");
+
+            if (targetDir is null)
+                targetDir = dir;
+            else if (!string.Equals(targetDir, dir, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("All binaries in a transaction must target the same directory.");
+
+            if (!seenFinalPaths.Add(fullFinal))
+                throw new InvalidOperationException($"Duplicate target binary in transaction: {Path.GetFileName(fullFinal)}.");
+
+            var expectedHash = verifiedSha256Hex.ToLowerInvariant();
+            var actualHash = ComputeSha256Hex(fullTemp);
+            if (!CryptographicOperations.FixedTimeEquals(
+                    Encoding.ASCII.GetBytes(actualHash),
+                    Encoding.ASCII.GetBytes(expectedHash)))
+            {
+                throw new InvalidOperationException($"Staged binary checksum mismatch for {Path.GetFileName(fullFinal)}.");
+            }
+
+            normalized.Add((fullTemp, fullFinal, fullFinal + ".sha256", expectedHash, Path.GetFileName(fullFinal)));
+        }
+
+        Directory.CreateDirectory(targetDir!);
+        ReconcileInterruptedTransactions(targetDir!);
+
+        var txDir = Path.Combine(targetDir!, $"{TransactionDirPrefix}{Guid.NewGuid():N}");
+        var backupDir = Path.Combine(txDir, "backup");
+        var evictedDir = Path.Combine(txDir, "evicted");
+        var stageDir = Path.Combine(txDir, "stage");
+        var journalPath = Path.Combine(txDir, TransactionJournalFileName);
+
+        ActiveTransactionDirectories[txDir] = 0;
+
+        var evictedMappings = new List<(string ActivePath, string EvictedPath)>();
+        var placedBinaries = new List<(string FinalBinaryPath, string SourceTempPath)>();
+        var placedSidecars = new List<string>();
+        var committed = false;
+
         try
         {
-            File.Move(tempBinaryPath, finalBinaryPath, overwrite: true);
-            File.Move(sidecarTmp, sidecarPath, overwrite: true);
-            IntegrityCache.TryRemove(Path.GetFullPath(finalBinaryPath), out _);
+            Directory.CreateDirectory(backupDir);
+            Directory.CreateDirectory(evictedDir);
+            Directory.CreateDirectory(stageDir);
+
+            var journal = new DependencyTransactionJournal { State = "preparing" };
+            var stagedSidecars = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+            for (var i = 0; i < normalized.Count; i++)
+            {
+                var item = normalized[i];
+                var prefix = $"{i:D2}_{item.FileName}";
+                var backupBin = Path.Combine(backupDir, prefix);
+                var backupSidecar = Path.Combine(backupDir, prefix + ".sha256");
+                var evictedBin = Path.Combine(evictedDir, prefix);
+                var evictedSidecar = Path.Combine(evictedDir, prefix + ".sha256");
+                var stagedSidecar = Path.Combine(stageDir, prefix + ".sha256");
+
+                File.WriteAllText(stagedSidecar, item.NormalizedHash + Environment.NewLine, Encoding.UTF8);
+                stagedSidecars[item.FinalBinaryPath] = stagedSidecar;
+
+                var hadExistingBin = File.Exists(item.FinalBinaryPath);
+                var hadExistingSidecar = File.Exists(item.FinalSidecarPath);
+
+                if (hadExistingBin)
+                    File.Copy(item.FinalBinaryPath, backupBin, overwrite: true);
+                if (hadExistingSidecar)
+                    File.Copy(item.FinalSidecarPath, backupSidecar, overwrite: true);
+
+                journal.Entries.Add(new DependencyTransactionEntry
+                {
+                    FileName = item.FileName,
+                    FinalBinaryPath = item.FinalBinaryPath,
+                    FinalSidecarPath = item.FinalSidecarPath,
+                    BackupBinaryPath = backupBin,
+                    BackupSidecarPath = backupSidecar,
+                    EvictedBinaryPath = evictedBin,
+                    EvictedSidecarPath = evictedSidecar,
+                    HadExistingBinary = hadExistingBin,
+                    HadExistingSidecar = hadExistingSidecar,
+                    ExpectedNewSha256 = item.NormalizedHash
+                });
+            }
+
+            WriteTransactionJournal(journalPath, journal);
+            journal.State = "committing";
+            WriteTransactionJournal(journalPath, journal);
+            onPhaseHook?.Invoke("after_journal_committing");
+
+            // Phase 1: Evict ALL existing active sidecars and binaries before moving any new files in.
+            // Any lock on either a binary or its .sha256 manifest fails here cleanly and rolls back
+            // everything already moved out without leaving mixed binaries/manifests.
+            foreach (var entry in journal.Entries)
+            {
+                if (File.Exists(entry.FinalSidecarPath))
+                {
+                    File.Move(entry.FinalSidecarPath, entry.EvictedSidecarPath, overwrite: true);
+                    evictedMappings.Add((entry.FinalSidecarPath, entry.EvictedSidecarPath));
+                }
+
+                if (File.Exists(entry.FinalBinaryPath))
+                {
+                    File.Move(entry.FinalBinaryPath, entry.EvictedBinaryPath, overwrite: true);
+                    evictedMappings.Add((entry.FinalBinaryPath, entry.EvictedBinaryPath));
+                }
+            }
+
+            onPhaseHook?.Invoke("after_evict");
+
+            // Phase 2: Move all new binaries and their matching manifests into place.
+            for (var i = 0; i < normalized.Count; i++)
+            {
+                var item = normalized[i];
+                File.Move(item.TempBinaryPath, item.FinalBinaryPath, overwrite: true);
+                placedBinaries.Add((item.FinalBinaryPath, item.TempBinaryPath));
+                onPhaseHook?.Invoke($"after_place_binary:{item.FileName}");
+
+                File.Move(stagedSidecars[item.FinalBinaryPath], item.FinalSidecarPath, overwrite: true);
+                placedSidecars.Add(item.FinalSidecarPath);
+                IntegrityCache.TryRemove(item.FinalBinaryPath, out _);
+                onPhaseHook?.Invoke($"after_place_sidecar:{item.FileName}");
+            }
+
+            // Phase 3: Confirm every installed binary passes recorded integrity verification.
+            foreach (var item in normalized)
+            {
+                IntegrityCache.TryRemove(item.FinalBinaryPath, out _);
+                if (!HasRecordedIntegrity(item.FinalBinaryPath))
+                    throw new InvalidOperationException($"Post-install integrity verification failed for {item.FileName}.");
+            }
+
+            journal.State = "committed";
+            WriteTransactionJournal(journalPath, journal);
+            committed = true;
+        }
+        catch
+        {
+            // Reverse every placed file first so active paths are free for restoration.
+            for (var i = placedSidecars.Count - 1; i >= 0; i--)
+            {
+                var sidecar = placedSidecars[i];
+                try
+                {
+                    if (File.Exists(sidecar))
+                        File.Delete(sidecar);
+                }
+                catch { }
+            }
+
+            for (var i = placedBinaries.Count - 1; i >= 0; i--)
+            {
+                var (finalBin, origTemp) = placedBinaries[i];
+                try
+                {
+                    if (File.Exists(finalBin))
+                    {
+                        if (!File.Exists(origTemp))
+                            File.Move(finalBin, origTemp, overwrite: true);
+                        else
+                            File.Delete(finalBin);
+                    }
+                }
+                catch { }
+            }
+
+            // Restore every evicted active file back to its exact original location.
+            for (var i = evictedMappings.Count - 1; i >= 0; i--)
+            {
+                var (activePath, evictedPath) = evictedMappings[i];
+                try
+                {
+                    if (File.Exists(evictedPath))
+                        File.Move(evictedPath, activePath, overwrite: true);
+                }
+                catch { }
+            }
+
+            foreach (var item in normalized)
+                IntegrityCache.TryRemove(item.FinalBinaryPath, out _);
+
+            throw;
         }
         finally
         {
-            if (File.Exists(sidecarTmp))
+            ActiveTransactionDirectories.TryRemove(txDir, out _);
+            // Delete transaction directory on commit OR clean rollback (if rollback restored active state).
+            // Leave it only if an active file still needs crash recovery on next startup.
+            if (committed || evictedMappings.All(m => !File.Exists(m.EvictedPath)))
             {
-                try { File.Delete(sidecarTmp); } catch { }
+                TryDeleteDirectoryQuietly(txDir);
             }
         }
+    }
+
+    /// <summary>
+    /// Recovers any interrupted dependency install transactions left in <paramref name="toolsDirectory"/>
+    /// after an unexpected process termination, restoring a complete verified version.
+    /// </summary>
+    public static void ReconcileInterruptedTransactions(string? toolsDirectory)
+    {
+        if (string.IsNullOrWhiteSpace(toolsDirectory) || !Directory.Exists(toolsDirectory))
+            return;
+
+        string[] txDirs;
+        try
+        {
+            txDirs = Directory.GetDirectories(toolsDirectory, $"{TransactionDirPrefix}*");
+        }
+        catch
+        {
+            return;
+        }
+
+        foreach (var txDir in txDirs)
+        {
+            if (ActiveTransactionDirectories.ContainsKey(txDir))
+                continue;
+
+            try
+            {
+                var journalPath = Path.Combine(txDir, TransactionJournalFileName);
+                if (!File.Exists(journalPath))
+                {
+                    TryDeleteDirectoryQuietly(txDir);
+                    continue;
+                }
+
+                var journal = JsonSerializer.Deserialize<DependencyTransactionJournal>(
+                    File.ReadAllText(journalPath, Encoding.UTF8));
+                if (journal is null ||
+                    string.Equals(journal.State, "preparing", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(journal.State, "committed", StringComparison.OrdinalIgnoreCase))
+                {
+                    TryDeleteDirectoryQuietly(txDir);
+                    continue;
+                }
+
+                if (string.Equals(journal.State, "committing", StringComparison.OrdinalIgnoreCase))
+                {
+                    // If all new binaries and manifests are already completely in place and match expected hashes,
+                    // the transaction effectively completed before the crash.
+                    var allNewVerified = journal.Entries.Count > 0 && journal.Entries.All(e =>
+                        !string.IsNullOrWhiteSpace(e.FinalBinaryPath) &&
+                        HasRecordedIntegrityWithExpectedHash(e.FinalBinaryPath, e.ExpectedNewSha256));
+
+                    if (allNewVerified)
+                    {
+                        TryDeleteDirectoryQuietly(txDir);
+                        continue;
+                    }
+
+                    // Otherwise roll back every entry in the transaction to its recorded prior state.
+                    var restoredAll = true;
+                    foreach (var entry in journal.Entries)
+                    {
+                        if (!RestoreTransactionFile(entry.FinalBinaryPath, entry.EvictedBinaryPath, entry.BackupBinaryPath, entry.HadExistingBinary))
+                            restoredAll = false;
+                        if (!RestoreTransactionFile(entry.FinalSidecarPath, entry.EvictedSidecarPath, entry.BackupSidecarPath, entry.HadExistingSidecar))
+                            restoredAll = false;
+
+                        if (!string.IsNullOrWhiteSpace(entry.FinalBinaryPath))
+                            IntegrityCache.TryRemove(Path.GetFullPath(entry.FinalBinaryPath), out _);
+                    }
+
+                    if (restoredAll)
+                        TryDeleteDirectoryQuietly(txDir);
+                }
+            }
+            catch
+            {
+                // Best-effort recovery; retry on next startup/check
+            }
+        }
+    }
+
+    private static bool HasRecordedIntegrityWithExpectedHash(string binaryPath, string expectedSha256)
+    {
+        if (string.IsNullOrWhiteSpace(expectedSha256) || !HasRecordedIntegrity(binaryPath))
+            return false;
+
+        try
+        {
+            var recorded = File.ReadAllText(binaryPath + ".sha256", Encoding.UTF8).Trim().ToLowerInvariant();
+            return CryptographicOperations.FixedTimeEquals(
+                Encoding.ASCII.GetBytes(recorded),
+                Encoding.ASCII.GetBytes(expectedSha256.ToLowerInvariant()));
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static bool RestoreTransactionFile(string activePath, string evictedPath, string backupPath, bool hadExisting)
+    {
+        if (string.IsNullOrWhiteSpace(activePath))
+            return true;
+
+        try
+        {
+            if (hadExisting)
+            {
+                if (!string.IsNullOrWhiteSpace(evictedPath) && File.Exists(evictedPath))
+                {
+                    File.Move(evictedPath, activePath, overwrite: true);
+                    return true;
+                }
+
+                if (!string.IsNullOrWhiteSpace(backupPath) && File.Exists(backupPath))
+                {
+                    File.Copy(backupPath, activePath, overwrite: true);
+                    return true;
+                }
+
+                return false;
+            }
+
+            if (File.Exists(activePath))
+                File.Delete(activePath);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static void WriteTransactionJournal(string journalPath, DependencyTransactionJournal journal)
+    {
+        var tmp = journalPath + ".tmp";
+        var json = JsonSerializer.Serialize(journal);
+        File.WriteAllText(tmp, json, Encoding.UTF8);
+        File.Move(tmp, journalPath, overwrite: true);
+    }
+
+    private static void TryDeleteDirectoryQuietly(string dir)
+    {
+        try
+        {
+            if (Directory.Exists(dir))
+                Directory.Delete(dir, recursive: true);
+        }
+        catch { }
     }
 
     public static void ValidateReleaseAssetUrl(string? url, string expectedRepo)

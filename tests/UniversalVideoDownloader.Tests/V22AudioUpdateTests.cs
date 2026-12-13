@@ -41,16 +41,6 @@ public sealed class V22AudioUpdateTests : IDisposable
         }
     }
 
-    private static string? TryFindLocalFfmpeg()
-    {
-        var candidate = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "down2u",
-            "bin",
-            "ffmpeg.exe");
-        return File.Exists(candidate) ? candidate : null;
-    }
-
     // ==================== PILLAR 1: RSS PODCASTS, SECURITY & SQLITE ====================
 
     [Fact]
@@ -593,12 +583,11 @@ public sealed class V22AudioUpdateTests : IDisposable
         Assert.Equal(1, lrc.Split("First line of the song", StringSplitOptions.None).Length - 1);
     }
 
-    [Fact]
+    [RequiresFfmpegFact]
+    [Trait("Category", "MediaTools")]
     public async Task AudioMetadataService_RoundTripsTagsAndNormalizedCoverArtAcrossRealFormats()
     {
-        var ffmpegPath = TryFindLocalFfmpeg();
-        if (ffmpegPath is null)
-            return; // Gracefully skip when local FFmpeg binary is not installed on CI machine
+        var (ffmpegPath, _) = VerifiedMediaToolsHelper.ProvisionVerifiedPairInto(_paths);
 
         using var runner = new ProcessRunner();
         var metadataService = new AudioMetadataService(_logger);
@@ -720,21 +709,16 @@ public sealed class V22AudioUpdateTests : IDisposable
         Assert.True(secondHalfAvg < 0.2f, $"Expected quiet second half < 0.20, got {secondHalfAvg}");
     }
 
-    [Fact]
+    [RequiresFfmpegFact]
+    [Trait("Category", "MediaTools")]
     public async Task AudioWaveformService_GenerateWaveformAsync_ExtractsCachesAndHonorsCancellation()
     {
-        var ffmpegPath = TryFindLocalFfmpeg();
-        if (ffmpegPath is null)
-            return;
+        var (ffmpegPath, _) = VerifiedMediaToolsHelper.ProvisionVerifiedPairInto(_paths);
 
-        // Point AppPaths to local %LOCALAPPDATA%\down2u so DependencyManager resolves verified ffmpeg.exe
-        var localAppPaths = new AppPaths(Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "down2u"));
         var settingsService = new SettingsService(_paths);
         using var runner = new ProcessRunner();
         using var http = new HttpClient();
-        var deps = new DependencyManager(localAppPaths, settingsService, runner, http, _logger);
+        var deps = new DependencyManager(_paths, settingsService, runner, http, _logger);
         var waveformService = new AudioWaveformService(deps, runner, _logger);
 
         // Generate 2-second WAV: 1s loud 440Hz sine + 1s silence

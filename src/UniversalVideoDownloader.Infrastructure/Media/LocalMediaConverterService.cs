@@ -1,6 +1,8 @@
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using Microsoft.Win32.SafeHandles;
 using UniversalVideoDownloader.Core.Enums;
 using UniversalVideoDownloader.Core.Interfaces;
 using UniversalVideoDownloader.Core.Models;
@@ -142,8 +144,7 @@ public sealed class LocalMediaConverterService : ILocalMediaConverterService
         var fullPath = Path.GetFullPath(filePath);
         var fileInfo = new FileInfo(fullPath);
 
-        var ffprobePath = _dependencies.ResolveToolPath("ffprobe.exe");
-        if (!File.Exists(ffprobePath))
+        if (!_dependencies.TryResolveVerifiedFfmpegPair(out _, out var ffprobePath, out _))
         {
             return new LocalMediaProbeResult(
                 fullPath, fileInfo.Name, fileInfo.Length, 0, null, null, string.Empty, string.Empty, true, true);
@@ -334,9 +335,7 @@ public sealed class LocalMediaConverterService : ILocalMediaConverterService
         var inputPath = Path.GetFullPath(request.InputFilePath);
         var inputSize = new FileInfo(inputPath).Length;
 
-        var ffmpegPath = _dependencies.ResolveToolPath("ffmpeg.exe");
-        var ffprobePath = _dependencies.ResolveToolPath("ffprobe.exe");
-        if (!File.Exists(ffmpegPath) || !File.Exists(ffprobePath))
+        if (!_dependencies.TryResolveVerifiedFfmpegPair(out var ffmpegPath, out var ffprobePath, out _))
         {
             return new LocalConversionResult(false, null, inputSize, 0, "Error_MissingFfmpeg", "Verified FFmpeg and FFprobe binaries were not found.");
         }
@@ -367,11 +366,23 @@ public sealed class LocalMediaConverterService : ILocalMediaConverterService
         }
 
         var durationSec = ResolveEffectiveDuration(request, probe);
+        var hasAudioStream = probe?.HasAudio ?? true;
+        var targetSizePlan = EvaluateTargetSizePlan(request, durationSec, hasAudioStream);
+        if (targetSizePlan.IsTargetSizePreset && durationSec > 0 && !targetSizePlan.IsFeasible)
+        {
+            var infeasibleDetails =
+                $"Estimated minimum output {ByteFormatter.FormatBytes(targetSizePlan.MinEstimatedBytes)} ({targetSizePlan.MinEstimatedBytes} bytes) " +
+                $"for {durationSec.ToString("0.#", CultureInfo.InvariantCulture)}s exceeds target limit " +
+                $"{ByteFormatter.FormatBytes(targetSizePlan.MaxAllowedBytes)} ({targetSizePlan.MaxAllowedBytes} bytes).";
+            _logger.Warn("LocalConverter", $"Target-size preset {request.Preset} infeasible before encode: {infeasibleDetails}");
+            return new LocalConversionResult(false, null, inputSize, 0, "Error_TargetSizeExceeded", infeasibleDetails);
+        }
 
         string targetDir;
         string outputExt;
         string outputPath;
         string tempOutputPath;
+        var protectedInputs = new ProtectedInputSet([inputPath]);
         try
         {
             targetDir = !string.IsNullOrWhiteSpace(request.OutputDirectory)
@@ -387,25 +398,17 @@ public sealed class LocalMediaConverterService : ILocalMediaConverterService
                 : string.Empty;
             var baseName = FilenameSanitizer.SanitizeSegment($"{rawBase}{suffix}{trimSuffix}", "converted", 140);
             bool skipped;
-            (outputPath, skipped) = FilenameSanitizer.ResolveUniqueFilePath(
+            (outputPath, skipped) = ResolveSafeOutputPath(
                 targetDir,
                 baseName,
                 outputExt,
-                request.DuplicatePolicy);
+                request.DuplicatePolicy,
+                protectedInputs,
+                fallbackBaseName: $"{rawBase}{suffix}_out");
 
             if (skipped)
             {
                 return new LocalConversionResult(false, outputPath, inputSize, 0, "Error_DuplicateFile", "Output file already exists.");
-            }
-
-            // Prevent overwriting the exact same file in-place while FFmpeg reads it
-            if (string.Equals(outputPath, inputPath, StringComparison.OrdinalIgnoreCase))
-            {
-                (outputPath, _) = FilenameSanitizer.ResolveUniqueFilePath(
-                    targetDir,
-                    $"{rawBase}{suffix}_out",
-                    outputExt,
-                    DuplicateFilePolicy.AutoRename);
             }
 
             // Check free disk space on destination volume before invoking FFmpeg
@@ -442,7 +445,7 @@ public sealed class LocalMediaConverterService : ILocalMediaConverterService
             ? await _hwDetector.DetectAsync(ffmpegPath, cancellationToken).ConfigureAwait(false)
             : null;
 
-        var args = BuildFfmpegArguments(request, probe, inputPath, tempOutputPath, hwCaps);
+        var args = BuildFfmpegArgumentsInternal(request, probe, inputPath, tempOutputPath, hwCaps, targetSizePlan.IsTargetSizePreset ? targetSizePlan : null, strictVbv: false);
         var stderr = new StringBuilder();
 
         // Use indeterminate (-1) until real out_time_us ticks arrive (especially for unknown duration or GIF palettegen)
@@ -463,9 +466,47 @@ public sealed class LocalMediaConverterService : ILocalMediaConverterService
                 _logger.Warn("LocalConverter", "Hardware encoder failed during local conversion; falling back to CPU libx264.");
                 CleanupPartialOutput(tempOutputPath);
                 stderr.Clear();
-                var cpuArgs = BuildFfmpegArguments(request, probe, inputPath, tempOutputPath, hwCaps: null);
+                var cpuArgs = BuildFfmpegArgumentsInternal(request, probe, inputPath, tempOutputPath, hwCaps: null, targetSizePlan.IsTargetSizePreset ? targetSizePlan : null, strictVbv: false);
                 exitCode = await RunFfmpegWithProgressAsync(ffmpegPath, cpuArgs, durationSec, progress, stderr, cancellationToken)
                     .ConfigureAwait(false);
+            }
+
+            // Target-size hard ceiling check + single bounded strict-VBV retry before promotion (BUG-011)
+            if (exitCode == 0 &&
+                targetSizePlan.IsTargetSizePreset &&
+                targetSizePlan.MaxAllowedBytes > 0 &&
+                File.Exists(tempOutputPath))
+            {
+                var achievedBytes = new FileInfo(tempOutputPath).Length;
+                if (achievedBytes > targetSizePlan.MaxAllowedBytes)
+                {
+                    var retryScale = Math.Clamp((targetSizePlan.MaxAllowedBytes * 0.90) / achievedBytes, 0.25, 0.88);
+                    var retryPlan = EvaluateTargetSizePlan(request, durationSec, hasAudioStream, budgetScale: retryScale);
+                    if (retryPlan.IsFeasible && (retryPlan.VideoKbps < targetSizePlan.VideoKbps || hwCaps is not null))
+                    {
+                        _logger.Warn(
+                            "LocalConverter",
+                            $"Target-size pass 1 exceeded limit ({achievedBytes} > {targetSizePlan.MaxAllowedBytes} bytes); retrying once with strict VBV ({retryPlan.VideoKbps}k video / {retryPlan.AudioKbps}k audio).");
+                        CleanupPartialOutput(tempOutputPath);
+                        stderr.Clear();
+                        var retryArgs = BuildFfmpegArgumentsInternal(request, probe, inputPath, tempOutputPath, hwCaps: null, retryPlan, strictVbv: true);
+                        exitCode = await RunFfmpegWithProgressAsync(ffmpegPath, retryArgs, durationSec, progress, stderr, cancellationToken)
+                            .ConfigureAwait(false);
+                        achievedBytes = exitCode == 0 && File.Exists(tempOutputPath)
+                            ? new FileInfo(tempOutputPath).Length
+                            : achievedBytes;
+                    }
+
+                    if (exitCode != 0 || achievedBytes <= 0 || achievedBytes > targetSizePlan.MaxAllowedBytes)
+                    {
+                        CleanupPartialOutput(tempOutputPath);
+                        var exceededDetails =
+                            $"Achieved {ByteFormatter.FormatBytes(achievedBytes)} ({achievedBytes} bytes), " +
+                            $"exceeding target limit {ByteFormatter.FormatBytes(targetSizePlan.MaxAllowedBytes)} ({targetSizePlan.MaxAllowedBytes} bytes).";
+                        _logger.Warn("LocalConverter", $"Target-size preset {request.Preset} exceeded hard ceiling after verification: {exceededDetails}");
+                        return new LocalConversionResult(false, null, inputSize, achievedBytes, "Error_TargetSizeExceeded", exceededDetails);
+                    }
+                }
             }
         }
         catch (OperationCanceledException)
@@ -484,7 +525,43 @@ public sealed class LocalMediaConverterService : ILocalMediaConverterService
             return new LocalConversionResult(false, null, inputSize, 0, resourceKey, classified.SanitizedTechnicalDetails);
         }
 
-        return FinalizeAtomicOutput(tempOutputPath, outputPath, targetDir, outputExt, inputPath, inputSize, request.DuplicatePolicy, request.Preset.ToString(), progress);
+        var finalResult = FinalizeAtomicOutput(tempOutputPath, outputPath, targetDir, outputExt, inputPath, inputSize, request.DuplicatePolicy, request.Preset.ToString(), protectedInputs, progress);
+
+        // Measure actual lossless-trim duration and flag keyframe-aligned variance so users know
+        // when stream copy kept material before the requested In point (BUG-020).
+        if (finalResult.Success &&
+            request.Preset == LocalConversionPreset.LosslessTrim &&
+            !string.IsNullOrWhiteSpace(finalResult.OutputFilePath) &&
+            File.Exists(finalResult.OutputFilePath))
+        {
+            var outProbe = await ProbeAsync(finalResult.OutputFilePath, cancellationToken).ConfigureAwait(false);
+            if (outProbe is { IsValid: true, DurationSeconds: > 0 })
+            {
+                var requestedDuration = request.HasTrimRange ? durationSec : (probe?.DurationSeconds ?? 0);
+                var delta = requestedDuration > 0 ? Math.Abs(outProbe.DurationSeconds - requestedDuration) : 0;
+                if (request.HasTrimRange && requestedDuration > 0 && delta > 0.25)
+                {
+                    var notice =
+                        $"Requested {requestedDuration.ToString("0.##", CultureInfo.InvariantCulture)}s; " +
+                        $"keyframe-aligned lossless output is {outProbe.DurationSeconds.ToString("0.##", CultureInfo.InvariantCulture)}s.";
+                    finalResult = finalResult with
+                    {
+                        WarningResourceKey = "Converter_LosslessTrimKeyframeNotice",
+                        TechnicalDetails = notice,
+                        MeasuredDurationSeconds = outProbe.DurationSeconds
+                    };
+                }
+                else
+                {
+                    finalResult = finalResult with
+                    {
+                        MeasuredDurationSeconds = outProbe.DurationSeconds
+                    };
+                }
+            }
+        }
+
+        return finalResult;
     }
 
     public async Task<LocalConversionResult> ConcatenateAsync(
@@ -503,9 +580,7 @@ public sealed class LocalMediaConverterService : ILocalMediaConverterService
         }
 
         var totalInputBytes = inputPaths.Sum(p => new FileInfo(p).Length);
-        var ffmpegPath = _dependencies.ResolveToolPath("ffmpeg.exe");
-        var ffprobePath = _dependencies.ResolveToolPath("ffprobe.exe");
-        if (!File.Exists(ffmpegPath) || !File.Exists(ffprobePath))
+        if (!_dependencies.TryResolveVerifiedFfmpegPair(out var ffmpegPath, out var ffprobePath, out _))
         {
             return new LocalConversionResult(false, null, totalInputBytes, 0, "Error_MissingFfmpeg", "Verified FFmpeg and FFprobe binaries were not found.");
         }
@@ -531,8 +606,10 @@ public sealed class LocalMediaConverterService : ILocalMediaConverterService
 
         var canStreamCopy = CanConcatenateLosslessly(probes);
         var totalDuration = probes.Sum(p => Math.Max(0, p.DurationSeconds));
+        var protectedInputs = new ProtectedInputSet(inputPaths);
 
         string targetDir;
+        string baseName;
         string outputExt;
         string outputPath;
         string tempOutputPath;
@@ -556,9 +633,16 @@ public sealed class LocalMediaConverterService : ILocalMediaConverterService
             }
 
             var rawBase = Path.GetFileNameWithoutExtension(inputPaths[0]);
-            var baseName = FilenameSanitizer.SanitizeSegment($"{rawBase}_joined", "joined", 140);
+            var maxRawLen = Math.Max(8, 140 - "_joined".Length);
+            var safeRawBase = FilenameSanitizer.SanitizeSegment(rawBase, "joined", maxRawLen);
+            baseName = FilenameSanitizer.SanitizeSegment($"{safeRawBase}_joined", "joined", 140);
             bool skipped;
-            (outputPath, skipped) = FilenameSanitizer.ResolveUniqueFilePath(targetDir, baseName, outputExt, request.DuplicatePolicy);
+            (outputPath, skipped) = ResolveSafeOutputPath(
+                targetDir,
+                baseName,
+                outputExt,
+                request.DuplicatePolicy,
+                protectedInputs);
             if (skipped)
             {
                 return new LocalConversionResult(false, outputPath, totalInputBytes, 0, "Error_DuplicateFile", "Output file already exists.");
@@ -600,15 +684,25 @@ public sealed class LocalMediaConverterService : ILocalMediaConverterService
                     CleanupPartialOutput(tempOutputPath);
                     stderr.Clear();
                     canStreamCopy = false;
-                    // Normalize target extension to mp4/m4a for re-encoded fallback
-                    if (anyVideo && !outputExt.Equals("mp4", StringComparison.OrdinalIgnoreCase))
+                    // Normalize target extension for re-encoded fallback and re-check ALL inputs + duplicate policy
+                    var fallbackExt = anyVideo
+                        ? "mp4"
+                        : (inputPaths.All(p => p.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase)) ? "mp3" : "m4a");
+                    if (!outputExt.Equals(fallbackExt, StringComparison.OrdinalIgnoreCase))
                     {
-                        outputExt = "mp4";
-                        (outputPath, _) = FilenameSanitizer.ResolveUniqueFilePath(
+                        outputExt = fallbackExt;
+                        bool fallbackSkipped;
+                        (outputPath, fallbackSkipped) = ResolveSafeOutputPath(
                             targetDir,
-                            Path.GetFileNameWithoutExtension(outputPath),
+                            baseName,
                             outputExt,
-                            request.DuplicatePolicy);
+                            request.DuplicatePolicy,
+                            protectedInputs);
+                        if (fallbackSkipped)
+                        {
+                            return new LocalConversionResult(false, outputPath, totalInputBytes, 0, "Error_DuplicateFile", "Output file already exists.");
+                        }
+
                         tempOutputPath = Path.Combine(targetDir, $".d2u_tmp_{Guid.NewGuid():N}.{outputExt}");
                     }
                 }
@@ -655,7 +749,7 @@ public sealed class LocalMediaConverterService : ILocalMediaConverterService
             return new LocalConversionResult(false, null, totalInputBytes, 0, resourceKey, classified.SanitizedTechnicalDetails);
         }
 
-        return FinalizeAtomicOutput(tempOutputPath, outputPath, targetDir, outputExt, inputPaths[0], totalInputBytes, request.DuplicatePolicy, "ConcatenateClips", progress);
+        return FinalizeAtomicOutput(tempOutputPath, outputPath, targetDir, outputExt, inputPaths[0], totalInputBytes, request.DuplicatePolicy, "ConcatenateClips", protectedInputs, progress);
     }
 
     public async Task<LocalConversionResult> CaptureFrameAsync(
@@ -673,10 +767,9 @@ public sealed class LocalMediaConverterService : ILocalMediaConverterService
 
         var inputPath = Path.GetFullPath(inputFilePath);
         var inputSize = new FileInfo(inputPath).Length;
-        var ffmpegPath = _dependencies.ResolveToolPath("ffmpeg.exe");
-        if (!File.Exists(ffmpegPath))
+        if (!_dependencies.TryResolveVerifiedFfmpegPair(out var ffmpegPath, out _, out _))
         {
-            return new LocalConversionResult(false, null, inputSize, 0, "Error_MissingFfmpeg", "Verified FFmpeg binary was not found.");
+            return new LocalConversionResult(false, null, inputSize, 0, "Error_MissingFfmpeg", "Verified FFmpeg and FFprobe binaries were not found.");
         }
 
         var probe = await ProbeAsync(inputPath, cancellationToken).ConfigureAwait(false);
@@ -697,10 +790,11 @@ public sealed class LocalMediaConverterService : ILocalMediaConverterService
             : Path.GetDirectoryName(inputPath)!;
         Directory.CreateDirectory(targetDir);
 
+        var protectedInputs = new ProtectedInputSet([inputPath]);
         var rawBase = Path.GetFileNameWithoutExtension(inputPath);
         var tsTag = ByteFormatter.FormatClipFilenameTag(safeTimestamp, null).Replace("-end", string.Empty, StringComparison.Ordinal);
         var baseName = FilenameSanitizer.SanitizeSegment($"{rawBase}_frame_{tsTag}", "frame", 140);
-        var (outputPath, skipped) = FilenameSanitizer.ResolveUniqueFilePath(targetDir, baseName, ext, duplicatePolicy);
+        var (outputPath, skipped) = ResolveSafeOutputPath(targetDir, baseName, ext, duplicatePolicy, protectedInputs);
         if (skipped)
         {
             return new LocalConversionResult(false, outputPath, inputSize, 0, "Error_DuplicateFile", "Output frame file already exists.");
@@ -721,7 +815,7 @@ public sealed class LocalMediaConverterService : ILocalMediaConverterService
                 return new LocalConversionResult(false, null, inputSize, 0, "Error_ConversionFailure", classified.SanitizedTechnicalDetails);
             }
 
-            return FinalizeAtomicOutput(tempOutputPath, outputPath, targetDir, ext, inputPath, inputSize, duplicatePolicy, $"CaptureFrame({ext})", progress: null);
+            return FinalizeAtomicOutput(tempOutputPath, outputPath, targetDir, ext, inputPath, inputSize, duplicatePolicy, $"CaptureFrame({ext})", protectedInputs, progress: null);
         }
         catch (OperationCanceledException)
         {
@@ -768,10 +862,9 @@ public sealed class LocalMediaConverterService : ILocalMediaConverterService
         }
 
         var inputPath = Path.GetFullPath(request.InputFilePath);
-        var ffmpegPath = _dependencies.ResolveToolPath("ffmpeg.exe");
-        if (!File.Exists(ffmpegPath))
+        if (!_dependencies.TryResolveVerifiedFfmpegPair(out var ffmpegPath, out _, out _))
         {
-            return new BatchFrameExtractionResult(false, null, [], 0, false, "Error_MissingFfmpeg", "Verified FFmpeg binary was not found.");
+            return new BatchFrameExtractionResult(false, null, [], 0, false, "Error_MissingFfmpeg", "Verified FFmpeg and FFprobe binaries were not found.");
         }
 
         progress?.Report((-1, "Status_Analyzing"));
@@ -1147,6 +1240,51 @@ public sealed class LocalMediaConverterService : ILocalMediaConverterService
         return args;
     }
 
+    internal static (string OutputPath, bool Skipped) ResolveSafeOutputPath(
+        string targetDir,
+        string baseName,
+        string outputExt,
+        DuplicateFilePolicy duplicatePolicy,
+        ProtectedInputSet protectedInputs,
+        string? fallbackBaseName = null)
+    {
+        var (candidate, skipped) = FilenameSanitizer.ResolveUniqueFilePath(
+            targetDir,
+            baseName,
+            outputExt,
+            duplicatePolicy,
+            path => File.Exists(path) || protectedInputs.Matches(path));
+
+        if (skipped)
+            return (candidate, true);
+
+        // Even under DuplicateFilePolicy.Overwrite, NEVER allow any input file (or alias to one) to be overwritten.
+        if (!protectedInputs.Matches(candidate))
+            return (candidate, false);
+
+        var safeFallbackBase = string.IsNullOrWhiteSpace(fallbackBaseName) ? baseName : fallbackBaseName;
+        var (nonInputCandidate, _) = FilenameSanitizer.ResolveUniqueFilePath(
+            targetDir,
+            safeFallbackBase,
+            outputExt,
+            DuplicateFilePolicy.AutoRename,
+            path => File.Exists(path) || protectedInputs.Matches(path));
+
+        if (!protectedInputs.Matches(nonInputCandidate))
+            return (nonInputCandidate, false);
+
+        var cleanExt = FilenameSanitizer.SanitizeExtension(outputExt);
+        var suffix = Guid.NewGuid().ToString("N")[..8];
+        var available = 248 - targetDir.Length - cleanExt.Length - 10;
+        var maxBase = available >= 8 ? Math.Min(available, 140) : 8;
+        var prefixLen = Math.Max(1, maxBase - suffix.Length - 1);
+        var uniqueBase = FilenameSanitizer.SanitizeSegment(
+            $"{FilenameSanitizer.SanitizeSegment(safeFallbackBase, "output", prefixLen)}_{suffix}",
+            $"out_{suffix}",
+            maxBase);
+        return (Path.Combine(targetDir, $"{uniqueBase}.{cleanExt}"), false);
+    }
+
     private LocalConversionResult FinalizeAtomicOutput(
         string tempOutputPath,
         string outputPath,
@@ -1156,21 +1294,85 @@ public sealed class LocalMediaConverterService : ILocalMediaConverterService
         long inputSize,
         DuplicateFilePolicy duplicatePolicy,
         string operationName,
+        ProtectedInputSet protectedInputs,
         IProgress<(double Percent, string Status)>? progress)
     {
         try
         {
-            File.Move(tempOutputPath, outputPath, overwrite: duplicatePolicy == DuplicateFilePolicy.Overwrite);
-        }
-        catch (IOException) when (duplicatePolicy != DuplicateFilePolicy.Overwrite)
-        {
-            var (freshPath, _) = FilenameSanitizer.ResolveUniqueFilePath(
-                targetDir,
-                Path.GetFileNameWithoutExtension(outputPath),
-                outputExt,
-                DuplicateFilePolicy.AutoRename);
-            outputPath = freshPath;
-            File.Move(tempOutputPath, outputPath, overwrite: false);
+            // Final defense-in-depth check: never overwrite any protected input or alias right before File.Move
+            if (protectedInputs.Matches(outputPath))
+            {
+                if (duplicatePolicy == DuplicateFilePolicy.Skip)
+                {
+                    CleanupPartialOutput(tempOutputPath);
+                    return new LocalConversionResult(false, outputPath, inputSize, 0, "Error_DuplicateFile", "Output file matches an input file.");
+                }
+
+                (outputPath, _) = ResolveSafeOutputPath(
+                    targetDir,
+                    Path.GetFileNameWithoutExtension(outputPath),
+                    outputExt,
+                    DuplicateFilePolicy.AutoRename,
+                    protectedInputs);
+            }
+
+            if (duplicatePolicy == DuplicateFilePolicy.Skip)
+            {
+                if (File.Exists(outputPath))
+                {
+                    CleanupPartialOutput(tempOutputPath);
+                    return new LocalConversionResult(false, outputPath, inputSize, 0, "Error_DuplicateFile", "Output file already exists.");
+                }
+
+                try
+                {
+                    File.Move(tempOutputPath, outputPath, overwrite: false);
+                }
+                catch (IOException) when (File.Exists(outputPath))
+                {
+                    CleanupPartialOutput(tempOutputPath);
+                    return new LocalConversionResult(false, outputPath, inputSize, 0, "Error_DuplicateFile", "Output file already exists.");
+                }
+            }
+            else if (duplicatePolicy == DuplicateFilePolicy.Overwrite)
+            {
+                File.Move(tempOutputPath, outputPath, overwrite: true);
+            }
+            else
+            {
+                try
+                {
+                    File.Move(tempOutputPath, outputPath, overwrite: false);
+                }
+                catch (IOException) when (File.Exists(outputPath))
+                {
+                    var moved = false;
+                    var stem = Path.GetFileNameWithoutExtension(outputPath);
+                    for (var attempt = 0; attempt < 5; attempt++)
+                    {
+                        var (freshPath, _) = ResolveSafeOutputPath(
+                            targetDir,
+                            stem,
+                            outputExt,
+                            DuplicateFilePolicy.AutoRename,
+                            protectedInputs);
+                        try
+                        {
+                            File.Move(tempOutputPath, freshPath, overwrite: false);
+                            outputPath = freshPath;
+                            moved = true;
+                            break;
+                        }
+                        catch (IOException) when (File.Exists(freshPath) && attempt < 4)
+                        {
+                            // Retry with next unique suffix
+                        }
+                    }
+
+                    if (!moved)
+                        throw;
+                }
+            }
         }
         catch (Exception ex)
         {
@@ -1185,6 +1387,118 @@ public sealed class LocalMediaConverterService : ILocalMediaConverterService
         _logger.Info("LocalConverter", $"Converted {Path.GetFileName(inputLabelPath)} ({ByteFormatter.FormatBytes(inputSize)} -> {ByteFormatter.FormatBytes(outputSize)}) using {operationName}");
 
         return new LocalConversionResult(true, outputPath, inputSize, outputSize);
+    }
+
+    internal sealed class ProtectedInputSet
+    {
+        private readonly HashSet<string> _canonicalPaths = new(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<WindowsFileIdentity> _fileIdentities = [];
+
+        public ProtectedInputSet(IEnumerable<string> inputPaths)
+        {
+            foreach (var raw in inputPaths)
+            {
+                if (string.IsNullOrWhiteSpace(raw))
+                    continue;
+
+                var full = NormalizePath(raw);
+                _canonicalPaths.Add(full);
+
+                var resolvedLink = TryResolveLinkTarget(full);
+                if (!string.IsNullOrWhiteSpace(resolvedLink))
+                    _canonicalPaths.Add(resolvedLink);
+
+                if (File.Exists(full) && TryGetWindowsFileIdentity(full, out var identity))
+                    _fileIdentities.Add(identity);
+            }
+        }
+
+        public bool Matches(string? candidatePath)
+        {
+            if (string.IsNullOrWhiteSpace(candidatePath))
+                return false;
+
+            var full = NormalizePath(candidatePath);
+            if (_canonicalPaths.Contains(full))
+                return true;
+
+            var resolvedLink = TryResolveLinkTarget(full);
+            if (!string.IsNullOrWhiteSpace(resolvedLink) && _canonicalPaths.Contains(resolvedLink))
+                return true;
+
+            if (File.Exists(full) &&
+                TryGetWindowsFileIdentity(full, out var identity) &&
+                _fileIdentities.Contains(identity))
+            {
+                return true;
+            }
+
+            return false;
+        }
+
+        private static string NormalizePath(string path) =>
+            Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+
+        private static string? TryResolveLinkTarget(string fullPath)
+        {
+            try
+            {
+                var target = new FileInfo(fullPath).ResolveLinkTarget(returnFinalTarget: true);
+                return target is not null ? NormalizePath(target.FullName) : null;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static bool TryGetWindowsFileIdentity(string fullPath, out WindowsFileIdentity identity)
+        {
+            identity = default;
+            if (!OperatingSystem.IsWindows())
+                return false;
+
+            try
+            {
+                using var handle = File.OpenHandle(
+                    fullPath,
+                    FileMode.Open,
+                    FileAccess.Read,
+                    FileShare.ReadWrite | FileShare.Delete);
+                if (!GetFileInformationByHandle(handle, out var info))
+                    return false;
+
+                identity = new WindowsFileIdentity(info.dwVolumeSerialNumber, info.nFileIndexHigh, info.nFileIndexLow);
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private readonly record struct WindowsFileIdentity(uint VolumeSerialNumber, uint FileIndexHigh, uint FileIndexLow);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct BY_HANDLE_FILE_INFORMATION
+        {
+            public uint dwFileAttributes;
+            public System.Runtime.InteropServices.ComTypes.FILETIME ftCreationTime;
+            public System.Runtime.InteropServices.ComTypes.FILETIME ftLastAccessTime;
+            public System.Runtime.InteropServices.ComTypes.FILETIME ftLastWriteTime;
+            public uint dwVolumeSerialNumber;
+            public uint nFileSizeHigh;
+            public uint nFileSizeLow;
+            public uint nNumberOfLinks;
+            public uint nFileIndexHigh;
+            public uint nFileIndexLow;
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool GetFileInformationByHandle(
+            SafeFileHandle hFile,
+            out BY_HANDLE_FILE_INFORMATION lpFileInformation);
     }
 
     public static void CleanupPartialOutput(string? outputPath)
@@ -1284,17 +1598,69 @@ public sealed class LocalMediaConverterService : ILocalMediaConverterService
         _ => 1080
     };
 
+    public sealed record TargetSizePlan(
+        bool IsTargetSizePreset,
+        long MaxAllowedBytes,
+        long MinEstimatedBytes,
+        bool IsFeasible,
+        int VideoKbps,
+        int AudioKbps,
+        int? MaxHeight);
+
+    private const int MinTargetVideoKbps = 24;
+    private const int MinTargetAudioKbps = 24;
+    private const double TargetOverheadFactor = 0.94;
+    private const long TargetFixedMuxOverheadBytes = 32_768L;
+
+    public static long ResolveTargetSizeLimitBytes(LocalConversionRequest request) =>
+        request.Preset switch
+        {
+            LocalConversionPreset.CompressDiscord10Mb => 10_000_000L, // Strict 10 MB ceiling (<= both 10 MB and 10 MiB)
+            LocalConversionPreset.CompressWhatsApp25Mb => 25_000_000L, // Strict 25 MB ceiling (<= both 25 MB and 25 MiB)
+            LocalConversionPreset.CompressCustomTargetMb => (long)Math.Floor(Math.Clamp(request.CustomTargetSizeMb, 1.0, 4096.0) * 1024.0 * 1024.0),
+            _ => 0L
+        };
+
+    public static TargetSizePlan EvaluateTargetSizePlan(
+        LocalConversionRequest request,
+        double durationSeconds,
+        bool hasAudio,
+        double budgetScale = 1.0)
+    {
+        var maxAllowedBytes = ResolveTargetSizeLimitBytes(request);
+        if (maxAllowedBytes <= 0)
+            return new TargetSizePlan(false, 0, 0, true, 0, 0, null);
+
+        var safeDuration = Math.Max(1.0, durationSeconds);
+        var effectiveScale = Math.Clamp(budgetScale, 0.25, 1.0);
+        var budgetBytes = Math.Max(0.0, (maxAllowedBytes * TargetOverheadFactor * effectiveScale) - TargetFixedMuxOverheadBytes);
+        var totalKbps = (budgetBytes * 8.0) / safeDuration / 1000.0;
+
+        var minRequiredKbps = MinTargetVideoKbps + (hasAudio ? MinTargetAudioKbps : 0);
+        var minEstimatedBytes = (long)Math.Ceiling((((minRequiredKbps * 1000.0) / 8.0) * safeDuration) / TargetOverheadFactor + TargetFixedMuxOverheadBytes);
+        var isFeasible = totalKbps >= minRequiredKbps;
+
+        var (videoKbps, audioKbps, maxHeight) = ComputeTargetBitratesFromTotalKbps(totalKbps, hasAudio);
+        return new TargetSizePlan(true, maxAllowedBytes, minEstimatedBytes, isFeasible, videoKbps, audioKbps, maxHeight);
+    }
+
     public static (int VideoKbps, int AudioKbps, int? MaxHeight) ComputeTargetBitrates(
         double targetSizeMb,
         double durationSeconds,
         bool hasAudio)
     {
         var safeTargetMb = Math.Clamp(targetSizeMb, 0.5, 4096.0);
-        // Reserve 6% overhead for MP4 moov atom & container muxing so Discord/WhatsApp limits are strictly respected
-        var effectiveBytes = safeTargetMb * 0.94 * 1024.0 * 1024.0;
+        // Reserve 6% + fixed MP4 muxer overhead so Discord/WhatsApp/Custom limits are strictly respected
+        var effectiveBytes = Math.Max(0.0, (safeTargetMb * TargetOverheadFactor * 1024.0 * 1024.0) - TargetFixedMuxOverheadBytes);
         var safeDuration = Math.Max(1.0, durationSeconds);
         var totalKbps = (effectiveBytes * 8.0) / safeDuration / 1000.0;
+        return ComputeTargetBitratesFromTotalKbps(totalKbps, hasAudio);
+    }
 
+    private static (int VideoKbps, int AudioKbps, int? MaxHeight) ComputeTargetBitratesFromTotalKbps(
+        double totalKbps,
+        bool hasAudio)
+    {
         int audioKbps = 0;
         if (hasAudio)
         {
@@ -1305,13 +1671,14 @@ public sealed class LocalMediaConverterService : ILocalMediaConverterService
                 >= 180 => 64,
                 >= 120 => 48,
                 >= 75 => 32,
-                _ => 24
+                _ => MinTargetAudioKbps
             };
         }
 
-        var videoKbps = (int)Math.Max(24, Math.Floor(totalKbps - audioKbps));
+        var videoKbps = (int)Math.Max(MinTargetVideoKbps, Math.Floor(totalKbps - audioKbps));
         int? maxHeight = videoKbps switch
         {
+            < 60 => 160,
             < 120 => 240,
             < 220 => 360,
             < 450 => 480,
@@ -1692,7 +2059,17 @@ public sealed class LocalMediaConverterService : ILocalMediaConverterService
         LocalMediaProbeResult? probe,
         string inputPath,
         string outputPath,
-        HardwareEncoderCapabilities? hwCaps)
+        HardwareEncoderCapabilities? hwCaps) =>
+        BuildFfmpegArgumentsInternal(request, probe, inputPath, outputPath, hwCaps, targetPlanOverride: null, strictVbv: false);
+
+    private static IReadOnlyList<string> BuildFfmpegArgumentsInternal(
+        LocalConversionRequest request,
+        LocalMediaProbeResult? probe,
+        string inputPath,
+        string outputPath,
+        HardwareEncoderCapabilities? hwCaps,
+        TargetSizePlan? targetPlanOverride,
+        bool strictVbv)
     {
         var args = new List<string>
         {
@@ -1795,14 +2172,13 @@ public sealed class LocalMediaConverterService : ILocalMediaConverterService
             case LocalConversionPreset.CompressWhatsApp25Mb:
             case LocalConversionPreset.CompressCustomTargetMb:
                 {
-                    var targetMb = request.Preset switch
-                    {
-                        LocalConversionPreset.CompressDiscord10Mb => 9.8,
-                        LocalConversionPreset.CompressWhatsApp25Mb => 24.5,
-                        _ => Math.Clamp(request.CustomTargetSizeMb, 1.0, 4096.0)
-                    };
+                    var plan = targetPlanOverride ?? EvaluateTargetSizePlan(request, durationSec, hasAudio);
+                    var vKbps = plan.VideoKbps;
+                    var aKbps = plan.AudioKbps;
+                    var maxH = plan.MaxHeight;
+                    var maxRateKbps = strictVbv ? vKbps : Math.Max(vKbps, (int)Math.Floor(vKbps * 1.08));
+                    var bufSizeKbps = strictVbv ? vKbps : Math.Max(vKbps, vKbps * 2);
 
-                    var (vKbps, aKbps, maxH) = ComputeTargetBitrates(targetMb, durationSec, hasAudio);
                     if (maxH.HasValue && (probe?.Height is not { } srcH || srcH > maxH.Value))
                     {
                         args.Add("-vf");
@@ -1819,16 +2195,16 @@ public sealed class LocalMediaConverterService : ILocalMediaConverterService
                     switch (encoderMode)
                     {
                         case HardwareAccelerationMode.NvidiaNvenc:
-                            args.AddRange(["-c:v", "h264_nvenc", "-preset", "p4", "-b:v", $"{vKbps}k", "-maxrate", $"{(int)(vKbps * 1.15)}k", "-bufsize", $"{vKbps * 2}k", "-pix_fmt", "yuv420p"]);
+                            args.AddRange(["-c:v", "h264_nvenc", "-preset", "p4", "-b:v", $"{vKbps}k", "-maxrate", $"{maxRateKbps}k", "-bufsize", $"{bufSizeKbps}k", "-pix_fmt", "yuv420p"]);
                             break;
                         case HardwareAccelerationMode.AmdAmf:
-                            args.AddRange(["-c:v", "h264_amf", "-quality", "balanced", "-b:v", $"{vKbps}k", "-maxrate", $"{(int)(vKbps * 1.15)}k", "-pix_fmt", "yuv420p"]);
+                            args.AddRange(["-c:v", "h264_amf", "-quality", "balanced", "-b:v", $"{vKbps}k", "-maxrate", $"{maxRateKbps}k", "-pix_fmt", "yuv420p"]);
                             break;
                         case HardwareAccelerationMode.IntelQsv:
-                            args.AddRange(["-c:v", "h264_qsv", "-b:v", $"{vKbps}k", "-maxrate", $"{(int)(vKbps * 1.15)}k", "-pix_fmt", "yuv420p"]);
+                            args.AddRange(["-c:v", "h264_qsv", "-b:v", $"{vKbps}k", "-maxrate", $"{maxRateKbps}k", "-pix_fmt", "yuv420p"]);
                             break;
                         default:
-                            args.AddRange(["-c:v", "libx264", "-preset", preset, "-b:v", $"{vKbps}k", "-maxrate", $"{(int)(vKbps * 1.15)}k", "-bufsize", $"{vKbps * 2}k", "-pix_fmt", "yuv420p"]);
+                            args.AddRange(["-c:v", "libx264", "-preset", preset, "-b:v", $"{vKbps}k", "-maxrate", $"{maxRateKbps}k", "-bufsize", $"{bufSizeKbps}k", "-pix_fmt", "yuv420p"]);
                             break;
                     }
 
@@ -1883,6 +2259,11 @@ public sealed class LocalMediaConverterService : ILocalMediaConverterService
                 {
                     var outExt = Path.GetExtension(outputPath).ToLowerInvariant();
                     args.AddRange(["-af", BuildLoudnormFilter(request.LoudnessTargetLufs)]);
+                    var effectiveSr = ResolveLoudnormOutputSampleRate(outExt, probe?.AudioCodec, request.AudioSampleRate, probe?.AudioSampleRate);
+                    var effectiveCh = request.AudioChannels is 1 or 2
+                        ? request.AudioChannels
+                        : (probe?.AudioChannels is > 0 ? probe.AudioChannels.Value : 0);
+
                     if (hasVideo)
                     {
                         args.AddRange(["-c:v", "copy"]);
@@ -1891,13 +2272,20 @@ public sealed class LocalMediaConverterService : ILocalMediaConverterService
                         else
                             args.AddRange(["-c:a", "aac", "-b:a", "192k"]);
 
+                        args.AddRange(["-ar", effectiveSr.ToString(CultureInfo.InvariantCulture)]);
+                        if (effectiveCh > 0)
+                            args.AddRange(["-ac", effectiveCh.ToString(CultureInfo.InvariantCulture)]);
+
                         if (outExt is ".mp4" or ".mov" or ".m4v")
                             args.AddRange(["-movflags", "+faststart"]);
                     }
                     else
                     {
                         args.Add("-vn");
-                        AppendAudioCodecByExtension(args, outExt, probe?.AudioCodec);
+                        AppendAudioCodecByExtension(args, outExt, probe?.AudioCodec, request.AudioBitrate, request.AudioVbrQuality, probe?.BitrateBps);
+                        args.AddRange(["-ar", effectiveSr.ToString(CultureInfo.InvariantCulture)]);
+                        if (effectiveCh > 0)
+                            args.AddRange(["-ac", effectiveCh.ToString(CultureInfo.InvariantCulture)]);
                     }
 
                     args.Add(outputPath);
@@ -2182,15 +2570,50 @@ public sealed class LocalMediaConverterService : ILocalMediaConverterService
                 break;
         }
 
-        if (sampleRate is 44100 or 48000)
+        var effectiveSampleRate = FormatSelectionEngine.NormalizeAudioSampleRateForFormat(format, sampleRate);
+        if (effectiveSampleRate > 0)
         {
-            args.AddRange(["-ar", sampleRate.ToString(CultureInfo.InvariantCulture)]);
+            args.AddRange(["-ar", effectiveSampleRate.ToString(CultureInfo.InvariantCulture)]);
         }
 
         if (channels is 1 or 2)
         {
             args.AddRange(["-ac", channels.ToString(CultureInfo.InvariantCulture)]);
         }
+    }
+
+    /// <summary>
+    /// Selects an explicit output sample rate after FFmpeg's <c>loudnorm</c> filter (which internally
+    /// upsamples to 192 kHz) so normalized WAV/FLAC/MP3/AAC/Opus outputs preserve the requested or
+    /// original sample rate instead of inflating to 192 kHz or switching away from 44.1 kHz (BUG-016).
+    /// </summary>
+    public static int ResolveLoudnormOutputSampleRate(
+        string outputExt,
+        string? sourceAudioCodec,
+        int requestedSampleRate,
+        int? probedSampleRate)
+    {
+        var ext = (outputExt ?? string.Empty).Trim().ToLowerInvariant();
+        if (ext is ".opus" or ".webm")
+        {
+            if (requestedSampleRate is 8000 or 12000 or 16000 or 24000 or 48000)
+                return requestedSampleRate;
+            if (probedSampleRate is 8000 or 12000 or 16000 or 24000 or 48000)
+                return probedSampleRate.Value;
+            return 48000;
+        }
+
+        var candidate = requestedSampleRate is 44100 or 48000
+            ? requestedSampleRate
+            : (probedSampleRate is >= 8000 and <= 192000 ? probedSampleRate.Value : 48000);
+
+        var isLossless = ext is ".wav" or ".flac" or ".aiff" or ".aif" ||
+                         (ext == ".m4a" && string.Equals(sourceAudioCodec, "alac", StringComparison.OrdinalIgnoreCase));
+        if (isLossless)
+            return candidate;
+
+        // Standard lossy codecs (MP3/AAC/Vorbis/WMA) cap cleanly at 48 kHz
+        return candidate > 48000 ? 48000 : candidate;
     }
 
     private static string ResolveOriginalExtractExtension(string rawExt, string? probeAudioCodec)
@@ -2234,12 +2657,27 @@ public sealed class LocalMediaConverterService : ILocalMediaConverterService
         }
     }
 
-    public static void AppendAudioCodecByExtension(List<string> args, string ext, string? sourceAudioCodec = null)
+    public static void AppendAudioCodecByExtension(
+        List<string> args,
+        string ext,
+        string? sourceAudioCodec = null,
+        AudioBitrate requestedBitrate = AudioBitrate.Original,
+        int? requestedVbrQuality = null,
+        long? probedBitrateBps = null)
     {
+        var effectiveBitrateKbps = requestedBitrate != AudioBitrate.Original
+            ? (int)requestedBitrate
+            : (probedBitrateBps is >= 32_000 and <= 320_000 ? (int)Math.Clamp(Math.Round(probedBitrateBps.Value / 1000.0), 64, 320) : 0);
+
         switch (ext)
         {
             case ".mp3":
-                args.AddRange(["-c:a", "libmp3lame", "-b:a", "320k"]);
+                if (requestedVbrQuality.HasValue)
+                    args.AddRange(["-c:a", "libmp3lame", "-q:a", Math.Clamp(requestedVbrQuality.Value, 0, 9).ToString(CultureInfo.InvariantCulture)]);
+                else if (effectiveBitrateKbps > 0)
+                    args.AddRange(["-c:a", "libmp3lame", "-b:a", $"{effectiveBitrateKbps}k"]);
+                else
+                    args.AddRange(["-c:a", "libmp3lame", "-b:a", "320k"]);
                 break;
             case ".flac":
                 args.AddRange(["-c:a", "flac"]);
@@ -2252,19 +2690,38 @@ public sealed class LocalMediaConverterService : ILocalMediaConverterService
                 args.AddRange(["-c:a", "pcm_s16be"]);
                 break;
             case ".wma":
-                args.AddRange(["-c:a", "wmav2", "-b:a", "192k"]);
+                args.AddRange(["-c:a", "wmav2", "-b:a", effectiveBitrateKbps > 0 ? $"{effectiveBitrateKbps}k" : "192k"]);
                 break;
             case ".ogg":
-                args.AddRange(["-c:a", "libvorbis", "-q:a", "8"]);
+                if (requestedVbrQuality.HasValue)
+                    args.AddRange(["-c:a", "libvorbis", "-q:a", Math.Clamp(10 - requestedVbrQuality.Value, 1, 10).ToString(CultureInfo.InvariantCulture)]);
+                else if (effectiveBitrateKbps > 0)
+                    args.AddRange(["-c:a", "libvorbis", "-b:a", $"{effectiveBitrateKbps}k"]);
+                else
+                    args.AddRange(["-c:a", "libvorbis", "-q:a", "8"]);
                 break;
             case ".opus":
-                args.AddRange(["-c:a", "libopus", "-b:a", "192k"]);
+                if (requestedVbrQuality.HasValue)
+                {
+                    var opusVbrKbps = requestedVbrQuality.Value switch
+                    {
+                        <= 1 => "256k",
+                        <= 3 => "192k",
+                        <= 5 => "128k",
+                        _ => "96k"
+                    };
+                    args.AddRange(["-c:a", "libopus", "-vbr", "on", "-b:a", opusVbrKbps]);
+                }
+                else
+                {
+                    args.AddRange(["-c:a", "libopus", "-b:a", effectiveBitrateKbps > 0 ? $"{effectiveBitrateKbps}k" : "192k"]);
+                }
                 break;
             case ".m4a" when string.Equals(sourceAudioCodec, "alac", StringComparison.OrdinalIgnoreCase):
                 args.AddRange(["-c:a", "alac"]);
                 break;
             default:
-                args.AddRange(["-c:a", "aac", "-b:a", "256k"]);
+                args.AddRange(["-c:a", "aac", "-b:a", effectiveBitrateKbps > 0 ? $"{effectiveBitrateKbps}k" : "256k"]);
                 break;
         }
     }

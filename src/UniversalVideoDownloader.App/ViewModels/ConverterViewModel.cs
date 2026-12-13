@@ -345,7 +345,8 @@ public sealed partial class ConverterViewModel : ObservableObject
         ImageQuality = Math.Clamp(settingsService.Current.DefaultImageQuality, 1, 100);
         StripImageMetadata = !settingsService.Current.PreserveImageMetadata;
         SelectedAudioFormat = settingsService.Current.DefaultAudioFormat;
-        SelectedAudioSampleRateKey = settingsService.Current.DefaultAudioSampleRate.ToString(CultureInfo.InvariantCulture);
+        var normInitSr = FormatSelectionEngine.NormalizeAudioSampleRateForFormat(SelectedAudioFormat, settingsService.Current.DefaultAudioSampleRate);
+        SelectedAudioSampleRateKey = normInitSr.ToString(CultureInfo.InvariantCulture);
         SelectedAudioChannelsKey = settingsService.Current.DefaultAudioChannels.ToString(CultureInfo.InvariantCulture);
         SelectedAudioVbrKey = settingsService.Current.DefaultAudioVbrQuality.HasValue
             ? settingsService.Current.DefaultAudioVbrQuality.Value.ToString(CultureInfo.InvariantCulture)
@@ -468,7 +469,8 @@ public sealed partial class ConverterViewModel : ObservableObject
         SelectedAudioFormat = cfg.AudioFormat;
         SelectedAudioBitrate = cfg.AudioBitrate;
         PreserveOriginalAudioQuality = cfg.PreserveOriginalAudioQuality;
-        SelectedAudioSampleRateKey = cfg.AudioSampleRate.ToString(CultureInfo.InvariantCulture);
+        var normProfSr = FormatSelectionEngine.NormalizeAudioSampleRateForFormat(SelectedAudioFormat, cfg.AudioSampleRate);
+        SelectedAudioSampleRateKey = normProfSr.ToString(CultureInfo.InvariantCulture);
         SelectedAudioChannelsKey = cfg.AudioChannels.ToString(CultureInfo.InvariantCulture);
         SelectedAudioVbrKey = string.IsNullOrWhiteSpace(cfg.AudioVbrKey) ? "off" : cfg.AudioVbrKey;
         SelectedLoudnessTargetKey = ((int)Math.Round(LocalMediaConverterService.NormalizeLoudnessTargetLufs(cfg.LoudnessTargetLufs))).ToString(CultureInfo.InvariantCulture);
@@ -633,15 +635,11 @@ public sealed partial class ConverterViewModel : ObservableObject
     private void RebuildAudioOptionLabels()
     {
         var loc = LocalizationService.Instance;
-        var curSr = SelectedAudioSampleRateKey;
         var curCh = SelectedAudioChannelsKey;
         var curVbr = SelectedAudioVbrKey;
         var curLufs = SelectedLoudnessTargetKey;
 
-        AudioSampleRateOptions.Clear();
-        AudioSampleRateOptions.Add(new("0", loc["Audio_SampleRateOriginal"]));
-        AudioSampleRateOptions.Add(new("44100", "44.1 kHz"));
-        AudioSampleRateOptions.Add(new("48000", "48 kHz"));
+        RebuildAudioSampleRateOptionsForFormat();
 
         AudioChannelOptions.Clear();
         AudioChannelOptions.Add(new("0", loc["Audio_ChannelsOriginal"]));
@@ -660,10 +658,31 @@ public sealed partial class ConverterViewModel : ObservableObject
         LoudnessTargetOptions.Add(new("-16", loc["Audio_Lufs16"]));
         LoudnessTargetOptions.Add(new("-23", loc["Audio_Lufs23"]));
 
-        SelectedAudioSampleRateKey = string.IsNullOrWhiteSpace(curSr) ? "0" : curSr;
         SelectedAudioChannelsKey = string.IsNullOrWhiteSpace(curCh) ? "0" : curCh;
         SelectedAudioVbrKey = string.IsNullOrWhiteSpace(curVbr) ? "off" : curVbr;
         SelectedLoudnessTargetKey = string.IsNullOrWhiteSpace(curLufs) ? "-14" : curLufs;
+    }
+
+    private void RebuildAudioSampleRateOptionsForFormat()
+    {
+        var loc = LocalizationService.Instance;
+        var curRaw = int.TryParse(SelectedAudioSampleRateKey, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) ? parsed : 0;
+        var normalized = FormatSelectionEngine.NormalizeAudioSampleRateForFormat(SelectedAudioFormat, curRaw);
+
+        AudioSampleRateOptions.Clear();
+        foreach (var sr in FormatSelectionEngine.GetSupportedAudioSampleRates(SelectedAudioFormat))
+        {
+            var label = sr switch
+            {
+                0 => loc["Audio_SampleRateOriginal"],
+                44100 => "44.1 kHz",
+                48000 => "48 kHz",
+                _ => $"{sr / 1000.0:0.#} kHz"
+            };
+            AudioSampleRateOptions.Add(new(sr.ToString(CultureInfo.InvariantCulture), label));
+        }
+
+        SelectedAudioSampleRateKey = normalized.ToString(CultureInfo.InvariantCulture);
     }
 
     private void SyncFolderShortcuts(AppSettings s)
@@ -900,6 +919,7 @@ public sealed partial class ConverterViewModel : ObservableObject
 
     partial void OnSelectedAudioFormatChanged(AudioFormat value)
     {
+        RebuildAudioSampleRateOptionsForFormat();
         OnPropertyChanged(nameof(ShowExtractAudioVbr));
         OnPropertyChanged(nameof(ShowExtractAudioBitrate));
         UpdateAudioLosslessWarning();
@@ -1750,7 +1770,18 @@ public sealed partial class ConverterViewModel : ObservableObject
                             var pctDiff = (result.OutputSizeBytes - result.InputSizeBytes) * 100.0 / result.InputSizeBytes;
                             deltaText = pctDiff < 0 ? $" ({pctDiff:F0}%)" : string.Empty;
                         }
-                        item.OutputSummaryText = $"{Path.GetFileName(result.OutputFilePath)} · {ByteFormatter.FormatBytes(result.OutputSizeBytes)}{deltaText}";
+                        var durationNote = string.Empty;
+                        if (result.MeasuredDurationSeconds is > 0 && SelectedPreset == LocalConversionPreset.LosslessTrim)
+                        {
+                            var measuredLabel = ByteFormatter.FormatDuration(TimeSpan.FromSeconds(result.MeasuredDurationSeconds.Value));
+                            durationNote = $" · {measuredLabel}";
+                            if (string.Equals(result.WarningResourceKey, "Converter_LosslessTrimKeyframeNotice", StringComparison.Ordinal))
+                            {
+                                var noticeText = loc.Format("Converter_LosslessTrimKeyframeNotice", result.MeasuredDurationSeconds.Value.ToString("0.##", CultureInfo.InvariantCulture));
+                                TransientNoticeRequested?.Invoke(this, (noticeText, false));
+                            }
+                        }
+                        item.OutputSummaryText = $"{Path.GetFileName(result.OutputFilePath)} · {ByteFormatter.FormatBytes(result.OutputSizeBytes)}{deltaText}{durationNote}";
                         var convertedKind = SelectedPreset switch
                         {
                             LocalConversionPreset.ExtractAudio or LocalConversionPreset.NormalizeAudioLufs when IsAudioCategory || !item.HasVideo => MediaKind.Audio,
@@ -1769,9 +1800,13 @@ public sealed partial class ConverterViewModel : ObservableObject
                     {
                         item.HasFailed = true;
                         item.StatusText = loc["Status_Failed"];
-                        item.ErrorMessage = string.IsNullOrWhiteSpace(result.ErrorResourceKey)
+                        var baseError = string.IsNullOrWhiteSpace(result.ErrorResourceKey)
                             ? loc["Error_ConversionFailure"]
                             : loc[result.ErrorResourceKey];
+                        item.ErrorMessage = result.ErrorResourceKey is "Error_TargetSizeExceeded" or "Error_ImageTargetSizeMissed" &&
+                                            !string.IsNullOrWhiteSpace(result.TechnicalDetails)
+                            ? $"{baseError} ({result.TechnicalDetails})"
+                            : baseError;
                     }
                     NotifyQueueMetricsChanged();
                 }
@@ -1935,7 +1970,18 @@ public sealed partial class ConverterViewModel : ObservableObject
                             var pctDiff = (result.OutputSizeBytes - result.InputSizeBytes) * 100.0 / result.InputSizeBytes;
                             deltaText = pctDiff < 0 ? $" ({pctDiff:F0}%)" : string.Empty;
                         }
-                        item.OutputSummaryText = $"{Path.GetFileName(result.OutputFilePath)} · {ByteFormatter.FormatBytes(result.OutputSizeBytes)}{deltaText}";
+                        var durationNote = string.Empty;
+                        if (result.MeasuredDurationSeconds is > 0 && SelectedPreset == LocalConversionPreset.LosslessTrim)
+                        {
+                            var measuredLabel = ByteFormatter.FormatDuration(TimeSpan.FromSeconds(result.MeasuredDurationSeconds.Value));
+                            durationNote = $" · {measuredLabel}";
+                            if (string.Equals(result.WarningResourceKey, "Converter_LosslessTrimKeyframeNotice", StringComparison.Ordinal))
+                            {
+                                var noticeText = loc.Format("Converter_LosslessTrimKeyframeNotice", result.MeasuredDurationSeconds.Value.ToString("0.##", CultureInfo.InvariantCulture));
+                                TransientNoticeRequested?.Invoke(this, (noticeText, false));
+                            }
+                        }
+                        item.OutputSummaryText = $"{Path.GetFileName(result.OutputFilePath)} · {ByteFormatter.FormatBytes(result.OutputSizeBytes)}{deltaText}{durationNote}";
 
                         var outExt = Path.GetExtension(result.OutputFilePath).TrimStart('.').ToLowerInvariant();
                         var outProbe = await _imageService.ProbeImageAsync(result.OutputFilePath, ct);
@@ -1949,9 +1995,13 @@ public sealed partial class ConverterViewModel : ObservableObject
                     {
                         item.HasFailed = true;
                         item.StatusText = loc["Status_Failed"];
-                        item.ErrorMessage = string.IsNullOrWhiteSpace(result.ErrorResourceKey)
+                        var baseError = string.IsNullOrWhiteSpace(result.ErrorResourceKey)
                             ? loc["Error_ConversionFailure"]
                             : loc[result.ErrorResourceKey];
+                        item.ErrorMessage = result.ErrorResourceKey is "Error_TargetSizeExceeded" or "Error_ImageTargetSizeMissed" &&
+                                            !string.IsNullOrWhiteSpace(result.TechnicalDetails)
+                            ? $"{baseError} ({result.TechnicalDetails})"
+                            : baseError;
                     }
                     NotifyQueueMetricsChanged();
                 }

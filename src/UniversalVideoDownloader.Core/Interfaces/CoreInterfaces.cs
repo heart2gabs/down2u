@@ -83,6 +83,72 @@ public interface IHistoryRepository
         int limit = 500,
         CancellationToken cancellationToken = default) =>
         QueryFilteredAsync(search, platformId, format, mediaKind, operationType, sortBy, limit, cancellationToken);
+    IAsyncEnumerable<IReadOnlyList<HistoryEntry>> StreamAllFilteredPagesAsync(
+        string? search = null,
+        string? platformId = null,
+        string? format = null,
+        MediaKind? mediaKind = null,
+        HistoryOperationType? operationType = null,
+        CaptureKind? captureKind = null,
+        bool favoritesOnly = false,
+        string sortBy = "date_desc",
+        int pageSize = 500,
+        CancellationToken cancellationToken = default) =>
+        StreamFallbackPagesAsync(search, platformId, format, mediaKind, operationType, captureKind, favoritesOnly, sortBy, pageSize, cancellationToken);
+    async Task<IReadOnlyList<HistoryEntry>> QueryAllFilteredAsync(
+        string? search = null,
+        string? platformId = null,
+        string? format = null,
+        MediaKind? mediaKind = null,
+        HistoryOperationType? operationType = null,
+        CaptureKind? captureKind = null,
+        bool favoritesOnly = false,
+        string sortBy = "date_desc",
+        CancellationToken cancellationToken = default)
+    {
+        var all = new List<HistoryEntry>();
+        await foreach (var page in StreamAllFilteredPagesAsync(
+            search, platformId, format, mediaKind, operationType, captureKind, favoritesOnly, sortBy, pageSize: 500, cancellationToken).ConfigureAwait(false))
+        {
+            all.AddRange(page);
+        }
+        return all;
+    }
+    async Task<int> CountAllFilteredAsync(
+        string? search = null,
+        string? platformId = null,
+        string? format = null,
+        MediaKind? mediaKind = null,
+        HistoryOperationType? operationType = null,
+        CaptureKind? captureKind = null,
+        bool favoritesOnly = false,
+        CancellationToken cancellationToken = default)
+    {
+        var total = 0;
+        await foreach (var page in StreamAllFilteredPagesAsync(
+            search, platformId, format, mediaKind, operationType, captureKind, favoritesOnly, pageSize: 500, cancellationToken: cancellationToken).ConfigureAwait(false))
+        {
+            total += page.Count;
+        }
+        return total;
+    }
+    private async IAsyncEnumerable<IReadOnlyList<HistoryEntry>> StreamFallbackPagesAsync(
+        string? search,
+        string? platformId,
+        string? format,
+        MediaKind? mediaKind,
+        HistoryOperationType? operationType,
+        CaptureKind? captureKind,
+        bool favoritesOnly,
+        string sortBy,
+        int pageSize,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        var rows = await QueryCapturesFilteredAsync(
+            search, platformId, format, mediaKind, operationType, captureKind, favoritesOnly, sortBy, Math.Clamp(pageSize, 1, 2000), cancellationToken).ConfigureAwait(false);
+        if (rows.Count > 0)
+            yield return rows;
+    }
     Task SetFavoriteAsync(string id, bool isFavorite, CancellationToken cancellationToken = default) =>
         Task.CompletedTask;
     Task UpdateOcrTextAsync(string id, string? ocrText, CancellationToken cancellationToken = default) =>
@@ -441,6 +507,7 @@ public interface IGlobalHotkeyService : IDisposable
 public interface IAnnotationRenderer
 {
     CaptureExportResult RenderAndExport(CaptureImageBuffer source, CaptureExportRequest request);
+    CaptureImageBuffer? RenderToBuffer(CaptureImageBuffer source, CaptureExportRequest request, bool includeBeautifulPreset = false);
     Task<CaptureExportResult> RenderAndSaveAsync(
         CaptureImageBuffer source,
         CaptureExportRequest request,

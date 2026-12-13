@@ -11,6 +11,9 @@ namespace UniversalVideoDownloader.Infrastructure.Extractors;
 
 public sealed class YtDlpExtractor : IMediaExtractor
 {
+    public const int DefaultMaxPlaylistItems = 100;
+    public const int HardMaxPlaylistItemsCap = 1000;
+
     private readonly DependencyManager _dependencies;
     private readonly ProcessRunner _runner;
     private readonly IDiagnosticsLogger _logger;
@@ -45,13 +48,12 @@ public sealed class YtDlpExtractor : IMediaExtractor
         string? refererUrl,
         CancellationToken cancellationToken = default)
     {
-        var ytDlpPath = _dependencies.ResolveToolPath("yt-dlp.exe");
-        if (!File.Exists(ytDlpPath))
+        if (!_dependencies.TryResolveVerifiedTool("yt-dlp.exe", out var ytDlpPath))
         {
             throw new MediaExtractionException(
                 DownloadErrorKind.OutdatedDependencies,
                 "Error_MissingYtDlp",
-                "yt-dlp executable was not found in tools directory.");
+                "Verified yt-dlp executable was not found in tools directory.");
         }
 
         string? validatedReferer = null;
@@ -68,7 +70,8 @@ public sealed class YtDlpExtractor : IMediaExtractor
             validatedReferer = refCheck.NormalizedUri.AbsoluteUri;
         }
 
-        var result = await RunDumpJsonAsync(ytDlpPath, uri.AbsoluteUri, validatedReferer, cancellationToken).ConfigureAwait(false);
+        var effectiveMaxItems = NormalizePlaylistMaxItems(maxItems);
+        var result = await RunDumpJsonAsync(ytDlpPath, uri.AbsoluteUri, validatedReferer, effectiveMaxItems, cancellationToken).ConfigureAwait(false);
 
         // Public Vimeo pages often prompt for web-client cookies in yt-dlp while the official
         // public player endpoint (player.vimeo.com/video/<id>) serves public embeddable videos directly.
@@ -77,7 +80,7 @@ public sealed class YtDlpExtractor : IMediaExtractor
             TryBuildVimeoPlayerUrl(uri, out var vimeoPlayerUrl))
         {
             _logger.Info("YtDlpExtractor", $"Retrying public Vimeo video via official player endpoint: {vimeoPlayerUrl}");
-            var playerResult = await RunDumpJsonAsync(ytDlpPath, vimeoPlayerUrl, validatedReferer, cancellationToken).ConfigureAwait(false);
+            var playerResult = await RunDumpJsonAsync(ytDlpPath, vimeoPlayerUrl, validatedReferer, effectiveMaxItems, cancellationToken).ConfigureAwait(false);
             if (playerResult.ExitCode == 0 && !string.IsNullOrWhiteSpace(playerResult.StandardOutput))
             {
                 result = playerResult;
@@ -109,7 +112,7 @@ public sealed class YtDlpExtractor : IMediaExtractor
 
             using var doc = JsonDocument.Parse(jsonLine);
             var root = doc.RootElement;
-            return ParseRootElement(root, uri, platform, validatedReferer);
+            return ParseRootElement(root, uri, platform, validatedReferer, effectiveMaxItems);
         }
         catch (MediaExtractionException)
         {
@@ -122,14 +125,24 @@ public sealed class YtDlpExtractor : IMediaExtractor
         }
     }
 
-    public static IReadOnlyList<string> BuildDumpJsonArguments(string targetUrl, string? validatedReferer = null)
+    public static int NormalizePlaylistMaxItems(int? maxItems) =>
+        Math.Clamp(maxItems ?? DefaultMaxPlaylistItems, 1, HardMaxPlaylistItemsCap);
+
+    public static IReadOnlyList<string> BuildDumpJsonArguments(
+        string targetUrl,
+        string? validatedReferer = null,
+        int? maxItems = null)
     {
+        var effectiveLimit = NormalizePlaylistMaxItems(maxItems);
+        // Request one lookahead item (limit + 1) so truncated playlists without playlist_count are still detected (BUG-025)
+        var playlistEnd = effectiveLimit + 1;
+
         var args = new List<string>
         {
             "--dump-single-json",
             "--no-warnings",
             "--flat-playlist",
-            "--playlist-end", "100",
+            "--playlist-end", playlistEnd.ToString(CultureInfo.InvariantCulture),
             "--no-check-formats",
             "--socket-timeout", "20"
         };
@@ -153,9 +166,10 @@ public sealed class YtDlpExtractor : IMediaExtractor
         string ytDlpPath,
         string targetUrl,
         string? validatedReferer,
+        int effectiveMaxItems,
         CancellationToken cancellationToken)
     {
-        var args = BuildDumpJsonArguments(targetUrl, validatedReferer);
+        var args = BuildDumpJsonArguments(targetUrl, validatedReferer, effectiveMaxItems);
         return _runner.RunBufferedAsync(
             ytDlpPath,
             args,
@@ -178,12 +192,14 @@ public sealed class YtDlpExtractor : IMediaExtractor
         return true;
     }
 
-    private static MediaAnalysisResult ParseRootElement(
+    internal static MediaAnalysisResult ParseRootElement(
         JsonElement root,
         Uri originalUri,
         PlatformDescriptor platform,
-        string? validatedReferer = null)
+        string? validatedReferer = null,
+        int? maxItems = null)
     {
+        var effectiveLimit = NormalizePlaylistMaxItems(maxItems);
         var type = GetString(root, "_type") ?? "video";
         var extractorName = GetString(root, "extractor_key") ?? GetString(root, "extractor") ?? "yt-dlp";
         var isHls = DetectHlsFromJsonOrUri(root, originalUri);
@@ -198,18 +214,40 @@ public sealed class YtDlpExtractor : IMediaExtractor
             var colAlbum = GetString(root, "album") ?? colTitle;
             var colThumb = PickThumbnail(root);
             var isAudioHost = IsAudioPlatformOrMusicHost(originalUri, platform);
+            var declaredTotal = GetInt(root, "playlist_count");
 
             var rawItems = new List<MediaItemInfo>();
+            var seenKeys = new HashSet<string>(StringComparer.Ordinal);
+            var hasMoreItems = false;
             var index = 1;
             foreach (var entry in entriesEl.EnumerateArray())
             {
                 if (entry.ValueKind != JsonValueKind.Object) continue;
                 var item = ParseSingleItem(entry, originalUri, platform, index++, isAudioHost, colAlbum, colAuthor, colThumb);
-                if (item is not null)
-                    rawItems.Add(item);
+                if (item is null)
+                    continue;
+
+                var dedupeKey = !string.IsNullOrWhiteSpace(item.Id)
+                    ? $"id:{item.Id}"
+                    : $"url:{UrlValidator.CanonicalizeUrlKey(item.SourceUrl)}";
+                if (!seenKeys.Add(dedupeKey))
+                    continue;
+
+                if (rawItems.Count >= effectiveLimit)
+                {
+                    hasMoreItems = true;
+                    break;
+                }
+
+                rawItems.Add(item);
             }
 
-            if (rawItems.Count == 1 && rawItems[0].Formats.Count > 0)
+            if (!hasMoreItems && declaredTotal is > 0 && declaredTotal.Value > rawItems.Count)
+            {
+                hasMoreItems = true;
+            }
+
+            if (rawItems.Count == 1 && !hasMoreItems && rawItems[0].Formats.Count > 0)
             {
                 var single = rawItems[0];
                 return BuildResult(originalUri, platform, extractorName, false, single.MediaKind, single.Title, single.Author, single.ThumbnailUrl, rawItems, isAlbum: false, isHlsStream: isHls || single.IsHlsStream, refererUrl: validatedReferer);
@@ -229,7 +267,21 @@ public sealed class YtDlpExtractor : IMediaExtractor
                     ? MediaKind.Carousel
                     : MediaKind.Playlist;
 
-                return BuildResult(originalUri, platform, extractorName, true, colKind, finalColTitle, finalColAuthor, finalColThumb, items, isAlbum: isAlbum, isHlsStream: isHls, refererUrl: validatedReferer);
+                return BuildResult(
+                    originalUri,
+                    platform,
+                    extractorName,
+                    true,
+                    colKind,
+                    finalColTitle,
+                    finalColAuthor,
+                    finalColThumb,
+                    items,
+                    isAlbum: isAlbum,
+                    isHlsStream: isHls,
+                    refererUrl: validatedReferer,
+                    hasMoreItems: hasMoreItems,
+                    loadedItemLimit: effectiveLimit);
             }
         }
 
@@ -368,7 +420,9 @@ public sealed class YtDlpExtractor : IMediaExtractor
         List<MediaItemInfo> items,
         bool isAlbum = false,
         bool isHlsStream = false,
-        string? refererUrl = null)
+        string? refererUrl = null,
+        bool hasMoreItems = false,
+        int loadedItemLimit = 0)
     {
         var allFormats = items.SelectMany(i => i.Formats).ToList();
         var resolutions = allFormats
@@ -392,6 +446,8 @@ public sealed class YtDlpExtractor : IMediaExtractor
             ExtractorUsed = $"yt-dlp ({extractorName})",
             SupportsWatermarkFreeStream = items.Any(i => i.IsWatermarkFreeAvailable),
             AvailableResolutions = resolutions,
+            HasMoreItems = hasMoreItems,
+            LoadedItemLimit = loadedItemLimit,
             IsAlbum = isAlbum,
             IsHlsStream = isHlsStream,
             RefererUrl = refererUrl

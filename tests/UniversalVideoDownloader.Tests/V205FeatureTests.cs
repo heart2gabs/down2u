@@ -372,26 +372,11 @@ public sealed class V205FeatureTests : IDisposable
         Assert.Contains("AAC · 48 kHz · Stereo", summary);
     }
 
-    [Fact]
+    [RequiresFfmpegFact]
+    [Trait("Category", "MediaTools")]
     public async Task LocalConverter_RealFfmpegPipeline_TrimResizeLoudnormConcatAndCaptureFrame()
     {
-        var systemFfmpegDir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "down2u", "bin");
-        var ffmpegSrc = Path.Combine(systemFfmpegDir, "ffmpeg.exe");
-        var ffprobeSrc = Path.Combine(systemFfmpegDir, "ffprobe.exe");
-        if (!File.Exists(ffmpegSrc) || !File.Exists(ffprobeSrc))
-            return; // Skip gracefully on CI environments without pre-installed local binaries
-
-        // Copy binaries + generate SHA-256 sidecars into isolated test managed bin dir
-        foreach (var name in new[] { "ffmpeg.exe", "ffprobe.exe" })
-        {
-            var src = Path.Combine(systemFfmpegDir, name);
-            var dst = Path.Combine(_paths.ManagedToolsDirectory, name);
-            File.Copy(src, dst, overwrite: true);
-            var hash = Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(dst))).ToLowerInvariant();
-            await File.WriteAllTextAsync(dst + ".sha256", hash);
-        }
+        VerifiedMediaToolsHelper.ProvisionVerifiedPairInto(_paths);
 
         using var runner = new ProcessRunner();
         using var http = new HttpClient();
@@ -399,6 +384,8 @@ public sealed class V205FeatureTests : IDisposable
         var settingsSvc = new SettingsService(_paths);
         await settingsSvc.LoadAsync();
         var deps = new DependencyManager(_paths, settingsSvc, runner, http, logger);
+        var status = await deps.GetStatusAsync();
+        Assert.True(status.IsFfmpegReady, "Provisioned verified FFmpeg/FFprobe pair must be ready.");
         var hw = new HardwareAccelerationDetector(runner, logger);
         var converter = new LocalMediaConverterService(deps, hw, runner, logger);
 
@@ -742,10 +729,18 @@ public sealed class V205FeatureTests : IDisposable
         Assert.Equal(2, doc.RootElement.GetProperty("apiVersion").GetInt32());
         Assert.True(doc.RootElement.GetProperty("ready").GetBoolean());
 
-        // /api/queue still enforces X-Down2u-Client and Origin headers
+        // /api/queue enforces pairing token + X-Down2u-Client + Origin headers (BUG-014)
+        var unpairedQueueReq = new HttpRequestMessage(HttpMethod.Get, $"http://127.0.0.1:{port}/api/queue");
+        unpairedQueueReq.Headers.Add("Origin", "moz-extension://12345678-1234-1234-1234-1234567890ab");
+        unpairedQueueReq.Headers.Add("X-Down2u-Client", "extension");
+        var unpairedQueueResp = await client.SendAsync(unpairedQueueReq);
+        Assert.Equal(HttpStatusCode.Unauthorized, unpairedQueueResp.StatusCode);
+
+        var pairedToken = bridge.PairExtensionDirectly("moz-extension://12345678-1234-1234-1234-1234567890ab");
         var queueReq = new HttpRequestMessage(HttpMethod.Get, $"http://127.0.0.1:{port}/api/queue");
         queueReq.Headers.Add("Origin", "moz-extension://12345678-1234-1234-1234-1234567890ab");
         queueReq.Headers.Add("X-Down2u-Client", "extension");
+        queueReq.Headers.Add(CompanionBridgeServer.TokenHeaderName, pairedToken);
         var queueResp = await client.SendAsync(queueReq);
         Assert.Equal(HttpStatusCode.OK, queueResp.StatusCode);
     }

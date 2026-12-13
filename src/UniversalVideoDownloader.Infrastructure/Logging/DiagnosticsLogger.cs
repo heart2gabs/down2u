@@ -11,7 +11,9 @@ public sealed class DiagnosticsLogger : IDiagnosticsLogger
     private const long MaxDailyLogFileBytes = 10L * 1024 * 1024; // 10 MB per daily log ceiling (P3-08)
 
     private static readonly Regex UrlRegex = new(@"https?://[^\s<>""']+", RegexOptions.IgnoreCase | RegexOptions.Compiled);
-    private static readonly Regex SensitiveHeaderRegex = new(@"(?im)\b(authorization|proxy-authorization|cookie|set-cookie|referer)\s*:\s*[^\r\n]+", RegexOptions.Compiled);
+    private static readonly Regex SensitiveHeaderRegex = new(
+        @"(?im)\b(authorization|proxy-authorization|cookie|set-cookie|referer)\s*:\s*(?:(?!\s+\b(?:authorization|proxy-authorization|cookie|set-cookie|referer)\s*:)[^\r\n])+",
+        RegexOptions.Compiled);
     private static readonly Regex RefererArgRegex = new(@"(?i)--referer\s+[^\s]+", RegexOptions.Compiled);
 
     private readonly object _gate = new();
@@ -51,7 +53,7 @@ public sealed class DiagnosticsLogger : IDiagnosticsLogger
             {
                 if (lines.Count >= maxLines)
                     lines.Dequeue();
-                lines.Enqueue(line);
+                lines.Enqueue(SanitizeMessage(line));
             }
 
             return string.Join(Environment.NewLine, lines);
@@ -62,13 +64,27 @@ public sealed class DiagnosticsLogger : IDiagnosticsLogger
         }
     }
 
-    private void Write(string level, string category, string message)
+    /// <summary>
+    /// Redacts URLs (including trailing query parameters), sensitive headers, user profiles,
+    /// Windows drive paths, UNC paths, and secret parameters before writing or exporting logs (BUG-026).
+    /// </summary>
+    public static string SanitizeMessage(string? message)
     {
-        var clean = ErrorClassifier.SanitizeTechnicalDetails(message);
-        clean = RefererArgRegex.Replace(clean, "--referer [redacted]");
+        if (string.IsNullOrEmpty(message))
+            return string.Empty;
+
+        // Run URL and header redaction BEFORE secret-param/path scrubbing so angle brackets or tokens
+        // never split a URL and leak query parameters that appear after ?token=... (BUG-026).
+        var clean = RefererArgRegex.Replace(message, "--referer [redacted]");
         clean = UrlRegex.Replace(clean, "[url redacted]");
         clean = SensitiveHeaderRegex.Replace(clean, "$1: [redacted]");
-        clean = clean.Replace("\r\n", " ").Replace('\r', ' ').Replace('\n', ' ');
+        clean = ErrorClassifier.SanitizeTechnicalDetails(clean);
+        return clean.Replace("\r\n", " ").Replace('\r', ' ').Replace('\n', ' ');
+    }
+
+    private void Write(string level, string category, string message)
+    {
+        var clean = SanitizeMessage(message);
         var line = $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] [{level}] [{category}] {clean}{Environment.NewLine}";
         lock (_gate)
         {

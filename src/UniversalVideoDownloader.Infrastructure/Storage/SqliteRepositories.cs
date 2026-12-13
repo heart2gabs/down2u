@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using Microsoft.Data.Sqlite;
 using UniversalVideoDownloader.Core.Enums;
 using UniversalVideoDownloader.Core.Interfaces;
@@ -10,6 +11,7 @@ namespace UniversalVideoDownloader.Infrastructure.Storage;
 public sealed class SqliteConnectionFactory
 {
     private readonly string _connectionString;
+    private readonly SemaphoreSlim _writeGate = new(1, 1);
     private volatile bool _walInitialized;
 
     public SqliteConnectionFactory(AppPaths paths)
@@ -25,7 +27,48 @@ public sealed class SqliteConnectionFactory
         _connectionString = builder.ToString();
     }
 
-    public async Task<SqliteConnection> OpenAsync(CancellationToken cancellationToken = default)
+    /// <summary>
+    /// Opens a SQLite connection on a thread-pool worker so calling code (including WPF Dispatcher)
+    /// is never synchronously blocked by SQLite open/pragma/busy_timeout I/O (BUG-024).
+    /// </summary>
+    public Task<SqliteConnection> OpenAsync(CancellationToken cancellationToken = default) =>
+        Task.Run(() => OpenCoreAsync(cancellationToken), cancellationToken);
+
+    /// <summary>
+    /// Executes a SQLite write operation on a background thread with bounded in-process write concurrency
+    /// so UI threads never block even when another connection holds a SQLite transaction lock (BUG-024).
+    /// </summary>
+    public Task RunWriteAsync(Func<SqliteConnection, Task> operation, CancellationToken cancellationToken = default) =>
+        Task.Run(async () =>
+        {
+            await _writeGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                await using var conn = await OpenCoreAsync(cancellationToken).ConfigureAwait(false);
+                await operation(conn).ConfigureAwait(false);
+            }
+            finally
+            {
+                _writeGate.Release();
+            }
+        }, cancellationToken);
+
+    public Task<T> RunWriteAsync<T>(Func<SqliteConnection, Task<T>> operation, CancellationToken cancellationToken = default) =>
+        Task.Run(async () =>
+        {
+            await _writeGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                await using var conn = await OpenCoreAsync(cancellationToken).ConfigureAwait(false);
+                return await operation(conn).ConfigureAwait(false);
+            }
+            finally
+            {
+                _writeGate.Release();
+            }
+        }, cancellationToken);
+
+    private async Task<SqliteConnection> OpenCoreAsync(CancellationToken cancellationToken)
     {
         var conn = new SqliteConnection(_connectionString);
         await conn.OpenAsync(cancellationToken).ConfigureAwait(false);
@@ -184,44 +227,47 @@ public sealed class SqliteHistoryRepository : IHistoryRepository
             CREATE INDEX IF NOT EXISTS IX_DownloadHistory_CollectionGroup ON DownloadHistory(CollectionGroupId);
             CREATE INDEX IF NOT EXISTS IX_DownloadHistory_CaptureKind ON DownloadHistory(CaptureKind);
             CREATE INDEX IF NOT EXISTS IX_DownloadHistory_IsFavorite ON DownloadHistory(IsFavorite);
+            CREATE INDEX IF NOT EXISTS IX_DownloadHistory_DateId ON DownloadHistory(DownloadedAtUtc DESC, Id DESC);
             """;
         await idxCmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    public async Task AddAsync(HistoryEntry entry, CancellationToken cancellationToken = default)
+    public Task AddAsync(HistoryEntry entry, CancellationToken cancellationToken = default)
     {
         var (normUrl, canonicalMediaId, _) = MediaIdentityHelper.ExtractIdentity(entry.Url, entry.MediaId, entry.PlatformId);
 
-        await using var conn = await _factory.OpenAsync(cancellationToken).ConfigureAwait(false);
-        await using var cmd = conn.CreateCommand();
-        cmd.CommandText = """
-            INSERT OR REPLACE INTO DownloadHistory
-            (Id, Url, MediaId, NormalizedUrl, Title, Author, PlatformId, PlatformName, ThumbnailPath, FilePath, FileSizeBytes, Format, Resolution, DurationSeconds, DownloadedAtUtc, MediaKind, OperationType, CollectionGroupId, CaptureKind, IsFavorite, OcrText)
-            VALUES
-            ($id, $url, $mediaId, $normUrl, $title, $author, $platformId, $platformName, $thumb, $filePath, $size, $format, $res, $dur, $date, $mediaKind, $opType, $groupId, $captureKind, $isFav, $ocrText);
-            """;
-        cmd.Parameters.AddWithValue("$id", entry.Id);
-        cmd.Parameters.AddWithValue("$url", entry.Url);
-        cmd.Parameters.AddWithValue("$mediaId", (object?)canonicalMediaId ?? DBNull.Value);
-        cmd.Parameters.AddWithValue("$normUrl", string.IsNullOrWhiteSpace(normUrl) ? DBNull.Value : normUrl);
-        cmd.Parameters.AddWithValue("$title", entry.Title);
-        cmd.Parameters.AddWithValue("$author", entry.Author ?? string.Empty);
-        cmd.Parameters.AddWithValue("$platformId", entry.PlatformId);
-        cmd.Parameters.AddWithValue("$platformName", entry.PlatformName);
-        cmd.Parameters.AddWithValue("$thumb", (object?)entry.ThumbnailPath ?? DBNull.Value);
-        cmd.Parameters.AddWithValue("$filePath", entry.FilePath);
-        cmd.Parameters.AddWithValue("$size", entry.FileSizeBytes);
-        cmd.Parameters.AddWithValue("$format", entry.Format);
-        cmd.Parameters.AddWithValue("$res", entry.Resolution);
-        cmd.Parameters.AddWithValue("$dur", (object?)entry.DurationSeconds ?? DBNull.Value);
-        cmd.Parameters.AddWithValue("$date", entry.DownloadedAtUtc.ToString("O", CultureInfo.InvariantCulture));
-        cmd.Parameters.AddWithValue("$mediaKind", entry.MediaKind.ToString());
-        cmd.Parameters.AddWithValue("$opType", entry.OperationType.ToString());
-        cmd.Parameters.AddWithValue("$groupId", (object?)entry.CollectionGroupId ?? DBNull.Value);
-        cmd.Parameters.AddWithValue("$captureKind", entry.CaptureKind.HasValue ? entry.CaptureKind.Value.ToString() : DBNull.Value);
-        cmd.Parameters.AddWithValue("$isFav", entry.IsFavorite ? 1 : 0);
-        cmd.Parameters.AddWithValue("$ocrText", string.IsNullOrWhiteSpace(entry.OcrText) ? DBNull.Value : entry.OcrText);
-        await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        return _factory.RunWriteAsync(async conn =>
+        {
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                INSERT OR REPLACE INTO DownloadHistory
+                (Id, Url, MediaId, NormalizedUrl, Title, Author, PlatformId, PlatformName, ThumbnailPath, FilePath, FileSizeBytes, Format, Resolution, DurationSeconds, DownloadedAtUtc, MediaKind, OperationType, CollectionGroupId, CaptureKind, IsFavorite, OcrText)
+                VALUES
+                ($id, $url, $mediaId, $normUrl, $title, $author, $platformId, $platformName, $thumb, $filePath, $size, $format, $res, $dur, $date, $mediaKind, $opType, $groupId, $captureKind, $isFav, $ocrText);
+                """;
+            cmd.Parameters.AddWithValue("$id", entry.Id);
+            cmd.Parameters.AddWithValue("$url", entry.Url);
+            cmd.Parameters.AddWithValue("$mediaId", (object?)canonicalMediaId ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$normUrl", string.IsNullOrWhiteSpace(normUrl) ? DBNull.Value : normUrl);
+            cmd.Parameters.AddWithValue("$title", entry.Title);
+            cmd.Parameters.AddWithValue("$author", entry.Author ?? string.Empty);
+            cmd.Parameters.AddWithValue("$platformId", entry.PlatformId);
+            cmd.Parameters.AddWithValue("$platformName", entry.PlatformName);
+            cmd.Parameters.AddWithValue("$thumb", (object?)entry.ThumbnailPath ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$filePath", entry.FilePath);
+            cmd.Parameters.AddWithValue("$size", entry.FileSizeBytes);
+            cmd.Parameters.AddWithValue("$format", entry.Format);
+            cmd.Parameters.AddWithValue("$res", entry.Resolution);
+            cmd.Parameters.AddWithValue("$dur", (object?)entry.DurationSeconds ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$date", entry.DownloadedAtUtc.ToString("O", CultureInfo.InvariantCulture));
+            cmd.Parameters.AddWithValue("$mediaKind", entry.MediaKind.ToString());
+            cmd.Parameters.AddWithValue("$opType", entry.OperationType.ToString());
+            cmd.Parameters.AddWithValue("$groupId", (object?)entry.CollectionGroupId ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$captureKind", entry.CaptureKind.HasValue ? entry.CaptureKind.Value.ToString() : DBNull.Value);
+            cmd.Parameters.AddWithValue("$isFav", entry.IsFavorite ? 1 : 0);
+            cmd.Parameters.AddWithValue("$ocrText", string.IsNullOrWhiteSpace(entry.OcrText) ? DBNull.Value : entry.OcrText);
+            await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }, cancellationToken);
     }
 
     public Task<IReadOnlyList<HistoryEntry>> QueryAsync(
@@ -262,6 +308,207 @@ public sealed class SqliteHistoryRepository : IHistoryRepository
         await using var cmd = conn.CreateCommand();
 
         var clauses = new List<string>();
+        AppendHistoryFilterClauses(cmd, clauses, search, platformId, format, mediaKind, operationType, captureKind, favoritesOnly);
+
+        var where = clauses.Count > 0 ? "WHERE " + string.Join(" AND ", clauses) : string.Empty;
+        var orderBy = ResolveHistoryOrderBy(sortBy);
+
+        cmd.CommandText = $"""
+            SELECT Id, Url, MediaId, Title, Author, PlatformId, PlatformName, ThumbnailPath, FilePath, FileSizeBytes, Format, Resolution, DurationSeconds, DownloadedAtUtc, MediaKind, OperationType, CollectionGroupId, CaptureKind, IsFavorite, OcrText
+            FROM DownloadHistory
+            {where}
+            ORDER BY {orderBy}
+            LIMIT $limit;
+            """;
+        cmd.Parameters.AddWithValue("$limit", Math.Clamp(limit, 1, 2000));
+
+        var list = new List<HistoryEntry>();
+        await using var reader = await cmd.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            list.Add(ReadHistoryEntry(reader));
+        }
+
+        return list;
+    }
+
+    /// <summary>
+    /// Streams all matching history rows in deterministic keyset-paginated batches with no upper row ceiling (BUG-022).
+    /// Handles identical timestamp/title/size ties safely via the primary key <c>Id</c> tie-breaker.
+    /// </summary>
+    public async IAsyncEnumerable<IReadOnlyList<HistoryEntry>> StreamAllFilteredPagesAsync(
+        string? search = null,
+        string? platformId = null,
+        string? format = null,
+        MediaKind? mediaKind = null,
+        HistoryOperationType? operationType = null,
+        CaptureKind? captureKind = null,
+        bool favoritesOnly = false,
+        string sortBy = "date_desc",
+        int pageSize = 500,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        var effectivePageSize = Math.Clamp(pageSize, 1, 2000);
+        var normalizedSort = sortBy switch
+        {
+            "date_asc" or "title_asc" or "size_desc" => sortBy,
+            _ => "date_desc"
+        };
+        var orderBy = ResolveHistoryOrderBy(normalizedSort);
+
+        string? cursorId = null;
+        string? cursorDateRaw = null;
+        string? cursorTitle = null;
+        long cursorSize = 0;
+
+        while (true)
+        {
+            var pageResult = await Task.Run(async () =>
+            {
+                await using var conn = await _factory.OpenAsync(cancellationToken).ConfigureAwait(false);
+                await using var cmd = conn.CreateCommand();
+
+                var clauses = new List<string>();
+                AppendHistoryFilterClauses(cmd, clauses, search, platformId, format, mediaKind, operationType, captureKind, favoritesOnly);
+
+                if (cursorId is not null)
+                {
+                    switch (normalizedSort)
+                    {
+                        case "date_asc":
+                            clauses.Add("(DownloadedAtUtc > $cursorDate OR (DownloadedAtUtc = $cursorDate AND Id > $cursorId))");
+                            cmd.Parameters.AddWithValue("$cursorDate", cursorDateRaw ?? string.Empty);
+                            cmd.Parameters.AddWithValue("$cursorId", cursorId);
+                            break;
+                        case "title_asc":
+                            clauses.Add("(Title COLLATE NOCASE > $cursorTitle OR (Title COLLATE NOCASE = $cursorTitle AND Id > $cursorId))");
+                            cmd.Parameters.AddWithValue("$cursorTitle", cursorTitle ?? string.Empty);
+                            cmd.Parameters.AddWithValue("$cursorId", cursorId);
+                            break;
+                        case "size_desc":
+                            clauses.Add("(FileSizeBytes < $cursorSize OR (FileSizeBytes = $cursorSize AND (DownloadedAtUtc < $cursorDate OR (DownloadedAtUtc = $cursorDate AND Id < $cursorId))))");
+                            cmd.Parameters.AddWithValue("$cursorSize", cursorSize);
+                            cmd.Parameters.AddWithValue("$cursorDate", cursorDateRaw ?? string.Empty);
+                            cmd.Parameters.AddWithValue("$cursorId", cursorId);
+                            break;
+                        default: // date_desc
+                            clauses.Add("(DownloadedAtUtc < $cursorDate OR (DownloadedAtUtc = $cursorDate AND Id < $cursorId))");
+                            cmd.Parameters.AddWithValue("$cursorDate", cursorDateRaw ?? string.Empty);
+                            cmd.Parameters.AddWithValue("$cursorId", cursorId);
+                            break;
+                    }
+                }
+
+                var where = clauses.Count > 0 ? "WHERE " + string.Join(" AND ", clauses) : string.Empty;
+                cmd.CommandText = $"""
+                    SELECT Id, Url, MediaId, Title, Author, PlatformId, PlatformName, ThumbnailPath, FilePath, FileSizeBytes, Format, Resolution, DurationSeconds, DownloadedAtUtc, MediaKind, OperationType, CollectionGroupId, CaptureKind, IsFavorite, OcrText
+                    FROM DownloadHistory
+                    {where}
+                    ORDER BY {orderBy}
+                    LIMIT $limit;
+                    """;
+                cmd.Parameters.AddWithValue("$limit", effectivePageSize);
+
+                var page = new List<HistoryEntry>(effectivePageSize);
+                string? lastId = null;
+                string? lastDateRaw = null;
+                string? lastTitle = null;
+                long lastSize = 0;
+
+                await using var reader = await cmd.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+                while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                {
+                    var entry = ReadHistoryEntry(reader);
+                    page.Add(entry);
+                    lastId = entry.Id;
+                    lastDateRaw = reader.IsDBNull(13) ? string.Empty : reader.GetString(13);
+                    lastTitle = entry.Title;
+                    lastSize = entry.FileSizeBytes;
+                }
+
+                return (Page: page, LastId: lastId, LastDateRaw: lastDateRaw, LastTitle: lastTitle, LastSize: lastSize);
+            }, cancellationToken).ConfigureAwait(false);
+
+            if (pageResult.Page.Count == 0)
+                yield break;
+
+            yield return pageResult.Page;
+
+            if (pageResult.Page.Count < effectivePageSize || pageResult.LastId is null)
+                yield break;
+
+            cursorId = pageResult.LastId;
+            cursorDateRaw = pageResult.LastDateRaw;
+            cursorTitle = pageResult.LastTitle;
+            cursorSize = pageResult.LastSize;
+        }
+    }
+
+    public async Task<IReadOnlyList<HistoryEntry>> QueryAllFilteredAsync(
+        string? search = null,
+        string? platformId = null,
+        string? format = null,
+        MediaKind? mediaKind = null,
+        HistoryOperationType? operationType = null,
+        CaptureKind? captureKind = null,
+        bool favoritesOnly = false,
+        string sortBy = "date_desc",
+        CancellationToken cancellationToken = default)
+    {
+        var all = new List<HistoryEntry>();
+        await foreach (var page in StreamAllFilteredPagesAsync(
+            search, platformId, format, mediaKind, operationType, captureKind, favoritesOnly, sortBy, pageSize: 500, cancellationToken).ConfigureAwait(false))
+        {
+            all.AddRange(page);
+        }
+
+        return all;
+    }
+
+    public Task<int> CountAllFilteredAsync(
+        string? search = null,
+        string? platformId = null,
+        string? format = null,
+        MediaKind? mediaKind = null,
+        HistoryOperationType? operationType = null,
+        CaptureKind? captureKind = null,
+        bool favoritesOnly = false,
+        CancellationToken cancellationToken = default)
+    {
+        return Task.Run(async () =>
+        {
+            await using var conn = await _factory.OpenAsync(cancellationToken).ConfigureAwait(false);
+            await using var cmd = conn.CreateCommand();
+
+            var clauses = new List<string>();
+            AppendHistoryFilterClauses(cmd, clauses, search, platformId, format, mediaKind, operationType, captureKind, favoritesOnly);
+            var where = clauses.Count > 0 ? "WHERE " + string.Join(" AND ", clauses) : string.Empty;
+
+            cmd.CommandText = $"SELECT COUNT(*) FROM DownloadHistory {where};";
+            var scalar = await cmd.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+            return scalar is null || scalar == DBNull.Value ? 0 : Convert.ToInt32(scalar, CultureInfo.InvariantCulture);
+        }, cancellationToken);
+    }
+
+    private static string ResolveHistoryOrderBy(string sortBy) => sortBy switch
+    {
+        "date_asc" => "DownloadedAtUtc ASC, Id ASC",
+        "title_asc" => "Title COLLATE NOCASE ASC, Id ASC",
+        "size_desc" => "FileSizeBytes DESC, DownloadedAtUtc DESC, Id DESC",
+        _ => "DownloadedAtUtc DESC, Id DESC"
+    };
+
+    private static void AppendHistoryFilterClauses(
+        SqliteCommand cmd,
+        List<string> clauses,
+        string? search,
+        string? platformId,
+        string? format,
+        MediaKind? mediaKind,
+        HistoryOperationType? operationType,
+        CaptureKind? captureKind,
+        bool favoritesOnly)
+    {
         if (!string.IsNullOrWhiteSpace(search))
         {
             var escaped = EscapeLikePattern(search.Trim());
@@ -317,74 +564,53 @@ public sealed class SqliteHistoryRepository : IHistoryRepository
         {
             clauses.Add("IsFavorite = 1");
         }
-
-        var where = clauses.Count > 0 ? "WHERE " + string.Join(" AND ", clauses) : string.Empty;
-        var orderBy = sortBy switch
-        {
-            "date_asc" => "DownloadedAtUtc ASC",
-            "title_asc" => "Title COLLATE NOCASE ASC",
-            "size_desc" => "FileSizeBytes DESC",
-            _ => "DownloadedAtUtc DESC"
-        };
-
-        cmd.CommandText = $"""
-            SELECT Id, Url, MediaId, Title, Author, PlatformId, PlatformName, ThumbnailPath, FilePath, FileSizeBytes, Format, Resolution, DurationSeconds, DownloadedAtUtc, MediaKind, OperationType, CollectionGroupId, CaptureKind, IsFavorite, OcrText
-            FROM DownloadHistory
-            {where}
-            ORDER BY {orderBy}
-            LIMIT $limit;
-            """;
-        cmd.Parameters.AddWithValue("$limit", Math.Clamp(limit, 1, 2000));
-
-        var list = new List<HistoryEntry>();
-        await using var reader = await cmd.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-        {
-            list.Add(ReadHistoryEntry(reader));
-        }
-
-        return list;
     }
 
-    public async Task SetFavoriteAsync(string id, bool isFavorite, CancellationToken cancellationToken = default)
+    public Task SetFavoriteAsync(string id, bool isFavorite, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(id))
-            return;
-        await using var conn = await _factory.OpenAsync(cancellationToken).ConfigureAwait(false);
-        await using var cmd = conn.CreateCommand();
-        cmd.CommandText = "UPDATE DownloadHistory SET IsFavorite = $fav WHERE Id = $id;";
-        cmd.Parameters.AddWithValue("$fav", isFavorite ? 1 : 0);
-        cmd.Parameters.AddWithValue("$id", id);
-        await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            return Task.CompletedTask;
+        return _factory.RunWriteAsync(async conn =>
+        {
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = "UPDATE DownloadHistory SET IsFavorite = $fav WHERE Id = $id;";
+            cmd.Parameters.AddWithValue("$fav", isFavorite ? 1 : 0);
+            cmd.Parameters.AddWithValue("$id", id);
+            await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }, cancellationToken);
     }
 
-    public async Task UpdateOcrTextAsync(string id, string? ocrText, CancellationToken cancellationToken = default)
+    public Task UpdateOcrTextAsync(string id, string? ocrText, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(id))
-            return;
-        await using var conn = await _factory.OpenAsync(cancellationToken).ConfigureAwait(false);
-        await using var cmd = conn.CreateCommand();
-        cmd.CommandText = "UPDATE DownloadHistory SET OcrText = $ocr WHERE Id = $id;";
-        cmd.Parameters.AddWithValue("$ocr", string.IsNullOrWhiteSpace(ocrText) ? DBNull.Value : ocrText);
-        cmd.Parameters.AddWithValue("$id", id);
-        await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            return Task.CompletedTask;
+        return _factory.RunWriteAsync(async conn =>
+        {
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = "UPDATE DownloadHistory SET OcrText = $ocr WHERE Id = $id;";
+            cmd.Parameters.AddWithValue("$ocr", string.IsNullOrWhiteSpace(ocrText) ? DBNull.Value : ocrText);
+            cmd.Parameters.AddWithValue("$id", id);
+            await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }, cancellationToken);
     }
 
-    public async Task<int> DeleteCapturesOlderThanAsync(
+    public Task<int> DeleteCapturesOlderThanAsync(
         DateTime cutoffUtc,
         bool preserveFavorites = true,
         CancellationToken cancellationToken = default)
     {
-        await using var conn = await _factory.OpenAsync(cancellationToken).ConfigureAwait(false);
-        await using var cmd = conn.CreateCommand();
-        var favGuard = preserveFavorites ? " AND IsFavorite = 0" : string.Empty;
-        cmd.CommandText = $"""
-            DELETE FROM DownloadHistory
-            WHERE OperationType = 'Capture'
-              AND DownloadedAtUtc < $cutoff{favGuard};
-            """;
-        cmd.Parameters.AddWithValue("$cutoff", cutoffUtc.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
-        return await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        return _factory.RunWriteAsync(async conn =>
+        {
+            await using var cmd = conn.CreateCommand();
+            var favGuard = preserveFavorites ? " AND IsFavorite = 0" : string.Empty;
+            cmd.CommandText = $"""
+                DELETE FROM DownloadHistory
+                WHERE OperationType = 'Capture'
+                  AND DownloadedAtUtc < $cutoff{favGuard};
+                """;
+            cmd.Parameters.AddWithValue("$cutoff", cutoffUtc.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
+            return await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }, cancellationToken);
     }
 
     public async Task<HistoryEntry?> FindDuplicateAsync(
@@ -559,53 +785,59 @@ public sealed class SqliteHistoryRepository : IHistoryRepository
         };
     }
 
-    public async Task DeleteAsync(string id, CancellationToken cancellationToken = default)
+    public Task DeleteAsync(string id, CancellationToken cancellationToken = default)
     {
-        await using var conn = await _factory.OpenAsync(cancellationToken).ConfigureAwait(false);
-        await using var cmd = conn.CreateCommand();
-        cmd.CommandText = "DELETE FROM DownloadHistory WHERE Id = $id;";
-        cmd.Parameters.AddWithValue("$id", id);
-        await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        return _factory.RunWriteAsync(async conn =>
+        {
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = "DELETE FROM DownloadHistory WHERE Id = $id;";
+            cmd.Parameters.AddWithValue("$id", id);
+            await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }, cancellationToken);
     }
 
-    public async Task DeleteBatchAsync(IEnumerable<string> ids, CancellationToken cancellationToken = default)
+    public Task DeleteBatchAsync(IEnumerable<string> ids, CancellationToken cancellationToken = default)
     {
         var list = ids
             .Where(id => !string.IsNullOrWhiteSpace(id))
             .Distinct(StringComparer.Ordinal)
             .ToList();
         if (list.Count == 0)
-            return;
+            return Task.CompletedTask;
 
-        await using var conn = await _factory.OpenAsync(cancellationToken).ConfigureAwait(false);
-        await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
-        try
+        return _factory.RunWriteAsync(async conn =>
         {
-            await using var cmd = conn.CreateCommand();
-            cmd.Transaction = tx;
-            cmd.CommandText = "DELETE FROM DownloadHistory WHERE Id = $id;";
-            var param = cmd.Parameters.Add("$id", SqliteType.Text);
-            foreach (var id in list)
+            await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+            try
             {
-                param.Value = id;
-                await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-            }
+                await using var cmd = conn.CreateCommand();
+                cmd.Transaction = tx;
+                cmd.CommandText = "DELETE FROM DownloadHistory WHERE Id = $id;";
+                var param = cmd.Parameters.Add("$id", SqliteType.Text);
+                foreach (var id in list)
+                {
+                    param.Value = id;
+                    await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                }
 
-            await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
-        }
-        catch
-        {
-            await tx.RollbackAsync(cancellationToken).ConfigureAwait(false);
-            throw;
-        }
+                await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch
+            {
+                await tx.RollbackAsync(cancellationToken).ConfigureAwait(false);
+                throw;
+            }
+        }, cancellationToken);
     }
 
-    public async Task ClearAsync(CancellationToken cancellationToken = default)
+    public Task ClearAsync(CancellationToken cancellationToken = default)
     {
-        await using var conn = await _factory.OpenAsync(cancellationToken).ConfigureAwait(false);
-        await using var cmd = conn.CreateCommand();
-        cmd.CommandText = "DELETE FROM DownloadHistory;";
-        await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        return _factory.RunWriteAsync(async conn =>
+        {
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = "DELETE FROM DownloadHistory;";
+            await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }, cancellationToken);
     }
 }
 

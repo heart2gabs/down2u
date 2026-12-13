@@ -539,3 +539,27 @@ body {
 .sc-reset:hover {
   color: #F3F4F8;
 }
+
+.status-pill.pairing {
+  background: rgba(167, 204, 247, 0.16);
+  color: #A7CCF7;
+}
+
+.pair-input {
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(203, 216, 245, 0.18);
+  background: #14161D;
+  color: #F3F4F8;
+  font-family: Consolas, "Cascadia Mono", monospace;
+  font-size: 13px;
+  letter-spacing: 0.08em;
+  text-align: center;
+  text-transform: uppercase;
+  outline: none;
+}
+
+.pair-input:focus {
+  border-color: #A7CCF7;
+}

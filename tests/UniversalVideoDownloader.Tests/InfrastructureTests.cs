@@ -445,9 +445,12 @@ public sealed class InfrastructureTests : IDisposable
         Assert.DoesNotContain("sid=12345", content);
     }
 
-    [Fact]
+    [RequiresFfmpegFact]
+    [Trait("Category", "MediaTools")]
     public async Task HardwareAccelerationDetector_ProbesLocalFfmpeg()
     {
+        VerifiedMediaToolsHelper.ProvisionVerifiedPairInto(_paths);
+
         using var runner = new ProcessRunner();
         var logger = new DiagnosticsLogger(_paths);
         var settings = new SettingsService(_paths);
@@ -455,8 +458,7 @@ public sealed class InfrastructureTests : IDisposable
         var depMgr = new DependencyManager(_paths, settings, runner, http, logger);
         var status = await depMgr.GetStatusAsync();
 
-        if (!status.IsFfmpegReady)
-            return;
+        Assert.True(status.IsFfmpegReady, "Provisioned verified FFmpeg/FFprobe pair must be reported ready.");
 
         var detector = new HardwareAccelerationDetector(runner, logger);
         var caps = await detector.DetectAsync(status.FfmpegPath);
@@ -497,9 +499,15 @@ public sealed class InfrastructureTests : IDisposable
         Assert.True(portableX64.IsPortableInstall);
         Assert.Equal("down2u-1.2.0-win-x64-portable.zip", portableX64.AssetName);
 
-        var portableArm = AppUpdateService.ParseReleaseJson(doc.RootElement, "1.1.0", isPortable: false, Architecture.Arm64);
+        var portableArm = AppUpdateService.ParseReleaseJson(doc.RootElement, "1.1.0", isPortable: true, Architecture.Arm64);
         Assert.True(portableArm.IsUpdateAvailable);
+        Assert.True(portableArm.IsPortableInstall);
         Assert.Equal("down2u-1.2.0-win-arm64-portable.zip", portableArm.AssetName);
+
+        var installedArm = AppUpdateService.ParseReleaseJson(doc.RootElement, "1.1.0", isPortable: false, Architecture.Arm64);
+        Assert.True(installedArm.IsUpdateAvailable);
+        Assert.False(installedArm.IsPortableInstall);
+        Assert.Equal("down2u-Setup-1.2.0-win-x64.exe", installedArm.AssetName);
 
         // Refuses update if CHECKSUMS.txt is absent
         const string noChecksumsJson = """
@@ -601,21 +609,36 @@ public sealed class InfrastructureTests : IDisposable
             Assert.Equal(HttpStatusCode.Forbidden, resp.StatusCode);
         }
 
+        // 3b. Unpaired extension (even with valid Origin + CSRF header) is rejected with 401 on protected endpoints (BUG-014)
+        using (var req = new HttpRequestMessage(HttpMethod.Get, $"{baseUrl}/api/queue"))
+        {
+            req.Headers.Add("Origin", "chrome-extension://testext123");
+            req.Headers.Add("X-Down2u-Client", "extension");
+            using var resp = await client.SendAsync(req);
+            Assert.Equal(HttpStatusCode.Unauthorized, resp.StatusCode);
+        }
+
+        // Pair Chromium & Firefox test origins via revocable local pairing tokens
+        var chromiumToken = bridge.PairExtensionDirectly("chrome-extension://testext123", "Test Chromium");
+        var firefoxToken = bridge.PairExtensionDirectly("moz-extension://firefox-test-uuid", "Test Firefox");
+
         // 4. POST with SSRF local address is rejected with 400
         using (var req = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/api/analyze"))
         {
             req.Headers.Add("Origin", "chrome-extension://testext123");
             req.Headers.Add("X-Down2u-Client", "extension");
+            req.Headers.Add(CompanionBridgeServer.TokenHeaderName, chromiumToken);
             req.Content = new StringContent("""{"url":"http://127.0.0.1:8080/internal"}""", Encoding.UTF8, "application/json");
             using var resp = await client.SendAsync(req);
             Assert.Equal(HttpStatusCode.BadRequest, resp.StatusCode);
         }
 
-        // 5. v2.0 GET /api/queue requires CSRF header and returns live queue payload
+        // 5. v2.0 GET /api/queue requires CSRF header + valid paired session and returns live queue payload
         using (var req = new HttpRequestMessage(HttpMethod.Get, $"{baseUrl}/api/queue"))
         {
             req.Headers.Add("Origin", "chrome-extension://testext123");
             req.Headers.Add("X-Down2u-Client", "extension");
+            req.Headers.Add(CompanionBridgeServer.TokenHeaderName, chromiumToken);
             using var resp = await client.SendAsync(req);
             Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
             var json = await resp.Content.ReadAsStringAsync();
@@ -628,6 +651,7 @@ public sealed class InfrastructureTests : IDisposable
         {
             req.Headers.Add("Origin", "moz-extension://firefox-test-uuid");
             req.Headers.Add("X-Down2u-Client", "extension");
+            req.Headers.Add(CompanionBridgeServer.TokenHeaderName, firefoxToken);
             req.Content = new StringContent("""{"url":"https://youtu.be/jNQXAC9IVRw?si=test"}""", Encoding.UTF8, "application/json");
             using var resp = await client.SendAsync(req);
             Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
@@ -640,6 +664,7 @@ public sealed class InfrastructureTests : IDisposable
         {
             req.Headers.Add("Origin", "chrome-extension://testext123");
             req.Headers.Add("X-Down2u-Client", "extension");
+            req.Headers.Add(CompanionBridgeServer.TokenHeaderName, chromiumToken);
             req.Content = new StringContent("""{"url":"https://www.youtube.com/playlist?list=PL12345"}""", Encoding.UTF8, "application/json");
             using var resp = await client.SendAsync(req);
             Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
@@ -651,6 +676,7 @@ public sealed class InfrastructureTests : IDisposable
         {
             req.Headers.Add("Origin", "chrome-extension://testext123");
             req.Headers.Add("X-Down2u-Client", "extension");
+            req.Headers.Add(CompanionBridgeServer.TokenHeaderName, chromiumToken);
             req.Content = new StringContent("""{"jobId":"nonexistent-job"}""", Encoding.UTF8, "application/json");
             using var resp = await client.SendAsync(req);
             Assert.Equal(HttpStatusCode.NotFound, resp.StatusCode);
@@ -670,7 +696,7 @@ public sealed class InfrastructureTests : IDisposable
         }
 
         var rebindQueue = await SendRawTcpAsync(testPort,
-            $"GET /api/queue HTTP/1.1\r\nHost: evil.attacker:{testPort}\r\nX-Down2u-Client: extension\r\nConnection: close\r\n\r\n");
+            $"GET /api/queue HTTP/1.1\r\nHost: evil.attacker:{testPort}\r\nX-Down2u-Client: extension\r\nX-Down2u-Token: {chromiumToken}\r\nConnection: close\r\n\r\n");
         Assert.Contains("403", rebindQueue);
         Assert.DoesNotContain("Sample Active Download", rebindQueue);
 
@@ -682,6 +708,7 @@ public sealed class InfrastructureTests : IDisposable
         using (var req = new HttpRequestMessage(HttpMethod.Get, $"{baseUrl}/api/queue"))
         {
             req.Headers.Add("X-Down2u-Client", "extension");
+            req.Headers.Add(CompanionBridgeServer.TokenHeaderName, chromiumToken);
             using var resp = await client.SendAsync(req);
             Assert.Equal(HttpStatusCode.Forbidden, resp.StatusCode);
         }
@@ -691,6 +718,7 @@ public sealed class InfrastructureTests : IDisposable
         {
             req.Headers.Add("Origin", "chrome-extension://testext123");
             req.Headers.Add("X-Down2u-Client", "extension");
+            req.Headers.Add(CompanionBridgeServer.TokenHeaderName, chromiumToken);
             req.Content = new StringContent("{not-valid-json", Encoding.UTF8, "application/json");
             using var resp = await client.SendAsync(req);
             Assert.Equal(HttpStatusCode.BadRequest, resp.StatusCode);
@@ -720,18 +748,24 @@ public sealed class InfrastructureTests : IDisposable
         var dir = Path.Combine(_tempDir, "partials");
         Directory.CreateDirectory(dir);
         var targetPart = Path.Combine(dir, "Video.mp4.part");
-        var targetFrag = Path.Combine(dir, "Video.f137.mp4.part");
+        var targetYtdl = Path.Combine(dir, "Video.mp4.ytdl");
+        var targetFrag = Path.Combine(dir, "Video.mp4.part-Frag1");
+        var foreignPrefixFrag = Path.Combine(dir, "Video.f137.mp4.part");
         var sibling1 = Path.Combine(dir, "Video (1).mp4.part");
         var sibling2 = Path.Combine(dir, "Video Tutorial.mp4.part");
         File.WriteAllText(targetPart, "a");
-        File.WriteAllText(targetFrag, "b");
+        File.WriteAllText(targetYtdl, "y");
+        File.WriteAllText(targetFrag, "f");
+        File.WriteAllText(foreignPrefixFrag, "b");
         File.WriteAllText(sibling1, "c");
         File.WriteAllText(sibling2, "d");
 
         DownloadManager.CleanupPartialFiles(Path.Combine(dir, "Video.mp4"));
 
         Assert.False(File.Exists(targetPart));
+        Assert.False(File.Exists(targetYtdl));
         Assert.False(File.Exists(targetFrag));
+        Assert.True(File.Exists(foreignPrefixFrag));
         Assert.True(File.Exists(sibling1));
         Assert.True(File.Exists(sibling2));
     }

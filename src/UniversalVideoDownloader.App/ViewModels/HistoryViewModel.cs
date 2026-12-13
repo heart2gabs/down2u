@@ -241,6 +241,45 @@ public sealed partial class HistoryViewModel : ObservableObject
     [RelayCommand]
     public Task RefreshAsync() => RefreshInternalAsync(0);
 
+    private (
+        string? Search,
+        string? PlatformId,
+        string? Format,
+        MediaKind? MediaKind,
+        HistoryOperationType? OperationType,
+        CaptureKind? CaptureKind,
+        bool FavoritesOnly,
+        string SortBy) CaptureCurrentFilterState()
+    {
+        var search = SearchQuery;
+        var plat = SelectedPlatform?.Value;
+        var fmt = SelectedFormat?.Value;
+        var sort = SelectedSort?.Value ?? "date_desc";
+
+        MediaKind? filterKind = SelectedCategoryFilter switch
+        {
+            "video" => MediaKind.Video,
+            "audio" => MediaKind.Audio,
+            "image" => MediaKind.Image,
+            _ => null
+        };
+        HistoryOperationType? filterOp = SelectedCategoryFilter switch
+        {
+            "conversions" => HistoryOperationType.Conversion,
+            "screenshots" or "recordings" or "gifs" => HistoryOperationType.Capture,
+            _ => null
+        };
+        CaptureKind? filterCapture = SelectedCategoryFilter switch
+        {
+            "screenshots" => CaptureKind.Screenshot,
+            "recordings" => CaptureKind.ScreenRecording,
+            "gifs" => CaptureKind.ScreenGif,
+            _ => null
+        };
+        var favoritesOnly = SelectedCategoryFilter == "favorites";
+        return (search, plat, fmt, filterKind, filterOp, filterCapture, favoritesOnly, sort);
+    }
+
     private async Task RefreshInternalAsync(int delayMs)
     {
         var previous = _refreshCts;
@@ -255,42 +294,17 @@ public sealed partial class HistoryViewModel : ObservableObject
             if (delayMs > 0)
                 await Task.Delay(delayMs, ct).ConfigureAwait(false);
 
-            var search = SearchQuery;
-            var plat = SelectedPlatform?.Value;
-            var fmt = SelectedFormat?.Value;
-            var sort = SelectedSort?.Value ?? "date_desc";
-
-            MediaKind? filterKind = SelectedCategoryFilter switch
-            {
-                "video" => MediaKind.Video,
-                "audio" => MediaKind.Audio,
-                "image" => MediaKind.Image,
-                _ => null
-            };
-            HistoryOperationType? filterOp = SelectedCategoryFilter switch
-            {
-                "conversions" => HistoryOperationType.Conversion,
-                "screenshots" or "recordings" or "gifs" => HistoryOperationType.Capture,
-                _ => null
-            };
-            CaptureKind? filterCapture = SelectedCategoryFilter switch
-            {
-                "screenshots" => CaptureKind.Screenshot,
-                "recordings" => CaptureKind.ScreenRecording,
-                "gifs" => CaptureKind.ScreenGif,
-                _ => null
-            };
-            var favoritesOnly = SelectedCategoryFilter == "favorites";
+            var filter = CaptureCurrentFilterState();
 
             var rows = await _historyRepo.QueryCapturesFilteredAsync(
-                search: search,
-                platformId: plat,
-                format: fmt,
-                mediaKind: filterKind,
-                operationType: filterOp,
-                captureKind: filterCapture,
-                favoritesOnly: favoritesOnly,
-                sortBy: sort,
+                search: filter.Search,
+                platformId: filter.PlatformId,
+                format: filter.Format,
+                mediaKind: filter.MediaKind,
+                operationType: filter.OperationType,
+                captureKind: filter.CaptureKind,
+                favoritesOnly: filter.FavoritesOnly,
+                sortBy: filter.SortBy,
                 cancellationToken: ct).ConfigureAwait(false);
 
             // Check File.Exists off the UI thread so offline network paths never freeze scrolling (P2-11)
@@ -493,12 +507,8 @@ public sealed partial class HistoryViewModel : ObservableObject
     private async Task CleanMissingFilesAsync()
     {
         var loc = LocalizationService.Instance;
-        var allRows = await _historyRepo.QueryAsync(limit: 2000);
-        var missingIds = await Task.Run(() =>
-            allRows
-                .Where(r => string.IsNullOrWhiteSpace(r.FilePath) || !File.Exists(r.FilePath))
-                .Select(r => r.Id)
-                .ToList());
+        // Stream every persisted page across the full history (no 2,000-row ceiling - BUG-022)
+        var missingIds = await HistoryExporter.FindMissingFileIdsAsync(_historyRepo, pageSize: 500);
 
         if (missingIds.Count == 0)
         {
@@ -534,16 +544,19 @@ public sealed partial class HistoryViewModel : ObservableObject
         if (string.IsNullOrWhiteSpace(dest))
             return;
 
-        try
-        {
-            var csv = HistoryExporter.ExportToCsv(Entries.Select(e => e.Model));
-            await File.WriteAllTextAsync(dest, csv, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
-            TransientNoticeRequested?.Invoke(this, (loc.Format("History_ExportSuccess", Path.GetFileName(dest)), false));
-        }
-        catch
-        {
-            TransientNoticeRequested?.Invoke(this, (loc["Error_PermissionDenied"], true));
-        }
+        var filter = CaptureCurrentFilterState();
+        var pages = _historyRepo.StreamAllFilteredPagesAsync(
+            search: filter.Search,
+            platformId: filter.PlatformId,
+            format: filter.Format,
+            mediaKind: filter.MediaKind,
+            operationType: filter.OperationType,
+            captureKind: filter.CaptureKind,
+            favoritesOnly: filter.FavoritesOnly,
+            sortBy: filter.SortBy,
+            pageSize: 500);
+
+        await ExportAtomicallyAsync(dest, stream => HistoryExporter.WriteCsvAsync(stream, pages));
     }
 
     [RelayCommand]
@@ -560,22 +573,26 @@ public sealed partial class HistoryViewModel : ObservableObject
         if (string.IsNullOrWhiteSpace(dest))
             return;
 
-        try
-        {
-            var txt = HistoryExporter.ExportToUrlList(Entries.Select(e => e.Model));
-            await File.WriteAllTextAsync(dest, txt, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-            TransientNoticeRequested?.Invoke(this, (loc.Format("History_ExportSuccess", Path.GetFileName(dest)), false));
-        }
-        catch
-        {
-            TransientNoticeRequested?.Invoke(this, (loc["Error_PermissionDenied"], true));
-        }
+        var filter = CaptureCurrentFilterState();
+        var pages = _historyRepo.StreamAllFilteredPagesAsync(
+            search: filter.Search,
+            platformId: filter.PlatformId,
+            format: filter.Format,
+            mediaKind: filter.MediaKind,
+            operationType: filter.OperationType,
+            captureKind: filter.CaptureKind,
+            favoritesOnly: filter.FavoritesOnly,
+            sortBy: filter.SortBy,
+            pageSize: 500);
+
+        await ExportAtomicallyAsync(dest, stream => HistoryExporter.WriteUrlListAsync(stream, pages));
     }
 
     [RelayCommand]
     private async Task ExportJsonAsync()
     {
-        if (Entries.Count == 0)
+        // Full history export honors its label ("Export full history (.json)") across all rows regardless of page/filter caps (BUG-022)
+        if (Entries.Count == 0 && await _historyRepo.CountAllFilteredAsync() == 0)
             return;
 
         var loc = LocalizationService.Instance;
@@ -586,14 +603,33 @@ public sealed partial class HistoryViewModel : ObservableObject
         if (string.IsNullOrWhiteSpace(dest))
             return;
 
+        var pages = _historyRepo.StreamAllFilteredPagesAsync(sortBy: "date_desc", pageSize: 500);
+        await ExportAtomicallyAsync(dest, stream => HistoryExporter.WriteJsonAsync(stream, pages));
+    }
+
+    private async Task ExportAtomicallyAsync(string destinationPath, Func<Stream, Task<int>> writeAction)
+    {
+        var loc = LocalizationService.Instance;
+        var dir = Path.GetDirectoryName(destinationPath);
+        if (!string.IsNullOrWhiteSpace(dir))
+            Directory.CreateDirectory(dir);
+
+        var tempPath = Path.Combine(
+            string.IsNullOrWhiteSpace(dir) ? Path.GetTempPath() : dir,
+            $".{Path.GetFileName(destinationPath)}.{Guid.NewGuid():N}.tmp");
         try
         {
-            var json = HistoryExporter.ExportToJson(Entries.Select(e => e.Model));
-            await File.WriteAllTextAsync(dest, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-            TransientNoticeRequested?.Invoke(this, (loc.Format("History_ExportSuccess", Path.GetFileName(dest)), false));
+            await using (var fs = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, bufferSize: 16384, useAsync: true))
+            {
+                await writeAction(fs).ConfigureAwait(false);
+            }
+
+            File.Move(tempPath, destinationPath, overwrite: true);
+            TransientNoticeRequested?.Invoke(this, (loc.Format("History_ExportSuccess", Path.GetFileName(destinationPath)), false));
         }
         catch
         {
+            try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
             TransientNoticeRequested?.Invoke(this, (loc["Error_PermissionDenied"], true));
         }
     }

@@ -285,12 +285,21 @@
     <sys:String x:Key="Settings_BrowserCompanion">Extensión de navegador (Chromium y Firefox)</sys:String>
     <sys:String x:Key="Settings_BrowserCompanionDesc">Conecta las extensiones de Chrome, Edge, Brave, Opera y Firefox localmente (127.0.0.1) solo en sitios de video compatibles.</sys:String>
     <sys:String x:Key="Settings_OpenExtensionFolder">Abrir carpeta de la extensión</sys:String>
+    <sys:String x:Key="Settings_CompanionPairBtn">Vincular extensión</sys:String>
+    <sys:String x:Key="Settings_CompanionRevokeBtn">Revocar sesiones</sys:String>
+    <sys:String x:Key="Settings_CompanionPairedCount">{0} vinculada(s)</sys:String>
+    <sys:String x:Key="Settings_CompanionUnpaired">No vinculada</sys:String>
+    <sys:String x:Key="Settings_CompanionPairingHint">Código temporal (5 min, un solo uso) — pégalo en la extensión del navegador:</sys:String>
+    <sys:String x:Key="Settings_CompanionPairingCodeCopied">Código de vinculación copiado. Pégalo en la extensión del navegador.</sys:String>
+    <sys:String x:Key="Settings_CompanionSessionsRevoked">Se han revocado todas las sesiones de la extensión.</sys:String>
+    <sys:String x:Key="Settings_CompanionCopyCode">Copiar</sys:String>
     <sys:String x:Key="Settings_AppUpdates">Actualizaciones de la app (GitHub)</sys:String>
     <sys:String x:Key="Settings_AppUpdatesDesc">Comprueba nuevas versiones oficiales en GitHub al iniciar y pregunta antes de actualizar (con SHA-256).</sys:String>
     <sys:String x:Key="Settings_CheckAppUpdate">Buscar actualización</sys:String>
     <sys:String x:Key="Settings_OpenGitHub">Abrir en GitHub</sys:String>
     <sys:String x:Key="Settings_CheckingAppUpdate">Buscando versiones en GitHub...</sys:String>
     <sys:String x:Key="Settings_AppUpdateFound">¡Nueva versión v{0} disponible en GitHub!</sys:String>
+    <sys:String x:Key="Settings_AppUpdateManualRequired">Se encontró la versión v{0}, pero no hay un paquete automático compatible para este canal de instalación. Descárgala manualmente en GitHub Releases.</sys:String>
     <sys:String x:Key="Settings_AppUpToDate">Ya estás usando la versión más reciente (v{0}).</sys:String>
 
     <sys:String x:Key="Update_PromptTitle">Nueva versión de down2u disponible</sys:String>
@@ -319,6 +328,8 @@
     <sys:String x:Key="Error_AccessRestricted">Acceso restringido por la plataforma (región, edad o políticas).</sys:String>
     <sys:String x:Key="Error_NetworkFailure">La conexión a internet falló. Verifica tu red e inténtalo de nuevo.</sys:String>
     <sys:String x:Key="Error_ConversionFailure">FFmpeg falló al combinar o convertir el archivo.</sys:String>
+    <sys:String x:Key="Error_TargetSizeExceeded">No fue posible ajustar el video dentro del tamaño máximo seleccionado. Reduce la duración o aumenta el límite.</sys:String>
+    <sys:String x:Key="Error_ImageTargetSizeMissed">No fue posible alcanzar el tamaño objetivo en KB sin superar el límite. Aumenta el límite o usa un formato con pérdida (JPG/WebP).</sys:String>
     <sys:String x:Key="Error_InsufficientDiskSpace">Espacio insuficiente en disco en la unidad de destino.</sys:String>
     <sys:String x:Key="Error_DuplicateFile">El archivo ya existe en la carpeta de destino y se omitió según la configuración.</sys:String>
     <sys:String x:Key="Error_OutdatedDependencies">El extractor puede estar desactualizado. Actualiza yt-dlp en Configuración &gt; Avanzado.</sys:String>
@@ -357,7 +368,8 @@
     <sys:String x:Key="Notice_FileCopied">Archivo copiado al portapapeles.</sys:String>
     <sys:String x:Key="Notice_FilesCopied">{0} archivos copiados al portapapeles.</sys:String>
 
-    <sys:String x:Key="Converter_PresetLosslessTrim">Recortar sin recodificar (Lossless Trim)</sys:String>
+    <sys:String x:Key="Converter_PresetLosslessTrim">Recortar sin recodificar (Lossless Trim · ajustado por fotograma clave)</sys:String>
+    <sys:String x:Key="Converter_LosslessTrimKeyframeNotice">Recorte sin recodificación ajustado al fotograma clave anterior (duración final: {0}s). Para cortes exactos por fotograma, usa Video Personalizado (recodificación).</sys:String>
     <sys:String x:Key="Converter_PresetEditorPrep">Preparar para Editores (HDR → SDR BT.709 + CFR)</sys:String>
     <sys:String x:Key="Converter_PresetNormalizeLufs">Normalizar Audio (-14 LUFS)</sys:String>
     <sys:String x:Key="Converter_PresetResize">Redimensionar Resolución (1080p / 720p / 480p)</sys:String>
@@ -1048,6 +1060,8 @@
     <sys:String x:Key="Capture_RecLowDiskWarn">Poco espacio en disco</sys:String>
     <sys:String x:Key="Capture_RecSavedNotice">Grabación guardada: {0}</sys:String>
     <sys:String x:Key="Capture_RecStoppedLowDiskNotice">Grabación detenida de forma segura por poco espacio en disco: {0}</sys:String>
+    <sys:String x:Key="Capture_RecPartialMissingAudioNotice">Grabación recuperada sin la pista de audio solicitada: {0}</sys:String>
+    <sys:String x:Key="Capture_RecPartialEncoderInterruptedNotice">Grabación parcial recuperada tras la interrupción del codificador (verifica la duración): {0}</sys:String>
 
     <!-- Configuración -> Captura -->
     <sys:String x:Key="Capture_SettingsEnable">Activar módulo de Captura y Grabación</sys:String>

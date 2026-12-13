@@ -476,8 +476,10 @@ public sealed class V21ImageUpdateTests : IDisposable
         using var http = new HttpClient();
         var depMgr = new DependencyManager(_paths, settingsSvc, runner, http, _logger);
 
-        var resolved = depMgr.ResolveToolPath("gallery-dl.exe");
-        Assert.EndsWith("gallery-dl.exe", resolved, StringComparison.OrdinalIgnoreCase);
+        var installTarget = depMgr.ResolveInstallPath("gallery-dl.exe");
+        Assert.EndsWith("gallery-dl.exe", installTarget, StringComparison.OrdinalIgnoreCase);
+        Assert.False(depMgr.TryResolveVerifiedTool("gallery-dl.exe", out _));
+        Assert.Equal(string.Empty, depMgr.ResolveToolPath("gallery-dl.exe"));
 
         // Install synthetic verified binary + SHA-256 manifest verification
         Directory.CreateDirectory(_paths.ManagedToolsDirectory);

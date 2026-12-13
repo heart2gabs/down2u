@@ -1,7 +1,9 @@
 param(
     [switch]$SkipArm64,
     [switch]$SkipInstaller,
-    [switch]$ForceRefreshTools
+    [switch]$ForceRefreshTools,
+    [switch]$CiStrict,
+    [string]$ExpectedTag = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -9,7 +11,19 @@ $ProgressPreference = "SilentlyContinue"
 $Root = Split-Path -Parent $PSScriptRoot
 $Dist = Join-Path $Root "dist"
 $ToolsCache = Join-Path $Dist "_tools_cache"
-$Version = "2.5.0"
+$VerifyScript = Join-Path $PSScriptRoot "verify-release.ps1"
+
+if ($CiStrict -and ($SkipArm64 -or $SkipInstaller)) {
+    throw "-CiStrict requires the complete release set and cannot be combined with -SkipArm64 or -SkipInstaller."
+}
+
+# Read single source of truth version from Directory.Build.props and verify parity with down2u.iss & optional Git tag (BUG-034)
+[xml]$PropsXml = Get-Content -Path (Join-Path $Root "Directory.Build.props") -Encoding UTF8
+$Version = ($PropsXml.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1).Trim()
+& $VerifyScript -RepoRoot $Root -CheckVersionsOnly -ExpectedTag $ExpectedTag
+if ($LASTEXITCODE -ne 0) {
+    throw "Release version/license pre-check failed (exit $LASTEXITCODE)."
+}
 
 New-Item -ItemType Directory -Force -Path $Dist, $ToolsCache | Out-Null
 
@@ -135,13 +149,19 @@ function Build-Target([string]$Rid) {
 
     Ensure-BundledTools -Rid $Rid -TargetBinDir (Join-Path $staging "bin")
 
-    # Copy documentation, license & Chromium + Firefox companion extensions into distribution
-    Copy-Item (Join-Path $Root "LICENSE") $staging -Force -ErrorAction SilentlyContinue
-    Copy-Item (Join-Path $Root "docs\THIRD_PARTY_LICENSES.md") $staging -Force -ErrorAction SilentlyContinue
-    $extRootSrc = Join-Path $Root "extension"
-    if (Test-Path $extRootSrc) {
-        Copy-Item $extRootSrc (Join-Path $staging "extension") -Recurse -Force
+    # Copy mandatory documentation, licenses & Chromium + Firefox companion extensions into distribution (BUG-034)
+    $licenseSrc = Join-Path $Root "LICENSE"
+    $thirdPartySrc = Join-Path $Root "docs\THIRD_PARTY_LICENSES.md"
+    if (!(Test-Path $licenseSrc) -or !(Test-Path $thirdPartySrc)) {
+        throw "Mandatory LICENSE or docs\THIRD_PARTY_LICENSES.md missing!"
     }
+    Copy-Item $licenseSrc $staging -Force
+    Copy-Item $thirdPartySrc $staging -Force
+    $extRootSrc = Join-Path $Root "extension"
+    if (!(Test-Path $extRootSrc)) {
+        throw "Mandatory companion extension directory missing: $extRootSrc"
+    }
+    Copy-Item $extRootSrc (Join-Path $staging "extension") -Recurse -Force
 
     # Build Portable ZIP (with portable.marker so settings/DB/logs remain self-contained in ./data)
     $portableStaging = Join-Path $Dist "portable-$Rid"
@@ -178,11 +198,39 @@ if (-not $SkipInstaller) {
 
     if ($iscc) {
         & $iscc (Join-Path $PSScriptRoot "down2u.iss")
-        if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed" }
-        Write-Host "  [INSTALLER OK] Built Windows x64 Setup executable in $Dist" -ForegroundColor Green
+        if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed (exit $LASTEXITCODE)" }
+        $expectedSetup = Join-Path $Dist "down2u-Setup-$Version-win-x64.exe"
+        if (!(Test-Path $expectedSetup) -or (Get-Item $expectedSetup).Length -le 0) {
+            throw "Expected installer output was not produced: $expectedSetup"
+        }
+        Write-Host "  [INSTALLER OK] Built Windows x64 Setup executable: $expectedSetup" -ForegroundColor Green
     } else {
-        Write-Warning "Inno Setup (ISCC.exe) not found. Skipping .exe installer build."
+        throw "Inno Setup (ISCC.exe) not found. Install Inno Setup 6 or pass -SkipInstaller explicitly for manual portable-only builds."
     }
+}
+
+# Generate CHECKSUMS.txt over exact release packages and run final integrity verification (BUG-034)
+$pkgFiles = @(Get-ChildItem -Path $Dist -File | Where-Object { $_.Extension -in @(".exe", ".zip") } | Sort-Object Name)
+$checksumLines = foreach ($f in $pkgFiles) {
+    $hash = Get-FileSha256 $f.FullName
+    "$hash  $($f.Name)"
+}
+Set-Content -Path (Join-Path $Dist "CHECKSUMS.txt") -Value $checksumLines -Encoding UTF8
+
+$verifyArgs = @{
+    RepoRoot = $Root
+    DistDir = $Dist
+    ExpectedTag = $ExpectedTag
+}
+if ($CiStrict) {
+    $verifyArgs["RequireCompleteSet"] = $true
+} else {
+    if ($SkipInstaller) { $verifyArgs["AllowSkipInstaller"] = $true }
+    if ($SkipArm64) { $verifyArgs["AllowSkipArm64"] = $true }
+}
+& $VerifyScript @verifyArgs
+if ($LASTEXITCODE -ne 0) {
+    throw "Release verification failed (exit $LASTEXITCODE)."
 }
 
 Write-Host "`n=== Release artifacts in $Dist ===" -ForegroundColor Cyan

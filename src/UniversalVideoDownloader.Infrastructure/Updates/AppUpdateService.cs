@@ -18,6 +18,9 @@ namespace UniversalVideoDownloader.Infrastructure.Updates;
 public sealed class AppUpdateService : IAppUpdateService
 {
     public const string GitHubRepo = "heart2gabs/down2u";
+    public const string PortableTransactionDirPrefix = ".d2u_update_tx_";
+    private const string PortableJournalFileName = "tx.json";
+    private const long MaxPortableExtractedBytes = 1024L * 1024 * 1024; // 1 GB safety ceiling
     private const string LatestReleaseApi = $"https://api.github.com/repos/{GitHubRepo}/releases/latest";
     private static readonly TimeSpan ApiTimeout = TimeSpan.FromSeconds(25);
     private static readonly TimeSpan ChunkReadTimeout = TimeSpan.FromSeconds(45);
@@ -86,7 +89,9 @@ public sealed class AppUpdateService : IAppUpdateService
         var htmlUrl = root.TryGetProperty("html_url", out var htmlEl) ? htmlEl.GetString() : $"https://github.com/{GitHubRepo}/releases";
         var body = root.TryGetProperty("body", out var bodyEl) ? bodyEl.GetString() : null;
 
-        string? setupName = null, setupUrl = null;
+        string? setupExactName = null, setupExactUrl = null;
+        string? setupX64Name = null, setupX64Url = null;
+        string? setupGenericName = null, setupGenericUrl = null;
         string? portableName = null, portableUrl = null;
         string? checksumsUrl = null;
 
@@ -108,8 +113,22 @@ public sealed class AppUpdateService : IAppUpdateService
                 else if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) &&
                          name.Contains("Setup", StringComparison.OrdinalIgnoreCase))
                 {
-                    setupName = name;
-                    setupUrl = url;
+                    if (name.Contains(ridToken, StringComparison.OrdinalIgnoreCase))
+                    {
+                        setupExactName = name;
+                        setupExactUrl = url;
+                    }
+                    else if (name.Contains("win-x64", StringComparison.OrdinalIgnoreCase))
+                    {
+                        setupX64Name = name;
+                        setupX64Url = url;
+                    }
+                    else if (!name.Contains("win-arm64", StringComparison.OrdinalIgnoreCase) &&
+                             !name.Contains("win-x86", StringComparison.OrdinalIgnoreCase))
+                    {
+                        setupGenericName = name;
+                        setupGenericUrl = url;
+                    }
                 }
                 else if (name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) &&
                          name.Contains(ridToken, StringComparison.OrdinalIgnoreCase) &&
@@ -121,14 +140,34 @@ public sealed class AppUpdateService : IAppUpdateService
             }
         }
 
-        // Select installer for installed mode (x64), or portable zip ONLY for portable mode / ARM64 (P2-19)
-        var usePortable = isPortable || arch == Architecture.Arm64;
-        var chosenName = usePortable ? portableName : setupName;
-        var chosenUrl = usePortable ? portableUrl : setupUrl;
+        // Decide distribution channel FIRST, then select a compatible architecture asset within that channel (BUG-029).
+        // Installed copies MUST NEVER implicitly switch to the portable ZIP channel.
+        string? chosenName;
+        string? chosenUrl;
+        if (isPortable)
+        {
+            chosenName = portableName;
+            chosenUrl = portableUrl;
+        }
+        else if (arch == Architecture.Arm64)
+        {
+            // Installed copy on Windows ARM64: prefer native win-arm64 Setup if published; otherwise keep the
+            // x64compatible Inno Setup installer (never a portable ZIP).
+            chosenName = setupExactName ?? setupX64Name ?? setupGenericName;
+            chosenUrl = setupExactUrl ?? setupX64Url ?? setupGenericUrl;
+        }
+        else
+        {
+            // Installed copy on x64: only accept matching win-x64 or generic Setup installer (never arm64 or portable ZIP).
+            chosenName = setupExactName ?? setupGenericName;
+            chosenUrl = setupExactUrl ?? setupGenericUrl;
+        }
 
-        var isNewer = IsNewerVersion(currentVersion, latestVersion) &&
-                      !string.IsNullOrWhiteSpace(chosenUrl) &&
-                      !string.IsNullOrWhiteSpace(checksumsUrl);
+        var versionIsNewer = IsNewerVersion(currentVersion, latestVersion);
+        var hasVerifiedAsset = !string.IsNullOrWhiteSpace(chosenUrl) &&
+                               !string.IsNullOrWhiteSpace(checksumsUrl);
+        var isNewer = versionIsNewer && hasVerifiedAsset;
+        var manualUpdateRequired = versionIsNewer && !hasVerifiedAsset;
 
         return new AppUpdateInfo(
             CurrentVersion: NormalizeVersionString(currentVersion),
@@ -139,7 +178,8 @@ public sealed class AppUpdateService : IAppUpdateService
             AssetName: chosenName,
             AssetDownloadUrl: chosenUrl,
             ChecksumsDownloadUrl: checksumsUrl,
-            IsPortableInstall: usePortable);
+            IsPortableInstall: isPortable,
+            ManualUpdateRequired: manualUpdateRequired);
     }
 
     public async Task<bool> DownloadAndApplyUpdateAsync(
@@ -157,6 +197,24 @@ public sealed class AppUpdateService : IAppUpdateService
         if (string.IsNullOrWhiteSpace(update.ChecksumsDownloadUrl))
         {
             _logger.Error("AppUpdate", "Official release CHECKSUMS.txt is missing; update refused.");
+            return false;
+        }
+
+        if (update.IsPortableInstall != _paths.IsPortableMode)
+        {
+            _logger.Error("AppUpdate", $"Refusing implicit distribution channel switch (runtimePortable={_paths.IsPortableMode}, updatePortable={update.IsPortableInstall}).");
+            return false;
+        }
+
+        if (!_paths.IsPortableMode && update.AssetName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+        {
+            _logger.Error("AppUpdate", "Refusing portable ZIP updater script for an installed copy.");
+            return false;
+        }
+
+        if (_paths.IsPortableMode && !update.AssetName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+        {
+            _logger.Error("AppUpdate", "Refusing installer executable for a portable copy.");
             return false;
         }
 
@@ -194,23 +252,11 @@ public sealed class AppUpdateService : IAppUpdateService
                 progress?.Report((100, "Applying update..."));
                 return true;
             }
-            else if (payloadPath.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+            else if (update.IsPortableInstall && _paths.IsPortableMode && payloadPath.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
             {
                 progress?.Report((92, "Extracting verified portable package..."));
                 var extractDir = Path.Combine(workDir, "extracted");
-                ZipFile.ExtractToDirectory(payloadPath, extractDir, overwriteFiles: true);
-
-                // Handle either flat zip root or single nested root directory
-                var sourceRoot = extractDir;
-                if (!File.Exists(Path.Combine(sourceRoot, "down2u.exe")))
-                {
-                    var subDirs = Directory.GetDirectories(extractDir);
-                    if (subDirs.Length == 1 && File.Exists(Path.Combine(subDirs[0], "down2u.exe")))
-                        sourceRoot = subDirs[0];
-                }
-
-                if (!File.Exists(Path.Combine(sourceRoot, "down2u.exe")))
-                    throw new InvalidOperationException("Portable update archive does not contain down2u.exe.");
+                var sourceRoot = ExtractAndValidatePortableArchive(payloadPath, extractDir);
 
                 var scriptPath = Path.Combine(workDir, "apply-portable-update.ps1");
                 var targetDir = _paths.AppBaseDirectory.TrimEnd('\\', '/');
@@ -239,8 +285,11 @@ public sealed class AppUpdateService : IAppUpdateService
                 psi.ArgumentList.Add("-Work");
                 psi.ArgumentList.Add(workDir);
 
-                Process.Start(psi);
-                _logger.Info("AppUpdate", $"Scheduled verified portable update to v{update.LatestVersion}.");
+                var proc = Process.Start(psi);
+                if (proc is null)
+                    throw new InvalidOperationException("Failed to launch portable updater helper.");
+
+                _logger.Info("AppUpdate", $"Scheduled reversible portable update to v{update.LatestVersion} (staging validated).");
                 progress?.Report((100, "Restarting down2u..."));
                 return true;
             }
@@ -320,13 +369,83 @@ public sealed class AppUpdateService : IAppUpdateService
     }
 
     /// <summary>
-    /// Builds a Windows PowerShell 5.1-safe portable update script that copies files by relative path
-    /// (avoiding Copy-Item directory nesting like bin\bin and extension\extension) and verifies process exit (P1-04).
+    /// Safely extracts a verified portable update archive into <paramref name="extractDir"/> with zip-slip
+    /// path containment and total size checks, returning the resolved payload root containing <c>down2u.exe</c>.
+    /// </summary>
+    public static string ExtractAndValidatePortableArchive(string zipPath, string extractDir)
+    {
+        if (string.IsNullOrWhiteSpace(zipPath) || !File.Exists(zipPath))
+            throw new FileNotFoundException("Portable update archive not found.", zipPath);
+
+        Directory.CreateDirectory(extractDir);
+        var extractRootFull = Path.GetFullPath(extractDir);
+        var extractRootPrefix = extractRootFull.EndsWith(Path.DirectorySeparatorChar)
+            ? extractRootFull
+            : extractRootFull + Path.DirectorySeparatorChar;
+
+        long totalExtracted = 0;
+        using (var archive = ZipFile.OpenRead(zipPath))
+        {
+            if (archive.Entries.Count == 0)
+                throw new InvalidOperationException("Portable update archive is empty.");
+
+            foreach (var entry in archive.Entries)
+            {
+                var destinationPath = Path.GetFullPath(Path.Combine(extractRootFull, entry.FullName));
+                if (!destinationPath.StartsWith(extractRootPrefix, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException($"Unsafe archive path blocked: {entry.FullName}");
+
+                if (string.IsNullOrEmpty(entry.Name))
+                {
+                    Directory.CreateDirectory(destinationPath);
+                    continue;
+                }
+
+                var parent = Path.GetDirectoryName(destinationPath);
+                if (!string.IsNullOrWhiteSpace(parent))
+                    Directory.CreateDirectory(parent);
+
+                using var src = entry.Open();
+                using var dst = new FileStream(destinationPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920);
+                var buffer = new byte[81920];
+                int read;
+                while ((read = src.Read(buffer, 0, buffer.Length)) > 0)
+                {
+                    totalExtracted += read;
+                    if (totalExtracted > MaxPortableExtractedBytes)
+                        throw new InvalidOperationException("Portable update archive exceeded maximum allowed size.");
+                    dst.Write(buffer, 0, read);
+                }
+            }
+        }
+
+        // Handle either flat zip root or single nested root directory
+        var sourceRoot = extractRootFull;
+        if (!File.Exists(Path.Combine(sourceRoot, "down2u.exe")))
+        {
+            var subDirs = Directory.GetDirectories(extractRootFull);
+            if (subDirs.Length == 1 && File.Exists(Path.Combine(subDirs[0], "down2u.exe")))
+                sourceRoot = subDirs[0];
+        }
+
+        var exePath = Path.Combine(sourceRoot, "down2u.exe");
+        if (!File.Exists(exePath) || new FileInfo(exePath).Length == 0)
+            throw new InvalidOperationException("Portable update archive does not contain a valid down2u.exe.");
+
+        return sourceRoot;
+    }
+
+    /// <summary>
+    /// Builds a Windows PowerShell 5.1-safe transactional portable update script that:
+    /// 1) waits for the active process to exit,
+    /// 2) stages and verifies the entire new version on the destination volume BEFORE touching active files,
+    /// 3) records a recovery journal and backups of replaced files while preserving <c>data\</c> and <c>portable.marker</c>,
+    /// 4) swaps files reversibly and rolls back completely to the previous coherent version on any lock/IO/launch error.
     /// </summary>
     public static string BuildPortableUpdateScript()
     {
         var psScript = new StringBuilder();
-        psScript.AppendLine("param([int]$OldPid, [string]$Src, [string]$Dst, [string]$Work)");
+        psScript.AppendLine("param([int]$OldPid, [string]$Src, [string]$Dst, [string]$Work, [switch]$SkipLaunch)");
         psScript.AppendLine("$ErrorActionPreference = 'Stop'");
         psScript.AppendLine("$exited = $false");
         psScript.AppendLine("for ($i = 0; $i -lt 120; $i++) {");
@@ -334,22 +453,350 @@ public sealed class AppUpdateService : IAppUpdateService
         psScript.AppendLine("    Start-Sleep -Milliseconds 250");
         psScript.AppendLine("}");
         psScript.AppendLine("if (-not $exited) { exit 1 }");
+        psScript.AppendLine("if (-not (Test-Path -LiteralPath $Src) -or -not (Test-Path -LiteralPath $Dst)) { exit 2 }");
         psScript.AppendLine("$srcRoot = (Resolve-Path -LiteralPath $Src).Path.TrimEnd('\\', '/')");
         psScript.AppendLine("$dstRoot = (Resolve-Path -LiteralPath $Dst).Path.TrimEnd('\\', '/')");
-        psScript.AppendLine("Get-ChildItem -LiteralPath $srcRoot -Recurse -File -Force | ForEach-Object {");
-        psScript.AppendLine("    $rel = $_.FullName.Substring($srcRoot.Length).TrimStart('\\', '/')");
-        psScript.AppendLine("    $topSegment = ($rel -split '[\\\\/]')[0]");
-        psScript.AppendLine("    if ($topSegment -ieq 'data' -or $topSegment -ieq 'portable.marker') { return }");
-        psScript.AppendLine("    $targetFile = Join-Path $dstRoot $rel");
-        psScript.AppendLine("    $targetParent = Split-Path -Path $targetFile -Parent");
-        psScript.AppendLine("    if (-not (Test-Path -LiteralPath $targetParent)) { New-Item -ItemType Directory -Path $targetParent -Force | Out-Null }");
-        psScript.AppendLine("    Copy-Item -LiteralPath $_.FullName -Destination $targetFile -Force");
+        psScript.AppendLine("$utf8NoBom = New-Object System.Text.UTF8Encoding($false)");
+        psScript.AppendLine("function Write-JournalFile([string]$path, $obj) {");
+        psScript.AppendLine("    $tmp = $path + '.tmp'");
+        psScript.AppendLine("    $json = $obj | ConvertTo-Json -Depth 6");
+        psScript.AppendLine("    [System.IO.File]::WriteAllText($tmp, $json, $utf8NoBom)");
+        psScript.AppendLine("    Move-Item -LiteralPath $tmp -Destination $path -Force");
         psScript.AppendLine("}");
-        psScript.AppendLine("$exe = Join-Path $dstRoot 'down2u.exe'");
-        psScript.AppendLine("if (Test-Path -LiteralPath $exe) { Start-Process -FilePath $exe -WindowStyle Normal }");
-        psScript.AppendLine("Start-Sleep -Seconds 2");
-        psScript.AppendLine("Remove-Item -LiteralPath $Work -Recurse -Force -ErrorAction SilentlyContinue");
+        psScript.AppendLine("function Ensure-ParentDir([string]$filePath, [System.Collections.Generic.List[string]]$createdDirs) {");
+        psScript.AppendLine("    $parent = Split-Path -Path $filePath -Parent");
+        psScript.AppendLine("    if ([string]::IsNullOrWhiteSpace($parent) -or (Test-Path -LiteralPath $parent)) { return }");
+        psScript.AppendLine("    $stack = New-Object System.Collections.Generic.List[string]");
+        psScript.AppendLine("    $cur = $parent");
+        psScript.AppendLine("    while (-not [string]::IsNullOrWhiteSpace($cur) -and -not (Test-Path -LiteralPath $cur)) {");
+        psScript.AppendLine("        $stack.Add($cur)");
+        psScript.AppendLine("        $next = Split-Path -Path $cur -Parent");
+        psScript.AppendLine("        if ($next -eq $cur) { break }");
+        psScript.AppendLine("        $cur = $next");
+        psScript.AppendLine("    }");
+        psScript.AppendLine("    for ($k = $stack.Count - 1; $k -ge 0; $k--) {");
+        psScript.AppendLine("        New-Item -ItemType Directory -Path $stack[$k] -Force | Out-Null");
+        psScript.AppendLine("        if ($null -ne $createdDirs) { $createdDirs.Add($stack[$k]) }");
+        psScript.AppendLine("    }");
+        psScript.AppendLine("}");
+        psScript.AppendLine("$entries = New-Object System.Collections.Generic.List[object]");
+        psScript.AppendLine("$srcFiles = @(Get-ChildItem -LiteralPath $srcRoot -Recurse -File -Force)");
+        psScript.AppendLine("foreach ($f in $srcFiles) {");
+        psScript.AppendLine("    $rel = $f.FullName.Substring($srcRoot.Length).TrimStart('\\', '/')");
+        psScript.AppendLine("    $topSegment = ($rel -split '[\\\\/]')[0]");
+        psScript.AppendLine("    if ($topSegment -ieq 'data' -or $topSegment -ieq 'portable.marker' -or $topSegment.StartsWith('.d2u_update_tx_', [System.StringComparison]::OrdinalIgnoreCase)) { continue }");
+        psScript.AppendLine("    $hash = (Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash.ToLowerInvariant()");
+        psScript.AppendLine("    $entries.Add([pscustomobject]@{ rel = $rel; src = $f.FullName; expectedLength = [long]$f.Length; expectedSha256 = $hash; hadExisting = $false })");
+        psScript.AppendLine("}");
+        psScript.AppendLine("if ($entries.Count -eq 0) { exit 2 }");
+        psScript.AppendLine("$txDir = Join-Path $dstRoot ('.d2u_update_tx_' + [Guid]::NewGuid().ToString('N'))");
+        psScript.AppendLine("$stageDir = Join-Path $txDir 'stage'");
+        psScript.AppendLine("$backupDir = Join-Path $txDir 'backup'");
+        psScript.AppendLine("$evictedDir = Join-Path $txDir 'evicted'");
+        psScript.AppendLine("$journalPath = Join-Path $txDir 'tx.json'");
+        psScript.AppendLine("$evictedList = New-Object System.Collections.Generic.List[string]");
+        psScript.AppendLine("$placedList = New-Object System.Collections.Generic.List[string]");
+        psScript.AppendLine("$createdDirs = New-Object System.Collections.Generic.List[string]");
+        psScript.AppendLine("$journalEntries = New-Object System.Collections.Generic.List[object]");
+        psScript.AppendLine("$swapped = $false");
+        psScript.AppendLine("try {");
+        psScript.AppendLine("    New-Item -ItemType Directory -Path $stageDir -Force | Out-Null");
+        psScript.AppendLine("    New-Item -ItemType Directory -Path $backupDir -Force | Out-Null");
+        psScript.AppendLine("    New-Item -ItemType Directory -Path $evictedDir -Force | Out-Null");
+        psScript.AppendLine("    # Stage and verify the full new version on destination volume BEFORE touching any active file");
+        psScript.AppendLine("    foreach ($e in $entries) {");
+        psScript.AppendLine("        $stagedPath = Join-Path $stageDir $e.rel");
+        psScript.AppendLine("        Ensure-ParentDir $stagedPath $null");
+        psScript.AppendLine("        Copy-Item -LiteralPath $e.src -Destination $stagedPath -Force");
+        psScript.AppendLine("        $stagedItem = Get-Item -LiteralPath $stagedPath");
+        psScript.AppendLine("        $stagedHash = (Get-FileHash -LiteralPath $stagedPath -Algorithm SHA256).Hash.ToLowerInvariant()");
+        psScript.AppendLine("        if ($stagedItem.Length -ne $e.expectedLength -or $stagedHash -ne $e.expectedSha256) {");
+        psScript.AppendLine("            throw ('Staged payload verification failed for ' + $e.rel)");
+        psScript.AppendLine("        }");
+        psScript.AppendLine("        $targetFile = Join-Path $dstRoot $e.rel");
+        psScript.AppendLine("        $exists = Test-Path -LiteralPath $targetFile");
+        psScript.AppendLine("        $e.hadExisting = $exists");
+        psScript.AppendLine("        if ($exists) {");
+        psScript.AppendLine("            $backupPath = Join-Path $backupDir $e.rel");
+        psScript.AppendLine("            Ensure-ParentDir $backupPath $null");
+        psScript.AppendLine("            Copy-Item -LiteralPath $targetFile -Destination $backupPath -Force");
+        psScript.AppendLine("        }");
+        psScript.AppendLine("        $journalEntries.Add([pscustomobject]@{ rel = $e.rel; hadExisting = $exists; expectedLength = $e.expectedLength; expectedSha256 = $e.expectedSha256 })");
+        psScript.AppendLine("    }");
+        psScript.AppendLine("    Write-JournalFile $journalPath ([pscustomobject]@{ state = 'committing'; entries = $journalEntries })");
+        psScript.AppendLine("    # Phase 1: Move existing active files into evictedDir; any locked DLL/EXE aborts cleanly before new files enter");
+        psScript.AppendLine("    foreach ($e in $entries) {");
+        psScript.AppendLine("        if (-not $e.hadExisting) { continue }");
+        psScript.AppendLine("        $targetFile = Join-Path $dstRoot $e.rel");
+        psScript.AppendLine("        $evictedPath = Join-Path $evictedDir $e.rel");
+        psScript.AppendLine("        Ensure-ParentDir $evictedPath $null");
+        psScript.AppendLine("        Move-Item -LiteralPath $targetFile -Destination $evictedPath -Force");
+        psScript.AppendLine("        $evictedList.Add($e.rel)");
+        psScript.AppendLine("    }");
+        psScript.AppendLine("    # Phase 2: Move all verified staged files into active destination");
+        psScript.AppendLine("    foreach ($e in $entries) {");
+        psScript.AppendLine("        $stagedPath = Join-Path $stageDir $e.rel");
+        psScript.AppendLine("        $targetFile = Join-Path $dstRoot $e.rel");
+        psScript.AppendLine("        Ensure-ParentDir $targetFile $createdDirs");
+        psScript.AppendLine("        Move-Item -LiteralPath $stagedPath -Destination $targetFile -Force");
+        psScript.AppendLine("        $placedList.Add($e.rel)");
+        psScript.AppendLine("    }");
+        psScript.AppendLine("    # Phase 3: Verify complete coherent active set");
+        psScript.AppendLine("    foreach ($e in $entries) {");
+        psScript.AppendLine("        $targetFile = Join-Path $dstRoot $e.rel");
+        psScript.AppendLine("        if (-not (Test-Path -LiteralPath $targetFile)) { throw ('Missing updated file: ' + $e.rel) }");
+        psScript.AppendLine("        $item = Get-Item -LiteralPath $targetFile");
+        psScript.AppendLine("        $actualHash = (Get-FileHash -LiteralPath $targetFile -Algorithm SHA256).Hash.ToLowerInvariant()");
+        psScript.AppendLine("        if ($item.Length -ne $e.expectedLength -or $actualHash -ne $e.expectedSha256) {");
+        psScript.AppendLine("            throw ('Post-swap verification failed for ' + $e.rel)");
+        psScript.AppendLine("        }");
+        psScript.AppendLine("    }");
+        psScript.AppendLine("    Write-JournalFile $journalPath ([pscustomobject]@{ state = 'committed'; entries = $journalEntries })");
+        psScript.AppendLine("    $swapped = $true");
+        psScript.AppendLine("    $exe = Join-Path $dstRoot 'down2u.exe'");
+        psScript.AppendLine("    if (-not $SkipLaunch -and (Test-Path -LiteralPath $exe)) {");
+        psScript.AppendLine("        $launched = Start-Process -FilePath $exe -WindowStyle Normal -PassThru");
+        psScript.AppendLine("        Start-Sleep -Seconds 2");
+        psScript.AppendLine("        if ($null -eq $launched) { throw 'Failed to relaunch updated down2u.exe' }");
+        psScript.AppendLine("    }");
+        psScript.AppendLine("    Remove-Item -LiteralPath $txDir -Recurse -Force -ErrorAction SilentlyContinue");
+        psScript.AppendLine("    if (-not [string]::IsNullOrWhiteSpace($Work) -and (Test-Path -LiteralPath $Work)) {");
+        psScript.AppendLine("        Remove-Item -LiteralPath $Work -Recurse -Force -ErrorAction SilentlyContinue");
+        psScript.AppendLine("    }");
+        psScript.AppendLine("    exit 0");
+        psScript.AppendLine("} catch {");
+        psScript.AppendLine("    $rollbackComplete = $true");
+        psScript.AppendLine("    for ($i = $placedList.Count - 1; $i -ge 0; $i--) {");
+        psScript.AppendLine("        $rel = $placedList[$i]");
+        psScript.AppendLine("        $targetFile = Join-Path $dstRoot $rel");
+        psScript.AppendLine("        try { if (Test-Path -LiteralPath $targetFile) { Remove-Item -LiteralPath $targetFile -Force } } catch { $rollbackComplete = $false }");
+        psScript.AppendLine("    }");
+        psScript.AppendLine("    for ($i = $evictedList.Count - 1; $i -ge 0; $i--) {");
+        psScript.AppendLine("        $rel = $evictedList[$i]");
+        psScript.AppendLine("        $targetFile = Join-Path $dstRoot $rel");
+        psScript.AppendLine("        $evictedPath = Join-Path $evictedDir $rel");
+        psScript.AppendLine("        $backupPath = Join-Path $backupDir $rel");
+        psScript.AppendLine("        try {");
+        psScript.AppendLine("            Ensure-ParentDir $targetFile $null");
+        psScript.AppendLine("            if (Test-Path -LiteralPath $evictedPath) { Move-Item -LiteralPath $evictedPath -Destination $targetFile -Force }");
+        psScript.AppendLine("            elseif (Test-Path -LiteralPath $backupPath) { Copy-Item -LiteralPath $backupPath -Destination $targetFile -Force }");
+        psScript.AppendLine("            else { $rollbackComplete = $false }");
+        psScript.AppendLine("        } catch { $rollbackComplete = $false }");
+        psScript.AppendLine("    }");
+        psScript.AppendLine("    for ($i = $createdDirs.Count - 1; $i -ge 0; $i--) {");
+        psScript.AppendLine("        try {");
+        psScript.AppendLine("            $d = $createdDirs[$i]");
+        psScript.AppendLine("            if ((Test-Path -LiteralPath $d) -and @(Get-ChildItem -LiteralPath $d -Force).Count -eq 0) { Remove-Item -LiteralPath $d -Force }");
+        psScript.AppendLine("        } catch { }");
+        psScript.AppendLine("    }");
+        psScript.AppendLine("    if ($rollbackComplete -and (Test-Path -LiteralPath $txDir)) {");
+        psScript.AppendLine("        Remove-Item -LiteralPath $txDir -Recurse -Force -ErrorAction SilentlyContinue");
+        psScript.AppendLine("    }");
+        psScript.AppendLine("    if (-not [string]::IsNullOrWhiteSpace($Work) -and (Test-Path -LiteralPath $Work)) {");
+        psScript.AppendLine("        Remove-Item -LiteralPath $Work -Recurse -Force -ErrorAction SilentlyContinue");
+        psScript.AppendLine("    }");
+        psScript.AppendLine("    exit 1");
+        psScript.AppendLine("}");
         return psScript.ToString();
+    }
+
+    /// <summary>
+    /// Reconciles any interrupted portable update transactions left in <paramref name="appBaseDirectory"/>
+    /// after a crash or power interruption, guaranteeing a coherent complete version while preserving
+    /// <c>data\</c> and <c>portable.marker</c>.
+    /// </summary>
+    public static void ReconcilePendingPortableUpdates(string? appBaseDirectory)
+    {
+        if (string.IsNullOrWhiteSpace(appBaseDirectory) || !Directory.Exists(appBaseDirectory))
+            return;
+
+        string[] txDirs;
+        try
+        {
+            txDirs = Directory.GetDirectories(appBaseDirectory, $"{PortableTransactionDirPrefix}*");
+        }
+        catch
+        {
+            return;
+        }
+
+        var rootFull = Path.GetFullPath(appBaseDirectory);
+        var rootPrefix = rootFull.EndsWith(Path.DirectorySeparatorChar)
+            ? rootFull
+            : rootFull + Path.DirectorySeparatorChar;
+
+        foreach (var txDir in txDirs)
+        {
+            try
+            {
+                var journalPath = Path.Combine(txDir, PortableJournalFileName);
+                if (!File.Exists(journalPath))
+                {
+                    TryDeleteDirectorySafe(txDir);
+                    continue;
+                }
+
+                using var doc = JsonDocument.Parse(File.ReadAllText(journalPath, Encoding.UTF8));
+                var state = doc.RootElement.TryGetProperty("state", out var stateEl)
+                    ? stateEl.GetString()
+                    : null;
+
+                if (string.IsNullOrWhiteSpace(state) ||
+                    state.Equals("staging", StringComparison.OrdinalIgnoreCase) ||
+                    state.Equals("committed", StringComparison.OrdinalIgnoreCase))
+                {
+                    TryDeleteDirectorySafe(txDir);
+                    continue;
+                }
+
+                if (!state.Equals("committing", StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                var entries = ParsePortableJournalEntries(doc.RootElement);
+                if (entries.Count == 0)
+                {
+                    TryDeleteDirectorySafe(txDir);
+                    continue;
+                }
+
+                // Check whether all new files are already complete & verified on disk
+                var allNewVerified = entries.All(e =>
+                {
+                    if (!TryResolveContainedPath(rootFull, rootPrefix, e.Rel, out var targetPath))
+                        return false;
+                    if (!File.Exists(targetPath))
+                        return false;
+                    var info = new FileInfo(targetPath);
+                    if (info.Length != e.ExpectedLength)
+                        return false;
+                    return string.Equals(
+                        DependencyManager.ComputeSha256Hex(targetPath),
+                        e.ExpectedSha256,
+                        StringComparison.OrdinalIgnoreCase);
+                });
+
+                if (allNewVerified)
+                {
+                    TryDeleteDirectorySafe(txDir);
+                    continue;
+                }
+
+                // Interrupted mid-swap: roll back every non-user-data file from evicted/backup
+                var evictedDir = Path.Combine(txDir, "evicted");
+                var backupDir = Path.Combine(txDir, "backup");
+                var restoredAll = true;
+
+                foreach (var e in entries)
+                {
+                    if (IsPreservedPortableUserEntry(e.Rel))
+                        continue;
+
+                    if (!TryResolveContainedPath(rootFull, rootPrefix, e.Rel, out var targetPath))
+                        continue;
+
+                    try
+                    {
+                        if (e.HadExisting)
+                        {
+                            var evictedPath = Path.Combine(evictedDir, e.Rel);
+                            var backupPath = Path.Combine(backupDir, e.Rel);
+                            var parent = Path.GetDirectoryName(targetPath);
+                            if (!string.IsNullOrWhiteSpace(parent))
+                                Directory.CreateDirectory(parent);
+
+                            if (File.Exists(evictedPath))
+                                File.Move(evictedPath, targetPath, overwrite: true);
+                            else if (File.Exists(backupPath))
+                                File.Copy(backupPath, targetPath, overwrite: true);
+                            else
+                                restoredAll = false;
+                        }
+                        else if (File.Exists(targetPath))
+                        {
+                            File.Delete(targetPath);
+                        }
+                    }
+                    catch
+                    {
+                        restoredAll = false;
+                    }
+                }
+
+                if (restoredAll)
+                    TryDeleteDirectorySafe(txDir);
+            }
+            catch
+            {
+                // Best-effort startup recovery
+            }
+        }
+    }
+
+    private sealed record PortableJournalEntry(string Rel, bool HadExisting, long ExpectedLength, string ExpectedSha256);
+
+    private static List<PortableJournalEntry> ParsePortableJournalEntries(JsonElement root)
+    {
+        var list = new List<PortableJournalEntry>();
+        if (!root.TryGetProperty("entries", out var entriesEl))
+            return list;
+
+        if (entriesEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in entriesEl.EnumerateArray())
+            {
+                if (TryParsePortableEntry(item, out var entry))
+                    list.Add(entry);
+            }
+        }
+        else if (entriesEl.ValueKind == JsonValueKind.Object)
+        {
+            if (TryParsePortableEntry(entriesEl, out var entry))
+                list.Add(entry);
+        }
+
+        return list;
+    }
+
+    private static bool TryParsePortableEntry(JsonElement el, out PortableJournalEntry entry)
+    {
+        var rel = el.TryGetProperty("rel", out var relEl) ? relEl.GetString() : null;
+        var hadExisting = el.TryGetProperty("hadExisting", out var hadEl) && hadEl.ValueKind == JsonValueKind.True;
+        var expectedLength = el.TryGetProperty("expectedLength", out var lenEl) && lenEl.TryGetInt64(out var len) ? len : -1;
+        var expectedSha256 = el.TryGetProperty("expectedSha256", out var shaEl) ? shaEl.GetString() ?? string.Empty : string.Empty;
+
+        if (string.IsNullOrWhiteSpace(rel) || expectedLength < 0)
+        {
+            entry = default!;
+            return false;
+        }
+
+        entry = new PortableJournalEntry(rel, hadExisting, expectedLength, expectedSha256);
+        return true;
+    }
+
+    private static bool TryResolveContainedPath(string rootFull, string rootPrefix, string relativePath, out string fullPath)
+    {
+        fullPath = Path.GetFullPath(Path.Combine(rootFull, relativePath));
+        return fullPath.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsPreservedPortableUserEntry(string relativePath)
+    {
+        var trimmed = relativePath.TrimStart('\\', '/');
+        var sepIdx = trimmed.IndexOfAny(['\\', '/']);
+        var top = sepIdx >= 0 ? trimmed[..sepIdx] : trimmed;
+        return top.Equals("data", StringComparison.OrdinalIgnoreCase) ||
+               top.Equals("portable.marker", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static void TryDeleteDirectorySafe(string dir)
+    {
+        try
+        {
+            if (Directory.Exists(dir))
+                Directory.Delete(dir, recursive: true);
+        }
+        catch { }
     }
 
     public static void CleanupStaleUpdateDirectories()

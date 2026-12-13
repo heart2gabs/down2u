@@ -61,8 +61,7 @@ public sealed class GalleryDlExtractor : IMediaExtractor
         int? maxItems = null,
         CancellationToken cancellationToken = default)
     {
-        var galleryDlPath = _dependencies.ResolveToolPath("gallery-dl.exe");
-        if (!DependencyManager.HasRecordedIntegrity(galleryDlPath))
+        if (!_dependencies.TryResolveVerifiedTool("gallery-dl.exe", out var galleryDlPath))
         {
             return null;
         }
@@ -157,8 +156,9 @@ public sealed class GalleryDlExtractor : IMediaExtractor
             var rawTitle = metaObj.HasValue ? ExtractTitle(metaObj.Value) : null;
             var ext = ResolveItemExtension(metaObj, urlCheck.NormalizedUri);
             var mediaKind = ClassifyMediaKind(ext);
-            var width = metaObj.HasValue ? ExtractInt(metaObj.Value, "width", "w", "image_width") : null;
-            var height = metaObj.HasValue ? ExtractInt(metaObj.Value, "height", "h", "image_height") : null;
+            var rawWidth = metaObj.HasValue ? ExtractInt(metaObj.Value, "width", "w", "image_width") : null;
+            var rawHeight = metaObj.HasValue ? ExtractInt(metaObj.Value, "height", "h", "image_height") : null;
+            var (width, height) = ResolveEffectiveGalleryDimensions(metaObj, urlCheck.NormalizedUri, platform.Id, rawWidth, rawHeight);
             var fileSize = metaObj.HasValue ? ExtractLong(metaObj.Value, "filesize", "file_size", "size", "bytes") : null;
             var uploadDate = metaObj.HasValue ? ExtractDate(metaObj.Value) : null;
             var itemId = (metaObj.HasValue ? ExtractId(metaObj.Value) : null)
@@ -289,6 +289,103 @@ public sealed class GalleryDlExtractor : IMediaExtractor
             AvailableResolutions = availableResolutions,
             HasMoreItems = hasMore,
             LoadedItemLimit = requestedLimit
+        };
+    }
+
+    /// <summary>
+    /// Reconciles declared gallery metadata dimensions against derivative URL constraints (such as Flickr
+    /// non-original size suffixes <c>_b</c>, <c>_c</c>, <c>_z</c>, <c>_h</c>, <c>_k</c>) so analysis never
+    /// advertises an unavailable original resolution for a smaller derivative asset (BUG-017).
+    /// </summary>
+    internal static (int? Width, int? Height) ResolveEffectiveGalleryDimensions(
+        JsonElement? metaObj,
+        Uri directUri,
+        string platformId,
+        int? declaredWidth,
+        int? declaredHeight)
+    {
+        var w = declaredWidth;
+        var h = declaredHeight;
+
+        if (metaObj.HasValue)
+        {
+            // Prefer explicit derivative/variant dimensions if gallery-dl exposed them
+            var variantW = ExtractInt(metaObj.Value, "size_width", "media_width");
+            var variantH = ExtractInt(metaObj.Value, "size_height", "media_height");
+            if (variantW is > 0 && variantH is > 0)
+            {
+                w = variantW;
+                h = variantH;
+            }
+        }
+
+        if (w is > 0 && h is > 0 &&
+            (platformId.Equals("flickr", StringComparison.OrdinalIgnoreCase) ||
+             directUri.Host.EndsWith("staticflickr.com", StringComparison.OrdinalIgnoreCase)))
+        {
+            var maxEdgeCap = TryResolveFlickrDerivativeMaxEdge(directUri, metaObj);
+            if (maxEdgeCap is > 0)
+            {
+                var longest = Math.Max(w.Value, h.Value);
+                if (longest > maxEdgeCap.Value)
+                {
+                    var scale = maxEdgeCap.Value / (double)longest;
+                    w = Math.Max(1, (int)Math.Round(w.Value * scale));
+                    h = Math.Max(1, (int)Math.Round(h.Value * scale));
+                }
+            }
+        }
+
+        return (w, h);
+    }
+
+    private static int? TryResolveFlickrDerivativeMaxEdge(Uri directUri, JsonElement? metaObj)
+    {
+        var fileName = Path.GetFileNameWithoutExtension(directUri.AbsolutePath);
+        var suffix = string.Empty;
+        var underscoreIdx = fileName.LastIndexOf('_');
+        if (underscoreIdx > 0 && underscoreIdx + 1 < fileName.Length)
+        {
+            suffix = fileName[(underscoreIdx + 1)..].ToLowerInvariant();
+        }
+
+        if (string.IsNullOrEmpty(suffix) && metaObj.HasValue)
+        {
+            var label = GetFirstString(metaObj.Value, "label", "size");
+            if (!string.IsNullOrWhiteSpace(label))
+            {
+                suffix = label.Trim().ToLowerInvariant() switch
+                {
+                    "large" or "large 1024" => "b",
+                    "medium 800" => "c",
+                    "medium 640" => "z",
+                    "large 1600" => "h",
+                    "large 2048" => "k",
+                    "original" => "o",
+                    _ => string.Empty
+                };
+            }
+        }
+
+        return suffix switch
+        {
+            "s" => 75,
+            "t" => 100,
+            "q" => 150,
+            "m" => 240,
+            "n" => 320,
+            "w" => 400,
+            "z" => 640,
+            "c" => 800,
+            "b" => 1024,
+            "h" => 1600,
+            "k" => 2048,
+            "3k" => 3072,
+            "4k" => 4096,
+            "5k" => 5120,
+            "6k" => 6144,
+            "o" => null, // Original size
+            _ => null
         };
     }
 

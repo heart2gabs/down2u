@@ -795,7 +795,9 @@ public sealed class CaptureCoordinatorService : IDisposable
             if (!started)
             {
                 CloseRecordingHud();
-                NotifyError("Capture_ErrorRecordingFailed");
+                var startErrorKey = (_recorderService as ScreenRecorderService)?.LastStartErrorResourceKey
+                                    ?? "Capture_ErrorRecordingFailed";
+                NotifyError(startErrorKey);
                 return;
             }
 
@@ -834,7 +836,7 @@ public sealed class CaptureCoordinatorService : IDisposable
         CloseRecordingHud();
         RecordingStateChanged?.Invoke(this, RecordingState.Idle);
 
-        if (!result.Success || string.IsNullOrWhiteSpace(result.OutputFilePath))
+        if ((!result.Success && !result.IsPartialRecovery) || string.IsNullOrWhiteSpace(result.OutputFilePath))
         {
             if (!result.WasCancelled)
                 NotifyError(result.ErrorResourceKey ?? "Capture_ErrorRecordingFailed");
@@ -859,7 +861,12 @@ public sealed class CaptureCoordinatorService : IDisposable
 
         var loc = LocalizationService.Instance;
         var fileName = Path.GetFileName(result.OutputFilePath);
-        if (result.StoppedByLowDiskSpace)
+        if (result.IsPartialRecovery)
+        {
+            var warningKey = result.WarningResourceKey ?? "Capture_RecPartialEncoderInterruptedNotice";
+            TransientNoticeRequested?.Invoke(this, (loc.Format(warningKey, fileName), true));
+        }
+        else if (result.StoppedByLowDiskSpace)
             NotifyInfo(loc.Format("Capture_RecStoppedLowDiskNotice", fileName));
         else
             NotifyInfo(loc.Format("Capture_RecSavedNotice", fileName));
@@ -943,12 +950,6 @@ public sealed class CaptureCoordinatorService : IDisposable
         string? windowTitle,
         IntPtr previousHwnd)
     {
-        if (overlayResult.Outcome == CaptureOverlayOutcome.Ocr)
-        {
-            await RunInstantOcrOnBufferAsync(buffer, previousHwnd);
-            return;
-        }
-
         var cap = _settingsService.Current.Capture;
         var exportReq = new CaptureExportRequest
         {
@@ -959,6 +960,20 @@ public sealed class CaptureCoordinatorService : IDisposable
             Annotations = overlayResult.Annotations,
             BeautifulPreset = overlayResult.SelectedBeautifulPreset
         };
+
+        if (overlayResult.Outcome == CaptureOverlayOutcome.Ocr)
+        {
+            var ocrBuffer = await PrepareEditedBufferForOcrAsync(buffer, exportReq);
+            if (ocrBuffer is null)
+            {
+                RestoreFocus(previousHwnd);
+                NotifyError("Error_ConversionFailure");
+                return;
+            }
+
+            await RunInstantOcrOnBufferAsync(ocrBuffer, previousHwnd);
+            return;
+        }
 
         var shouldSave = overlayResult.Outcome is CaptureOverlayOutcome.Save or CaptureOverlayOutcome.SendToConverter or CaptureOverlayOutcome.OpenExternal
                          || cap.AutoSaveCapture
@@ -1002,35 +1017,17 @@ public sealed class CaptureCoordinatorService : IDisposable
         }
 
         // Record in unified SQLite history unless disabled or excluded as redacted sensitive capture
-        var skipHistoryForRedaction = cap.ExcludeRedactedCapturesFromHistory && overlayResult.HasSensitiveRedactions;
-        if (shouldSave &&
-            !string.IsNullOrWhiteSpace(exportRes.OutputFilePath) &&
-            cap.RecordCapturesInHistory &&
-            !skipHistoryForRedaction)
+        var isSensitive = CapturePrivacyPolicy.HasSensitiveRedactions(overlayResult.HasSensitiveRedactions, exportReq.Annotations);
+        if (shouldSave && !string.IsNullOrWhiteSpace(exportRes.OutputFilePath))
         {
-            var entryId = await RecordCaptureInHistoryAsync(
+            await RecordSavedCaptureIfEligibleAsync(
                 exportRes.OutputFilePath,
                 kind,
-                MediaKind.Image,
                 exportRes.OutputWidth,
                 exportRes.OutputHeight,
-                durationSeconds: null,
-                ocrText: null);
-
-            if (cap.AutoIndexCaptureOcr && _componentManager.IsComponentReady(OptionalComponentIds.TesseractCli))
-            {
-                var capturedFile = exportRes.OutputFilePath;
-                _ = Task.Run(async () =>
-                {
-                    try
-                    {
-                        var ocr = await _captureOcr.ExtractTextFromBufferAsync(buffer, ["por", "eng"]).ConfigureAwait(false);
-                        if (ocr.Success && !string.IsNullOrWhiteSpace(ocr.ExtractedText))
-                            await _historyRepo.UpdateOcrTextAsync(entryId, ocr.ExtractedText).ConfigureAwait(false);
-                    }
-                    catch { }
-                });
-            }
+                buffer,
+                exportReq,
+                isSensitive);
         }
 
         // Execute targeted outcome
@@ -1038,7 +1035,7 @@ public sealed class CaptureCoordinatorService : IDisposable
         {
             var bmp = CaptureBitmapHelper.BytesToFrozenBitmapSource(exportRes.EncodedBytes);
             if (bmp is not null)
-                ShowPinnedWindow(bmp, buffer, exportReq);
+                ShowPinnedWindow(bmp, buffer, exportReq, isSensitive);
             RestoreFocus(previousHwnd);
             return;
         }
@@ -1066,7 +1063,62 @@ public sealed class CaptureCoordinatorService : IDisposable
 
         if (cap.ShowFloatingPreview && cap.CapturePostAction != CapturePostAction.AutoCopyOnly)
         {
-            ShowFloatingPreviewForScreenshot(buffer, exportReq, exportRes, kind, windowTitle);
+            ShowFloatingPreviewForScreenshot(buffer, exportReq, exportRes, kind, windowTitle, isSensitive);
+        }
+    }
+
+    private Task<CaptureImageBuffer?> PrepareEditedBufferForOcrAsync(
+        CaptureImageBuffer sourceBuffer,
+        CaptureExportRequest exportReq)
+    {
+        var needsRender = (exportReq.CropRegion is { IsEmpty: false }) ||
+                          (exportReq.Annotations is { Count: > 0 });
+        if (!needsRender)
+            return Task.FromResult<CaptureImageBuffer?>(sourceBuffer);
+
+        // Render crop + all redaction/vector annotations onto a flattened raster without decorative framing
+        return Task.Run(() => _annotationRenderer.RenderToBuffer(sourceBuffer, exportReq, includeBeautifulPreset: false));
+    }
+
+    private async Task RecordSavedCaptureIfEligibleAsync(
+        string outputFilePath,
+        CaptureKind kind,
+        int width,
+        int height,
+        CaptureImageBuffer sourceBuffer,
+        CaptureExportRequest exportReq,
+        bool hasSensitiveRedactions)
+    {
+        var cap = _settingsService.Current.Capture;
+        var isSensitive = CapturePrivacyPolicy.HasSensitiveRedactions(hasSensitiveRedactions, exportReq.Annotations);
+        if (!CapturePrivacyPolicy.ShouldRecordInHistory(cap, isSensitive))
+            return;
+
+        var entryId = await RecordCaptureInHistoryAsync(
+            outputFilePath,
+            kind,
+            MediaKind.Image,
+            width,
+            height,
+            durationSeconds: null,
+            ocrText: null);
+
+        if (CapturePrivacyPolicy.ShouldAutoIndexOcr(cap, isSensitive, _componentManager.IsComponentReady(OptionalComponentIds.TesseractCli)))
+        {
+            var editedOcrBuffer = await PrepareEditedBufferForOcrAsync(sourceBuffer, exportReq);
+            if (editedOcrBuffer is not null)
+            {
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        var ocr = await _captureOcr.ExtractTextFromBufferAsync(editedOcrBuffer, ["por", "eng"]).ConfigureAwait(false);
+                        if (ocr.Success && !string.IsNullOrWhiteSpace(ocr.ExtractedText))
+                            await _historyRepo.UpdateOcrTextAsync(entryId, ocr.ExtractedText).ConfigureAwait(false);
+                    }
+                    catch { }
+                });
+            }
         }
     }
 
@@ -1075,7 +1127,8 @@ public sealed class CaptureCoordinatorService : IDisposable
         CaptureExportRequest exportReq,
         CaptureExportResult exportRes,
         CaptureKind kind,
-        string? windowTitle)
+        string? windowTitle,
+        bool hasSensitiveRedactions)
     {
         CloseFloatingPreview();
         var cap = _settingsService.Current.Capture;
@@ -1093,7 +1146,8 @@ public sealed class CaptureCoordinatorService : IDisposable
             exportRes.OutputFilePath,
             exportRes.EncodedBytes,
             isVideoOrGif: false,
-            durationSeconds: cap.FloatingPreviewDurationSeconds);
+            durationSeconds: cap.FloatingPreviewDurationSeconds,
+            fallbackDragExtension: exportRes.Extension);
 
         preview.CopyRequested += (_, _) =>
         {
@@ -1118,10 +1172,14 @@ public sealed class CaptureCoordinatorService : IDisposable
             if (saved.Success && !string.IsNullOrWhiteSpace(saved.OutputFilePath))
             {
                 preview.UpdateSavedPath(saved.OutputFilePath);
-                if (cap.RecordCapturesInHistory)
-                {
-                    await RecordCaptureInHistoryAsync(saved.OutputFilePath, kind, MediaKind.Image, saved.OutputWidth, saved.OutputHeight, null, null);
-                }
+                await RecordSavedCaptureIfEligibleAsync(
+                    saved.OutputFilePath,
+                    kind,
+                    saved.OutputWidth,
+                    saved.OutputHeight,
+                    sourceBuffer,
+                    exportReq,
+                    hasSensitiveRedactions);
                 NotifyInfo(LocalizationService.Instance.Format("Capture_SavedAndCopiedNotice", Path.GetFileName(saved.OutputFilePath)));
             }
         };
@@ -1134,17 +1192,29 @@ public sealed class CaptureCoordinatorService : IDisposable
         preview.PinRequested += (_, _) =>
         {
             if (bmp is not null)
-                ShowPinnedWindow(bmp, sourceBuffer, exportReq);
+                ShowPinnedWindow(bmp, sourceBuffer, exportReq, hasSensitiveRedactions);
         };
 
         preview.SendToConverterRequested += async (_, _) =>
         {
             var path = preview.ActiveFilePath;
-            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path) || path.Contains("down2u_drag", StringComparison.OrdinalIgnoreCase))
+            if (!preview.HasDefinitiveSavedFile || string.IsNullOrWhiteSpace(path) || !File.Exists(path))
             {
                 var baseName = CaptureFilenameHelper.BuildCaptureBaseName(cap.CaptureFileNameTemplate, kind, exportRes.OutputWidth, exportRes.OutputHeight, windowTitle);
                 var saved = await _annotationRenderer.RenderAndSaveAsync(sourceBuffer, exportReq, cap.CaptureOutputDirectory, baseName, _settingsService.Current.DuplicatePolicy);
                 path = saved.OutputFilePath;
+                if (saved.Success && !string.IsNullOrWhiteSpace(saved.OutputFilePath))
+                {
+                    preview.UpdateSavedPath(saved.OutputFilePath);
+                    await RecordSavedCaptureIfEligibleAsync(
+                        saved.OutputFilePath,
+                        kind,
+                        saved.OutputWidth,
+                        saved.OutputHeight,
+                        sourceBuffer,
+                        exportReq,
+                        hasSensitiveRedactions);
+                }
             }
             if (!string.IsNullOrWhiteSpace(path))
                 SendToConverterRequested?.Invoke(this, path);
@@ -1177,7 +1247,7 @@ public sealed class CaptureCoordinatorService : IDisposable
             subtitle,
             isGif ? "GIF" : Path.GetExtension(rec.OutputFilePath).TrimStart('.').ToUpperInvariant(),
             rec.OutputFilePath,
-            fallbackDragPngBytes: null,
+            fallbackDragBytes: null,
             isVideoOrGif: true,
             durationSeconds: Math.Max(8, cap.FloatingPreviewDurationSeconds));
 
@@ -1216,7 +1286,11 @@ public sealed class CaptureCoordinatorService : IDisposable
         catch { }
     }
 
-    private void ShowPinnedWindow(System.Windows.Media.Imaging.BitmapSource bmp, CaptureImageBuffer srcBuffer, CaptureExportRequest exportReq)
+    private void ShowPinnedWindow(
+        System.Windows.Media.Imaging.BitmapSource bmp,
+        CaptureImageBuffer srcBuffer,
+        CaptureExportRequest exportReq,
+        bool hasSensitiveRedactions)
     {
         var pin = new PinnedCaptureWindow(bmp);
         pin.SaveRequested += async (_, _) =>
@@ -1226,8 +1300,14 @@ public sealed class CaptureCoordinatorService : IDisposable
             var saved = await _annotationRenderer.RenderAndSaveAsync(srcBuffer, exportReq, cap.CaptureOutputDirectory, baseName, _settingsService.Current.DuplicatePolicy);
             if (saved.Success && !string.IsNullOrWhiteSpace(saved.OutputFilePath))
             {
-                if (cap.RecordCapturesInHistory)
-                    await RecordCaptureInHistoryAsync(saved.OutputFilePath, CaptureKind.Screenshot, MediaKind.Image, saved.OutputWidth, saved.OutputHeight, null, null);
+                await RecordSavedCaptureIfEligibleAsync(
+                    saved.OutputFilePath,
+                    CaptureKind.Screenshot,
+                    saved.OutputWidth,
+                    saved.OutputHeight,
+                    srcBuffer,
+                    exportReq,
+                    hasSensitiveRedactions);
                 NotifyInfo(LocalizationService.Instance.Format("Capture_SavedAndCopiedNotice", Path.GetFileName(saved.OutputFilePath)));
             }
         };

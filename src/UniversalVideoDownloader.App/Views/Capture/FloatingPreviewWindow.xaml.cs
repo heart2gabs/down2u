@@ -4,15 +4,17 @@ using System.Windows.Interop;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using UniversalVideoDownloader.App.Services;
+using UniversalVideoDownloader.Core.Services;
 using UniversalVideoDownloader.Infrastructure.Capture;
 
 namespace UniversalVideoDownloader.App.Views.Capture;
 
 public partial class FloatingPreviewWindow : Window
 {
+    private static readonly TimeSpan DragCleanupGraceDelay = TimeSpan.FromSeconds(5);
+
     private readonly DispatcherTimer _autoDismissTimer;
-    private readonly string? _tempDragFilePath;
-    private bool _ownsTempDragFile;
+    private readonly PreviewFileState _fileState;
 
     public event EventHandler? CopyRequested;
     public event EventHandler? SaveRequested;
@@ -21,7 +23,8 @@ public partial class FloatingPreviewWindow : Window
     public event EventHandler? SendToConverterRequested;
     public event EventHandler? OpenFolderRequested;
 
-    public string? ActiveFilePath { get; private set; }
+    public string? ActiveFilePath => _fileState.ActiveFilePath;
+    public bool HasDefinitiveSavedFile => _fileState.HasDefinitiveSavedFile;
 
     public FloatingPreviewWindow(
         BitmapSource? previewBitmap,
@@ -29,9 +32,10 @@ public partial class FloatingPreviewWindow : Window
         string subtitle,
         string badge,
         string? savedFilePath,
-        byte[]? fallbackDragPngBytes,
+        byte[]? fallbackDragBytes,
         bool isVideoOrGif,
-        int durationSeconds)
+        int durationSeconds,
+        string? fallbackDragExtension = null)
     {
         InitializeComponent();
 
@@ -47,31 +51,17 @@ public partial class FloatingPreviewWindow : Window
             SaveBtn.Visibility = Visibility.Collapsed;
         }
 
-        if (!string.IsNullOrWhiteSpace(savedFilePath) && File.Exists(savedFilePath))
+        _fileState = PreviewFileState.Create(savedFilePath, fallbackDragBytes, fallbackDragExtension);
+
+        if (_fileState.HasDefinitiveSavedFile && !string.IsNullOrWhiteSpace(_fileState.SavedFilePath))
         {
-            ActiveFilePath = savedFilePath;
-            FileDragOutHelper.SetFilePath(PreviewContainer, savedFilePath);
+            FileDragOutHelper.SetFilePath(PreviewContainer, _fileState.SavedFilePath);
             FolderBtn.Visibility = Visibility.Visible;
             SaveBtn.Visibility = Visibility.Collapsed;
         }
-        else if (fallbackDragPngBytes is { Length: > 0 })
+        else if (_fileState.IsUsingTempDragFile && !string.IsNullOrWhiteSpace(_fileState.OwnedTempFilePath))
         {
-            // Create a lightweight temporary PNG strictly for instant FileDrop drag-out to Discord/WhatsApp/Explorer
-            try
-            {
-                var dragDir = Path.Combine(Path.GetTempPath(), "down2u_drag");
-                Directory.CreateDirectory(dragDir);
-                _tempDragFilePath = Path.Combine(dragDir, $"capture_{DateTime.Now:yyyyMMdd_HHmmss_fff}.png");
-                File.WriteAllBytes(_tempDragFilePath, fallbackDragPngBytes);
-                _ownsTempDragFile = true;
-                ActiveFilePath = _tempDragFilePath;
-                FileDragOutHelper.SetFilePath(PreviewContainer, _tempDragFilePath);
-            }
-            catch
-            {
-                // Non-fatal
-            }
-
+            FileDragOutHelper.SetFilePath(PreviewContainer, _fileState.OwnedTempFilePath);
             FolderBtn.Visibility = Visibility.Collapsed;
         }
         else
@@ -104,27 +94,20 @@ public partial class FloatingPreviewWindow : Window
         Closed += (_, _) =>
         {
             _autoDismissTimer.Stop();
-            if (_ownsTempDragFile && !string.IsNullOrWhiteSpace(_tempDragFilePath))
-            {
-                var pathToClean = _tempDragFilePath;
-                _ = Task.Run(async () =>
-                {
-                    // Brief delay in case a target app is still reading the dragged file
-                    await Task.Delay(5000).ConfigureAwait(false);
-                    try { if (File.Exists(pathToClean)) File.Delete(pathToClean); } catch { }
-                });
-            }
+            // Always clean up ONLY the owned temporary drag file (even if saved later) after a brief grace window (BUG-027)
+            _ = _fileState.CleanupOwnedTempFileAsync(DragCleanupGraceDelay);
         };
     }
 
     public void UpdateSavedPath(string savedPath)
     {
-        ActiveFilePath = savedPath;
-        _ownsTempDragFile = false;
+        _fileState.SetSavedPath(savedPath);
         FileDragOutHelper.SetFilePath(PreviewContainer, savedPath);
         FolderBtn.Visibility = Visibility.Visible;
         SaveBtn.Visibility = Visibility.Collapsed;
         SubtitleText.Text = Path.GetFileName(savedPath);
+        // Schedule cleanup of the superseded temporary drag copy without touching savedPath (BUG-027)
+        _ = _fileState.CleanupOwnedTempFileAsync(DragCleanupGraceDelay);
     }
 
     private void PositionBottomRight()

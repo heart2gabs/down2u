@@ -118,6 +118,9 @@ public partial class App : Application
             exArgs.SetObserved();
         };
 
+        // Reconcile any interrupted portable update transaction before starting background services (BUG-012)
+        AppUpdateService.ReconcilePendingPortableUpdates(AppContext.BaseDirectory);
+
         // Best-effort cleanup of old installer temp folders from previous updates (P2-19)
         _ = Task.Run(AppUpdateService.CleanupStaleUpdateDirectories);
 
@@ -128,10 +131,11 @@ public partial class App : Application
         var themeManager = _serviceProvider.GetRequiredService<ThemeManager>();
         themeManager.ApplyTheme(settings.Theme, settings.AccentColorHex);
 
+        var appPaths = _serviceProvider.GetRequiredService<AppPaths>();
         var startupService = _serviceProvider.GetRequiredService<WindowsStartupService>();
         if (!isVisualQaMode)
         {
-            startupService.EnsureUriProtocolRegistered();
+            startupService.EnsureUriProtocolRegistered(isPortableMode: appPaths.IsPortableMode);
             if (settings.EnableExplorerContextMenu)
             {
                 startupService.SetExplorerContextMenuEnabled(true);
@@ -505,7 +509,7 @@ public partial class App : Application
         services.AddSingleton<IProfileService, ProfileService>();
         services.AddSingleton<ISettingsService, SettingsService>();
         services.AddSingleton<AiExecutionGate>();
-        services.AddSingleton<ProcessRunner>();
+        services.AddSingleton(sp => new ProcessRunner(sp.GetRequiredService<IDiagnosticsLogger>()));
 
         services.AddSingleton(_ =>
         {

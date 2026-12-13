@@ -348,7 +348,8 @@ public sealed record AppUpdateInfo(
     string? AssetName,
     string? AssetDownloadUrl,
     string? ChecksumsDownloadUrl,
-    bool IsPortableInstall);
+    bool IsPortableInstall,
+    bool ManualUpdateRequired = false);
 
 public sealed record HardwareEncoderCapabilities(
     bool HasNvidiaNvenc,
@@ -460,7 +461,10 @@ public sealed record LocalConversionResult(
     long InputSizeBytes,
     long OutputSizeBytes,
     string? ErrorResourceKey = null,
-    string? TechnicalDetails = null);
+    string? TechnicalDetails = null,
+    bool TargetConstraintMissed = false,
+    string? WarningResourceKey = null,
+    double? MeasuredDurationSeconds = null);
 
 public sealed record LocalImageConvertRequest
 {
@@ -1201,7 +1205,11 @@ public sealed record ScreenRecordingResult(
     bool StoppedByLowDiskSpace = false,
     bool WasCancelled = false,
     string? ErrorResourceKey = null,
-    string? TechnicalDetails = null);
+    string? TechnicalDetails = null,
+    bool IsPartialRecovery = false,
+    bool MissingRequestedAudio = false,
+    bool EncoderExitedAbnormally = false,
+    string? WarningResourceKey = null);
 
 public sealed record ScrollingCaptureRequest
 {

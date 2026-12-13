@@ -33,8 +33,8 @@
     <SolidColorBrush x:Key="ControlFocusBorderBrush" Color="#50B4D4FA" />
 
     <SolidColorBrush x:Key="TextPrimaryBrush" Color="#F3F4F8" />
-    <SolidColorBrush x:Key="TextSecondaryBrush" Color="#989DB0" />
-    <SolidColorBrush x:Key="TextTertiaryBrush" Color="#686D80" />
+    <SolidColorBrush x:Key="TextSecondaryBrush" Color="#A6ACC0" />
+    <SolidColorBrush x:Key="TextTertiaryBrush" Color="#8C92A8" />
 
     <SolidColorBrush x:Key="BadgeNeutralBgBrush" Color="#18CBD8F5" />
     <SolidColorBrush x:Key="SuccessBrush" Color="#6EE7B7" />

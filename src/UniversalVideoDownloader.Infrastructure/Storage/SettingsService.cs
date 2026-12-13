@@ -19,6 +19,17 @@ public sealed class SettingsService : ISettingsService
         Converters = { new JsonStringEnumConverter() }
     };
 
+    private static readonly HashSet<string> KnownAppSettingsKeys = typeof(AppSettings)
+        .GetProperties(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance)
+        .Where(p => p.CanWrite)
+        .Select(p => p.Name)
+        .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+    private static readonly HashSet<string> KnownEnvelopeKeys = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "SchemaVersion", "ExportedAtUtc", "Settings", "Profiles", "CapturePresets"
+    };
+
     private sealed class SettingsBackupEnvelope
     {
         public int SchemaVersion { get; set; } = CurrentBackupSchemaVersion;
@@ -197,53 +208,160 @@ public sealed class SettingsService : ISettingsService
             if (doc.RootElement.ValueKind != JsonValueKind.Object)
                 throw new InvalidDataException("Settings JSON root must be an object.");
 
-            // Support both v2.3+ versioned envelope ({ SchemaVersion, Settings, Profiles, CapturePresets }) and v2.0.5 flat AppSettings JSON
-            if (doc.RootElement.TryGetProperty("Settings", out var settingsEl) &&
-                settingsEl.ValueKind == JsonValueKind.Object)
+            var root = doc.RootElement;
+            var hasSchemaVersion = root.TryGetProperty("SchemaVersion", out var schemaVersionEl);
+            var hasSettingsProp = root.TryGetProperty("Settings", out var settingsEl);
+
+            // Support both v2.3+ versioned envelope ({ SchemaVersion, Settings, Profiles, CapturePresets }) and v2.0.5 flat AppSettings JSON (BUG-023)
+            if (hasSchemaVersion || hasSettingsProp)
             {
+                if (hasSchemaVersion)
+                {
+                    if (schemaVersionEl.ValueKind != JsonValueKind.Number ||
+                        !schemaVersionEl.TryGetInt32(out var version) ||
+                        version < 1 ||
+                        version > CurrentBackupSchemaVersion)
+                    {
+                        throw new InvalidDataException($"Unsupported settings backup schema version (supported: 1..{CurrentBackupSchemaVersion}).");
+                    }
+                }
+
+                if (!hasSettingsProp || settingsEl.ValueKind != JsonValueKind.Object)
+                    throw new InvalidDataException("Settings backup envelope must contain a valid Settings object.");
+
+                ValidateRecognizedSettingsObject(settingsEl);
+
                 imported = JsonSerializer.Deserialize<AppSettings>(settingsEl.GetRawText(), JsonOptions)
                            ?? throw new InvalidDataException("Settings JSON envelope could not be deserialized.");
 
-                if (doc.RootElement.TryGetProperty("Profiles", out var profilesEl) &&
-                    profilesEl.ValueKind == JsonValueKind.Array)
+                if (root.TryGetProperty("Profiles", out var profilesEl))
                 {
-                    importedProfiles = JsonSerializer.Deserialize<List<MediaProfile>>(profilesEl.GetRawText(), JsonOptions);
+                    if (profilesEl.ValueKind != JsonValueKind.Null && profilesEl.ValueKind != JsonValueKind.Array)
+                        throw new InvalidDataException("Settings backup Profiles section must be an array.");
+
+                    if (profilesEl.ValueKind == JsonValueKind.Array)
+                    {
+                        importedProfiles = JsonSerializer.Deserialize<List<MediaProfile>>(profilesEl.GetRawText(), JsonOptions)
+                            ?? throw new InvalidDataException("Settings backup Profiles section could not be deserialized.");
+                        ValidateImportedProfiles(importedProfiles);
+                    }
                 }
 
-                if (doc.RootElement.TryGetProperty("CapturePresets", out var capPresetsEl) &&
-                    capPresetsEl.ValueKind == JsonValueKind.Array)
+                if (root.TryGetProperty("CapturePresets", out var capPresetsEl))
                 {
-                    importedCapturePresets = JsonSerializer.Deserialize<List<CapturePreset>>(capPresetsEl.GetRawText(), JsonOptions);
+                    if (capPresetsEl.ValueKind != JsonValueKind.Null && capPresetsEl.ValueKind != JsonValueKind.Array)
+                        throw new InvalidDataException("Settings backup CapturePresets section must be an array.");
+
+                    if (capPresetsEl.ValueKind == JsonValueKind.Array)
+                    {
+                        importedCapturePresets = JsonSerializer.Deserialize<List<CapturePreset>>(capPresetsEl.GetRawText(), JsonOptions)
+                            ?? throw new InvalidDataException("Settings backup CapturePresets section could not be deserialized.");
+                        ValidateImportedCapturePresets(importedCapturePresets);
+                    }
                 }
             }
             else
             {
+                ValidateRecognizedSettingsObject(root);
                 imported = JsonSerializer.Deserialize<AppSettings>(json, JsonOptions)
                            ?? throw new InvalidDataException("Settings JSON could not be deserialized.");
             }
         }
 
         Normalize(imported);
-        await SaveAsync(imported, cancellationToken).ConfigureAwait(false);
 
-        if (importedProfiles is { Count: > 0 } && _profileService is not null)
-        {
-            await _profileService.ImportProfilesAsync(importedProfiles, cancellationToken).ConfigureAwait(false);
-        }
+        // Snapshot previous settings before writing so any downstream profile/preset failure rolls back cleanly
+        var previousSettingsSnapshot = JsonSerializer.Deserialize<AppSettings>(
+            JsonSerializer.Serialize(Current, JsonOptions), JsonOptions) ?? Current;
+        var hadPreviousFile = File.Exists(_paths.SettingsFilePath);
+        byte[]? previousFileBytes = hadPreviousFile
+            ? await File.ReadAllBytesAsync(_paths.SettingsFilePath, cancellationToken).ConfigureAwait(false)
+            : null;
 
-        if (importedCapturePresets is { Count: > 0 } && _capturePresetRepo is not null)
+        try
         {
-            await _capturePresetRepo.InitializeAsync(cancellationToken).ConfigureAwait(false);
-            foreach (var preset in importedCapturePresets)
+            if (importedProfiles is { Count: > 0 } && _profileService is not null)
             {
-                if (preset is null || string.IsNullOrWhiteSpace(preset.Name))
-                    continue;
-                preset.IsBuiltIn = false;
-                await _capturePresetRepo.UpsertAsync(preset, cancellationToken).ConfigureAwait(false);
+                await _profileService.ImportProfilesAsync(importedProfiles, cancellationToken).ConfigureAwait(false);
             }
+
+            if (importedCapturePresets is { Count: > 0 } && _capturePresetRepo is not null)
+            {
+                await _capturePresetRepo.InitializeAsync(cancellationToken).ConfigureAwait(false);
+                foreach (var preset in importedCapturePresets)
+                {
+                    preset.IsBuiltIn = false;
+                    await _capturePresetRepo.UpsertAsync(preset, cancellationToken).ConfigureAwait(false);
+                }
+            }
+
+            await SaveAsync(imported, cancellationToken).ConfigureAwait(false);
+            return imported;
+        }
+        catch
+        {
+            await _ioLock.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+            try
+            {
+                Current = previousSettingsSnapshot;
+                if (previousFileBytes is not null)
+                {
+                    var tmpRestore = _paths.SettingsFilePath + ".restore.tmp";
+                    await File.WriteAllBytesAsync(tmpRestore, previousFileBytes, CancellationToken.None).ConfigureAwait(false);
+                    File.Move(tmpRestore, _paths.SettingsFilePath, overwrite: true);
+                }
+            }
+            catch
+            {
+                // Best-effort snapshot recovery
+            }
+            finally
+            {
+                _ioLock.Release();
+            }
+
+            throw;
+        }
+    }
+
+    private static void ValidateRecognizedSettingsObject(JsonElement obj)
+    {
+        if (obj.ValueKind != JsonValueKind.Object)
+            throw new InvalidDataException("Settings JSON must be an object.");
+
+        var totalProps = 0;
+        var recognizedProps = 0;
+        foreach (var prop in obj.EnumerateObject())
+        {
+            totalProps++;
+            if (KnownAppSettingsKeys.Contains(prop.Name))
+                recognizedProps++;
         }
 
-        return imported;
+        if (totalProps == 0 || recognizedProps == 0)
+            throw new InvalidDataException("Settings JSON does not contain any recognized down2u configuration fields.");
+
+        // Reject unrelated JSON documents that happen to share a stray key among mostly unknown keys
+        if (recognizedProps < totalProps && recognizedProps * 2 < totalProps)
+            throw new InvalidDataException("Settings JSON contains too many unrecognized fields to be a valid down2u configuration.");
+    }
+
+    private static void ValidateImportedProfiles(List<MediaProfile> profiles)
+    {
+        foreach (var profile in profiles)
+        {
+            if (profile is null || string.IsNullOrWhiteSpace(profile.Name))
+                throw new InvalidDataException("Settings backup contains a malformed profile entry (missing Name).");
+        }
+    }
+
+    private static void ValidateImportedCapturePresets(List<CapturePreset> presets)
+    {
+        foreach (var preset in presets)
+        {
+            if (preset is null || string.IsNullOrWhiteSpace(preset.Name))
+                throw new InvalidDataException("Settings backup contains a malformed capture preset entry (missing Name).");
+        }
     }
 
     public static void RecordRecentOutputDirectory(AppSettings settings, string? directoryPath)

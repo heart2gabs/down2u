@@ -1,4 +1,6 @@
+using System.IO;
 using Microsoft.Win32;
+using UniversalVideoDownloader.Core.Services;
 
 namespace UniversalVideoDownloader.App.Services;
 
@@ -62,16 +64,45 @@ public sealed class WindowsStartupService
     }
 
     /// <summary>
-    /// Registers per-user down2u:// URI protocol (zero admin rights required) so the Chromium
-    /// companion extension can launch down2u cleanly if it is not yet running.
+    /// Registers per-user down2u:// URI protocol (zero admin rights required) so the companion
+    /// extension can launch down2u cleanly if it is not yet running.
+    /// In portable mode, preserves any existing valid HKCU/HKLM owner unless explicitly requested (BUG-033).
     /// </summary>
-    public void EnsureUriProtocolRegistered()
+    public bool EnsureUriProtocolRegistered(bool isPortableMode = false, bool explicitUserOptIn = false)
     {
         try
         {
             var exePath = Environment.ProcessPath;
             if (string.IsNullOrWhiteSpace(exePath))
-                return;
+                return false;
+
+            string? existingHkcu = null;
+            using (var existingHkcuKey = Registry.CurrentUser.OpenSubKey(@"Software\Classes\down2u\shell\open\command", writable: false))
+            {
+                existingHkcu = existingHkcuKey?.GetValue(string.Empty) as string;
+            }
+
+            string? existingHklm = null;
+            try
+            {
+                using var existingHklmKey = Registry.LocalMachine.OpenSubKey(@"Software\Classes\down2u\shell\open\command", writable: false);
+                existingHklm = existingHklmKey?.GetValue(string.Empty) as string;
+            }
+            catch
+            {
+                // Non-fatal if HKLM read is restricted
+            }
+
+            if (!UriProtocolRegistrationPolicy.ShouldWritePerUserRegistration(
+                isPortableMode,
+                exePath,
+                existingHkcu,
+                existingHklm,
+                File.Exists,
+                explicitUserOptIn))
+            {
+                return false;
+            }
 
             using var root = Registry.CurrentUser.CreateSubKey(@"Software\Classes\down2u");
             root.SetValue(string.Empty, "URL:down2u Protocol");
@@ -82,10 +113,35 @@ public sealed class WindowsStartupService
 
             using var cmdKey = root.CreateSubKey(@"shell\open\command");
             cmdKey.SetValue(string.Empty, $"\"{exePath}\" \"%1\"");
+            return true;
         }
         catch
         {
             // Non-fatal if registry access is restricted
+            return false;
+        }
+    }
+
+    public bool TryRemoveOwnedUriProtocol()
+    {
+        try
+        {
+            var exePath = Environment.ProcessPath;
+            string? existingHkcu = null;
+            using (var existingHkcuKey = Registry.CurrentUser.OpenSubKey(@"Software\Classes\down2u\shell\open\command", writable: false))
+            {
+                existingHkcu = existingHkcuKey?.GetValue(string.Empty) as string;
+            }
+
+            if (!UriProtocolRegistrationPolicy.ShouldRemovePerUserRegistration(exePath, existingHkcu))
+                return false;
+
+            Registry.CurrentUser.DeleteSubKeyTree(@"Software\Classes\down2u", throwOnMissingSubKey: false);
+            return true;
+        }
+        catch
+        {
+            return false;
         }
     }
 

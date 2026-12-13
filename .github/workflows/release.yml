@@ -18,37 +18,77 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Validate release tag, version parity & licenses
+        id: version-check
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $expectedTag = ''
+          if ('${{ github.ref }}'.StartsWith('refs/tags/v')) {
+            $expectedTag = '${{ github.ref }}'
+          }
+          $out = & .\installer\verify-release.ps1 -CheckVersionsOnly -ExpectedTag $expectedTag
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $verLine = ($out | Where-Object { $_ -like 'RELEASE_VERSION=*' } | Select-Object -Last 1)
+          if ([string]::IsNullOrWhiteSpace($verLine)) { throw 'Failed resolving RELEASE_VERSION.' }
+          $ver = $verLine.Substring('RELEASE_VERSION='.Length).Trim()
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "expected_tag=$expectedTag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
       - name: Setup .NET 10 SDK
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
 
       - name: Run unit & infrastructure tests
-        run: dotnet test UniversalVideoDownloader.slnx -c Release --filter "Category!=LiveE2E"
-
-      - name: Install Inno Setup 6
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet test UniversalVideoDownloader.slnx -c Release --filter "Category!=LiveE2E"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Install and verify Inno Setup 6
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
           choco install innosetup --no-progress -y
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $iscc = @(
+            "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe",
+            "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+            "C:\Program Files\Inno Setup 6\ISCC.exe"
+          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) {
+            $cmd = Get-Command iscc -ErrorAction SilentlyContinue
+            if ($cmd) { $iscc = $cmd.Source }
+          }
+          if (-not $iscc) { throw "ISCC.exe is required in CI release workflow but was not found after installation." }
+          Write-Host "Verified ISCC.exe at $iscc"
 
       - name: Build x64/ARM64 portable packages & Windows Setup
         shell: pwsh
         run: |
-          powershell -ExecutionPolicy Bypass -File .\installer\build-release.ps1
+          $ErrorActionPreference = 'Stop'
+          & .\installer\build-release.ps1 -CiStrict -ExpectedTag "${{ steps.version-check.outputs.expected_tag }}"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Remove-Item .\dist\_tools_cache, .\dist\staging-win-x64, .\dist\staging-win-arm64 -Recurse -Force -ErrorAction SilentlyContinue
-          $lines = Get-ChildItem .\dist -File | Where-Object { $_.Name -ne "CHECKSUMS.txt" } | Sort-Object Name | ForEach-Object {
-            $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-            "$hash  $($_.Name)"
-          }
-          Set-Content -Path .\dist\CHECKSUMS.txt -Value $lines -Encoding UTF8
+
+      - name: Verify complete release artifact set & SHA-256 checksums
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & .\installer\verify-release.ps1 -RequireCompleteSet -ExpectedTag "${{ steps.version-check.outputs.expected_tag }}"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
           name: down2u-release-packages
+          if-no-files-found: error
           path: |
-            dist/*.exe
-            dist/*.zip
+            dist/down2u-Setup-${{ steps.version-check.outputs.version }}-win-x64.exe
+            dist/down2u-${{ steps.version-check.outputs.version }}-win-x64-portable.zip
+            dist/down2u-${{ steps.version-check.outputs.version }}-win-arm64-portable.zip
             dist/CHECKSUMS.txt
 
       - name: Publish GitHub Release
@@ -56,9 +96,11 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
+          fail_on_unmatched_files: true
           files: |
-            dist/*.exe
-            dist/*.zip
+            dist/down2u-Setup-${{ steps.version-check.outputs.version }}-win-x64.exe
+            dist/down2u-${{ steps.version-check.outputs.version }}-win-x64-portable.zip
+            dist/down2u-${{ steps.version-check.outputs.version }}-win-arm64-portable.zip
             dist/CHECKSUMS.txt
 
   publish-winget:

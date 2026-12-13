@@ -222,10 +222,37 @@
                             </Grid>
 
                             <WrapPanel Margin="0,12,0,0">
-                                <Button Style="{StaticResource SecondaryButton}" MinHeight="34" Padding="14,6"
+                                <Button Style="{StaticResource SecondaryButton}" MinHeight="34" Padding="14,6" Margin="0,0,8,6"
+                                        Command="{Binding GenerateCompanionPairingCodeCommand}"
+                                        Content="{DynamicResource Settings_CompanionPairBtn}" />
+                                <Button Style="{StaticResource SecondaryButton}" MinHeight="34" Padding="14,6" Margin="0,0,8,6"
+                                        Command="{Binding RevokeCompanionSessionsCommand}"
+                                        Visibility="{Binding HasPairedCompanionSessions, Converter={StaticResource BoolToVis}}"
+                                        Content="{DynamicResource Settings_CompanionRevokeBtn}" />
+                                <Button Style="{StaticResource SecondaryButton}" MinHeight="34" Padding="14,6" Margin="0,0,0,6"
                                         Command="{Binding OpenExtensionFolderCommand}"
                                         Content="{DynamicResource Settings_OpenExtensionFolder}" />
                             </WrapPanel>
+
+                            <Border Margin="0,6,0,0" Padding="12,8" CornerRadius="8"
+                                    Background="{DynamicResource AccentSubtleBrush}"
+                                    Visibility="{Binding CompanionPairingCode, Converter={StaticResource StringToVis}}">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                                        <TextBlock Text="{DynamicResource Settings_CompanionPairingHint}" Style="{StaticResource SecondaryText}" FontSize="11" TextWrapping="Wrap" />
+                                        <TextBlock Text="{Binding CompanionPairingCode}" FontFamily="Consolas" FontSize="15" FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource AccentBrush}" Margin="0,2,0,0" />
+                                    </StackPanel>
+                                    <Button Grid.Column="1" Style="{StaticResource SecondaryButton}" MinHeight="30" Padding="10,4" Margin="10,0,0,0"
+                                            VerticalAlignment="Center"
+                                            Command="{Binding CopyCompanionPairingCodeCommand}"
+                                            Content="{DynamicResource Settings_CompanionCopyCode}" />
+                                </Grid>
+                            </Border>
                         </StackPanel>
                     </Border>
 

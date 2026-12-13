@@ -134,13 +134,53 @@ public static partial class UrlValidator
         return Validate(trimmed);
     }
 
+    /// <summary>
+    /// Builds a canonical comparison key for URL deduplication and caching:
+    /// scheme and host are normalized to lowercase (default ports stripped), while
+    /// case-sensitive components (path, query string, fragment) preserve exact casing (BUG-021).
+    /// </summary>
+    public static string CanonicalizeUrlKey(Uri uri)
+    {
+        ArgumentNullException.ThrowIfNull(uri);
+
+        var scheme = uri.Scheme.ToLowerInvariant();
+        var host = uri.IsAbsoluteUri ? uri.IdnHost.ToLowerInvariant() : string.Empty;
+        if (uri.HostNameType == UriHostNameType.IPv6 && !host.StartsWith('['))
+            host = $"[{host}]";
+
+        var portPart = uri.IsDefaultPort ? string.Empty : $":{uri.Port}";
+        var pathAndQuery = uri.PathAndQuery;
+        var fragment = uri.Fragment;
+        return $"{scheme}://{host}{portPart}{pathAndQuery}{fragment}";
+    }
+
+    public static string CanonicalizeUrlKey(string? rawUrl)
+    {
+        if (string.IsNullOrWhiteSpace(rawUrl))
+            return string.Empty;
+
+        var trimmed = rawUrl.Trim();
+        var validation = Validate(trimmed);
+        if (validation.IsValid && validation.NormalizedUri is not null)
+            return CanonicalizeUrlKey(validation.NormalizedUri);
+
+        if (Uri.TryCreate(trimmed, UriKind.Absolute, out var parsed) &&
+            (parsed.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) ||
+             parsed.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)))
+        {
+            return CanonicalizeUrlKey(parsed);
+        }
+
+        return trimmed;
+    }
+
     public static IReadOnlyList<Uri> ExtractValidUrls(string? text)
     {
         if (string.IsNullOrWhiteSpace(text))
             return [];
 
         var results = new List<Uri>();
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
 
         // First try matching explicit http(s) links inside arbitrary text
         foreach (Match match in HttpUrlRegex().Matches(text))
@@ -149,7 +189,7 @@ public static partial class UrlValidator
             var validation = Validate(candidate);
             if (validation.IsValid && validation.NormalizedUri is not null)
             {
-                var key = validation.NormalizedUri.AbsoluteUri;
+                var key = CanonicalizeUrlKey(validation.NormalizedUri);
                 if (seen.Add(key))
                     results.Add(validation.NormalizedUri);
             }
@@ -169,7 +209,7 @@ public static partial class UrlValidator
             var validation = Validate(cleanLine);
             if (validation.IsValid && validation.NormalizedUri is not null)
             {
-                var key = validation.NormalizedUri.AbsoluteUri;
+                var key = CanonicalizeUrlKey(validation.NormalizedUri);
                 if (seen.Add(key))
                     results.Add(validation.NormalizedUri);
             }

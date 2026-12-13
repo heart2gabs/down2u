@@ -120,12 +120,12 @@ public static class PlatformRegistry
             CompatibilityNote: "Public photos and albums via optional gallery-dl component; private or restricted photos respect platform permissions.",
             SupportsImageGalleries: true),
 
-        new("deviantart", "DeviantArt", ["deviantart.com", "fav.me", "sta.sh"],
+        new("deviantart", "DeviantArt", ["deviantart.com", "fav.me", "sta.sh", "wixmp.com"],
             PlatformSupportLevel.VerifiedWithLimits, "gallery-dl", SupportsCarousels: true,
             CompatibilityNote: "Public deviations and galleries via optional gallery-dl component; mature or subscriber-only content respects platform limits.",
             SupportsImageGalleries: true),
 
-        new("soundcloud", "SoundCloud", ["soundcloud.com", "m.soundcloud.com", "on.soundcloud.com"],
+        new("soundcloud", "SoundCloud", ["soundcloud.com", "m.soundcloud.com", "on.soundcloud.com", "snd.sc"],
             PlatformSupportLevel.VerifiedWithLimits, "yt-dlp", SupportsPlaylists: true,
             CompatibilityNote: "Public tracks, sets and albums with cover art & metadata; SoundCloud Go+ / preview-only or private tracks respect platform DRM and access rules."),
 

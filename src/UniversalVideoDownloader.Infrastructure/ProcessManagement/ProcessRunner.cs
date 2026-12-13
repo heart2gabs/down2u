@@ -1,6 +1,8 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
 using System.Text;
+using UniversalVideoDownloader.Core.Interfaces;
 using UniversalVideoDownloader.Core.Services;
 
 namespace UniversalVideoDownloader.Infrastructure.ProcessManagement;
@@ -9,7 +11,41 @@ public sealed record ProcessExecutionResult(int ExitCode, string StandardOutput,
 
 public sealed class ProcessRunner : IDisposable
 {
-    private readonly WindowsJobObject _jobObject = new();
+    private readonly WindowsJobObject _jobObject;
+    private readonly IDiagnosticsLogger? _logger;
+    private readonly JobObjectFailurePolicy _failurePolicy;
+    private readonly ConcurrentDictionary<int, Process> _fallbackTrackedProcesses = new();
+    private int _degradedAssignmentCount;
+    private bool _disposed;
+
+    public bool IsJobObjectProtectionActive => _jobObject.IsActive;
+    public int DegradedAssignmentCount => Volatile.Read(ref _degradedAssignmentCount);
+    public string? LastJobObjectWarning { get; private set; }
+    public int TrackedFallbackProcessCount => _fallbackTrackedProcesses.Count;
+
+    public ProcessRunner(IDiagnosticsLogger? logger = null)
+        : this(new WindowsJobObject(), logger, JobObjectFailurePolicy.FallbackWithWarning)
+    {
+    }
+
+    internal ProcessRunner(
+        WindowsJobObject jobObject,
+        IDiagnosticsLogger? logger = null,
+        JobObjectFailurePolicy failurePolicy = JobObjectFailurePolicy.FallbackWithWarning)
+    {
+        _jobObject = jobObject;
+        _logger = logger;
+        _failurePolicy = failurePolicy;
+
+        if (!_jobObject.IsActive)
+        {
+            var warning = $"Windows Job Object initialization degraded at {_jobObject.InitFailureStage ?? "Unknown"} (Win32Error={_jobObject.InitWin32ErrorCode}); policy={_failurePolicy}.";
+            LastJobObjectWarning = warning;
+            _logger?.Warn("ProcessRunner", warning);
+        }
+
+        AppDomain.CurrentDomain.ProcessExit += OnAppDomainProcessExit;
+    }
 
     public async Task<ProcessExecutionResult> RunBufferedAsync(
         string executablePath,
@@ -111,7 +147,7 @@ public sealed class ProcessRunner : IDisposable
             throw new InvalidOperationException($"Failed to start process: {Path.GetFileName(executablePath)}");
         }
 
-        _jobObject.TryAssignProcess(process);
+        var trackedPid = SuperviseChildProcess(process, exeFileName);
 
         using var registration = cancellationToken.Register(() =>
         {
@@ -149,6 +185,11 @@ public sealed class ProcessRunner : IDisposable
                 // Ignore race
             }
             throw;
+        }
+        finally
+        {
+            if (trackedPid.HasValue)
+                _fallbackTrackedProcesses.TryRemove(trackedPid.Value, out _);
         }
 
         await Task.WhenAll(stdoutTask, stderrTask).ConfigureAwait(false);
@@ -190,7 +231,7 @@ public sealed class ProcessRunner : IDisposable
             throw new InvalidOperationException($"Failed to start process: {Path.GetFileName(executablePath)}");
         }
 
-        _jobObject.TryAssignProcess(process);
+        var trackedPid = SuperviseChildProcess(process, Path.GetFileName(executablePath));
 
         using var registration = cancellationToken.Register(() =>
         {
@@ -225,6 +266,11 @@ public sealed class ProcessRunner : IDisposable
                 // Ignore race
             }
             throw;
+        }
+        finally
+        {
+            if (trackedPid.HasValue)
+                _fallbackTrackedProcesses.TryRemove(trackedPid.Value, out _);
         }
 
         return process.ExitCode;
@@ -306,8 +352,81 @@ public sealed class ProcessRunner : IDisposable
         }
     }
 
+    private int? SuperviseChildProcess(Process process, string exeFileName)
+    {
+        var assignment = _jobObject.AssignProcess(process);
+        if (assignment.Succeeded)
+            return null;
+
+        // If the short-lived child already exited naturally before assignment, no fallback leak exists
+        if (string.Equals(assignment.Stage, "ProcessAlreadyExited", StringComparison.Ordinal))
+            return null;
+
+        Interlocked.Increment(ref _degradedAssignmentCount);
+        var sanitizedName = Path.GetFileName(exeFileName);
+        var warning = $"Job Object protection degraded for '{sanitizedName}' at {assignment.Stage} (Win32Error={assignment.Win32ErrorCode}); policy={_failurePolicy}.";
+        LastJobObjectWarning = warning;
+        _logger?.Warn("ProcessRunner", warning);
+
+        if (_failurePolicy == JobObjectFailurePolicy.RejectUnsupervised)
+        {
+            try
+            {
+                if (!process.HasExited)
+                    process.Kill(entireProcessTree: true);
+            }
+            catch
+            {
+                // Best-effort cleanup
+            }
+
+            throw new InvalidOperationException(
+                $"Refusing unsupervised child process '{sanitizedName}': Job Object protection unavailable ({assignment.Stage}, Win32Error={assignment.Win32ErrorCode}).");
+        }
+
+        try
+        {
+            var pid = process.Id;
+            _fallbackTrackedProcesses[pid] = process;
+            return pid;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private void OnAppDomainProcessExit(object? sender, EventArgs e)
+    {
+        KillFallbackTrackedProcesses();
+    }
+
+    private void KillFallbackTrackedProcesses()
+    {
+        foreach (var kv in _fallbackTrackedProcesses)
+        {
+            if (_fallbackTrackedProcesses.TryRemove(kv.Key, out var proc))
+            {
+                try
+                {
+                    if (!proc.HasExited)
+                        proc.Kill(entireProcessTree: true);
+                }
+                catch
+                {
+                    // Process may already have exited or been disposed
+                }
+            }
+        }
+    }
+
     public void Dispose()
     {
+        if (_disposed)
+            return;
+        _disposed = true;
+        AppDomain.CurrentDomain.ProcessExit -= OnAppDomainProcessExit;
+        KillFallbackTrackedProcesses();
         _jobObject.Dispose();
     }
 }

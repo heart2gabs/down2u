@@ -23,6 +23,28 @@ public sealed class AnnotationRenderer : IAnnotationRenderer
         LocalImageProcessingService.EnsureResourceLimitsConfigured();
     }
 
+    public CaptureImageBuffer? RenderToBuffer(
+        CaptureImageBuffer source,
+        CaptureExportRequest request,
+        bool includeBeautifulPreset = false)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(request);
+
+        if (source.Width <= 0 || source.Height <= 0 || source.BgraPixels.Length < source.Width * source.Height * 4)
+            return null;
+
+        try
+        {
+            using var rendered = RenderEditedMagickImage(source, request, includeBeautifulPreset, out var screenRegion);
+            return ExtractBgraBuffer(rendered, screenRegion, source.BackendUsed);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     public CaptureExportResult RenderAndExport(CaptureImageBuffer source, CaptureExportRequest request)
     {
         ArgumentNullException.ThrowIfNull(source);
@@ -35,82 +57,38 @@ public sealed class AnnotationRenderer : IAnnotationRenderer
 
         try
         {
-            // 1. Apply non-destructive crop first (if requested)
-            var workingBuffer = source;
-            var offsetX = 0.0;
-            var offsetY = 0.0;
+            using var finalImage = RenderEditedMagickImage(source, request, includeBeautifulPreset: true, out _);
 
-            if (request.CropRegion is { IsEmpty: false } crop)
+            // 4. Flatten & strip metadata so exported file is strictly a single irreversible raster layer
+            finalImage.Alpha(AlphaAction.Set);
+            if (request.Format == CaptureOutputFormat.Jpg)
             {
-                var cropped = WindowsGraphicsCaptureService.CropBuffer(source, crop);
-                if (cropped is not null)
-                {
-                    var normCrop = crop.Normalize().Intersect(new CaptureRegion(0, 0, source.Width, source.Height));
-                    offsetX = normCrop.X;
-                    offsetY = normCrop.Y;
-                    workingBuffer = cropped;
-                }
+                finalImage.BackgroundColor = MagickColors.White;
+                finalImage.Alpha(AlphaAction.Remove);
             }
 
-            using var image = CreateMagickImageFromBgra(workingBuffer);
-
-            // 2. Render all annotations in exact Z-order directly onto the raster image
-            if (request.Annotations is { Count: > 0 })
+            if (request.StripMetadata)
             {
-                foreach (var item in request.Annotations)
-                {
-                    ApplyAnnotation(image, item, offsetX, offsetY);
-                }
+                finalImage.Strip();
             }
 
-            // 3. Optional Beautiful Screenshot framing (gradients, rounded corners, drop shadow, aspect ratio)
-            MagickImage finalImage = image;
-            MagickImage? beautifiedImage = null;
-            try
+            var ext = CaptureFilenameHelper.GetImageExtension(request.Format);
+            var quality = (uint)Math.Clamp(request.Quality, 10, 100);
+            finalImage.Quality = quality;
+            finalImage.Format = request.Format switch
             {
-                if (request.BeautifulPreset is not null)
-                {
-                    var annotatedBuffer = ExtractBgraBuffer(image, workingBuffer.ScreenRegion, workingBuffer.BackendUsed);
-                    var framed = _beautifulService.ApplyPreset(annotatedBuffer, request.BeautifulPreset);
-                    beautifiedImage = CreateMagickImageFromBgra(framed);
-                    finalImage = beautifiedImage;
-                }
+                CaptureOutputFormat.Jpg => MagickFormat.Jpg,
+                CaptureOutputFormat.WebP => MagickFormat.WebP,
+                _ => MagickFormat.Png
+            };
 
-                // 4. Flatten & strip metadata so exported file is strictly a single irreversible raster layer
-                finalImage.Alpha(AlphaAction.Set);
-                if (request.Format == CaptureOutputFormat.Jpg)
-                {
-                    finalImage.BackgroundColor = MagickColors.White;
-                    finalImage.Alpha(AlphaAction.Remove);
-                }
-
-                if (request.StripMetadata)
-                {
-                    finalImage.Strip();
-                }
-
-                var ext = CaptureFilenameHelper.GetImageExtension(request.Format);
-                var quality = (uint)Math.Clamp(request.Quality, 10, 100);
-                finalImage.Quality = quality;
-                finalImage.Format = request.Format switch
-                {
-                    CaptureOutputFormat.Jpg => MagickFormat.Jpg,
-                    CaptureOutputFormat.WebP => MagickFormat.WebP,
-                    _ => MagickFormat.Png
-                };
-
-                var encoded = finalImage.ToByteArray();
-                return new CaptureExportResult(
-                    Success: true,
-                    EncodedBytes: encoded,
-                    OutputWidth: (int)finalImage.Width,
-                    OutputHeight: (int)finalImage.Height,
-                    Extension: ext);
-            }
-            finally
-            {
-                beautifiedImage?.Dispose();
-            }
+            var encoded = finalImage.ToByteArray();
+            return new CaptureExportResult(
+                Success: true,
+                EncodedBytes: encoded,
+                OutputWidth: (int)finalImage.Width,
+                OutputHeight: (int)finalImage.Height,
+                Extension: ext);
         }
         catch (Exception ex)
         {
@@ -122,6 +100,61 @@ public sealed class AnnotationRenderer : IAnnotationRenderer
                 CaptureFilenameHelper.GetImageExtension(request.Format),
                 ErrorResourceKey: "Error_ConversionFailure",
                 TechnicalDetails: ex.Message);
+        }
+    }
+
+    private MagickImage RenderEditedMagickImage(
+        CaptureImageBuffer source,
+        CaptureExportRequest request,
+        bool includeBeautifulPreset,
+        out CaptureRegion effectiveScreenRegion)
+    {
+        // 1. Apply non-destructive crop first (if requested)
+        var workingBuffer = source;
+        var offsetX = 0.0;
+        var offsetY = 0.0;
+
+        if (request.CropRegion is { IsEmpty: false } crop)
+        {
+            var cropped = WindowsGraphicsCaptureService.CropBuffer(source, crop);
+            if (cropped is not null)
+            {
+                var normCrop = crop.Normalize().Intersect(new CaptureRegion(0, 0, source.Width, source.Height));
+                offsetX = normCrop.X;
+                offsetY = normCrop.Y;
+                workingBuffer = cropped;
+            }
+        }
+
+        effectiveScreenRegion = workingBuffer.ScreenRegion;
+        var image = CreateMagickImageFromBgra(workingBuffer);
+        try
+        {
+            // 2. Render all annotations in exact Z-order directly onto the raster image
+            if (request.Annotations is { Count: > 0 })
+            {
+                foreach (var item in request.Annotations)
+                {
+                    ApplyAnnotation(image, item, offsetX, offsetY);
+                }
+            }
+
+            // 3. Optional Beautiful Screenshot framing (gradients, rounded corners, drop shadow, aspect ratio)
+            if (includeBeautifulPreset && request.BeautifulPreset is not null)
+            {
+                var annotatedBuffer = ExtractBgraBuffer(image, workingBuffer.ScreenRegion, workingBuffer.BackendUsed);
+                var framed = _beautifulService.ApplyPreset(annotatedBuffer, request.BeautifulPreset);
+                var beautifiedImage = CreateMagickImageFromBgra(framed);
+                image.Dispose();
+                return beautifiedImage;
+            }
+
+            return image;
+        }
+        catch
+        {
+            image.Dispose();
+            throw;
         }
     }
 

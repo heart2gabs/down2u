@@ -9,6 +9,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="UniversalVideoDownloader.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\UniversalVideoDownloader.Core\UniversalVideoDownloader.Core.csproj" />
   </ItemGroup>
 

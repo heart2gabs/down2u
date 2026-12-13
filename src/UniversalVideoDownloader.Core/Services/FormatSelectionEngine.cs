@@ -255,6 +255,34 @@ public static class FormatSelectionEngine
     public static bool SupportsAudioVbr(AudioFormat format) =>
         format is AudioFormat.Mp3 or AudioFormat.Ogg or AudioFormat.M4a or AudioFormat.Aac or AudioFormat.Opus;
 
+    /// <summary>
+    /// Shared encoder-supported sample rate matrix (0 = keep original).
+    /// libopus strictly accepts 8/12/16/24/48 kHz and rejects 44.1 kHz (BUG-015).
+    /// </summary>
+    public static IReadOnlyList<int> GetSupportedAudioSampleRates(AudioFormat format) =>
+        format == AudioFormat.Opus
+            ? [0, 48000]
+            : [0, 44100, 48000];
+
+    /// <summary>
+    /// Normalizes a requested sample rate against the target encoder's supported rates.
+    /// Prevents impossible combinations (e.g. Opus + 44.1 kHz from legacy profiles or direct requests) (BUG-015).
+    /// </summary>
+    public static int NormalizeAudioSampleRateForFormat(AudioFormat format, int requestedSampleRate)
+    {
+        if (requestedSampleRate <= 0)
+            return 0;
+
+        if (format == AudioFormat.Opus)
+        {
+            return requestedSampleRate is 8000 or 12000 or 16000 or 24000 or 48000
+                ? requestedSampleRate
+                : 48000;
+        }
+
+        return requestedSampleRate is 44100 or 48000 ? requestedSampleRate : 0;
+    }
+
     public static string GetExtensionForAudioFormat(AudioFormat format) => format switch
     {
         AudioFormat.Aac => "m4a",

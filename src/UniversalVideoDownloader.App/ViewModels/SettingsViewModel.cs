@@ -198,6 +198,8 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private bool _enableBrowserCompanion = true;
     [ObservableProperty] private bool _enableExplorerContextMenu;
     [ObservableProperty] private string _companionStatusText = string.Empty;
+    [ObservableProperty] private string _companionPairingCode = string.Empty;
+    [ObservableProperty] private bool _hasPairedCompanionSessions;
     [ObservableProperty] private bool _isCheckingAppUpdate;
     [ObservableProperty] private string _appUpdateCheckMessage = string.Empty;
 
@@ -419,6 +421,12 @@ public sealed partial class SettingsViewModel : ObservableObject
         UpdateOutputDriveFreeSpace();
 
         _componentManager.ComponentsChanged += (_, _) => _ = RefreshOptionalComponentsAsync();
+        _companionBridge.PairedSessionsChanged += (_, _) =>
+            Application.Current?.Dispatcher.BeginInvoke(() =>
+            {
+                CompanionPairingCode = string.Empty;
+                RefreshCompanionStatus();
+            });
         _captureCoordinator.HotkeyStatusesChanged += (_, statuses) =>
             Application.Current?.Dispatcher.BeginInvoke(() => ApplyHotkeyStatuses(statuses));
 
@@ -986,9 +994,49 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     private void RefreshCompanionStatus()
     {
-        CompanionStatusText = _companionBridge.IsRunning
-            ? $"127.0.0.1:{_companionBridge.Port}"
-            : LocalizationService.Instance["Settings_CompanionOffline"];
+        var pairedCount = _companionBridge.ActiveSessionCount;
+        HasPairedCompanionSessions = pairedCount > 0;
+        if (!_companionBridge.IsRunning)
+        {
+            CompanionStatusText = LocalizationService.Instance["Settings_CompanionOffline"];
+            return;
+        }
+
+        var loc = LocalizationService.Instance;
+        CompanionStatusText = pairedCount > 0
+            ? $"127.0.0.1:{_companionBridge.Port} · {loc.Format("Settings_CompanionPairedCount", pairedCount)}"
+            : $"127.0.0.1:{_companionBridge.Port} · {loc["Settings_CompanionUnpaired"]}";
+    }
+
+    [RelayCommand]
+    private void GenerateCompanionPairingCode()
+    {
+        if (!_companionBridge.IsRunning && EnableBrowserCompanion)
+            _companionBridge.Start(_settingsService.Current.BrowserCompanionPort);
+
+        var code = _companionBridge.CreatePairingCode();
+        CompanionPairingCode = code;
+        RefreshCompanionStatus();
+        try { Clipboard.SetText(code); } catch { }
+        TransientNoticeRequested?.Invoke(this, (LocalizationService.Instance["Settings_CompanionPairingCodeCopied"], false));
+    }
+
+    [RelayCommand]
+    private void CopyCompanionPairingCode()
+    {
+        if (string.IsNullOrWhiteSpace(CompanionPairingCode))
+            return;
+        try { Clipboard.SetText(CompanionPairingCode); } catch { }
+        TransientNoticeRequested?.Invoke(this, (LocalizationService.Instance["Settings_CompanionPairingCodeCopied"], false));
+    }
+
+    [RelayCommand]
+    private void RevokeCompanionSessions()
+    {
+        _companionBridge.RevokeAllSessions();
+        CompanionPairingCode = string.Empty;
+        RefreshCompanionStatus();
+        TransientNoticeRequested?.Invoke(this, (LocalizationService.Instance["Settings_CompanionSessionsRevoked"], false));
     }
     partial void OnOutputDirectoryChanged(string value)
     {
@@ -1416,6 +1464,10 @@ public sealed partial class SettingsViewModel : ObservableObject
             {
                 AppUpdateCheckMessage = loc.Format("Settings_AppUpdateFound", info.LatestVersion);
                 AppUpdateAvailable?.Invoke(this, info);
+            }
+            else if (info.ManualUpdateRequired)
+            {
+                AppUpdateCheckMessage = loc.Format("Settings_AppUpdateManualRequired", info.LatestVersion);
             }
             else
             {

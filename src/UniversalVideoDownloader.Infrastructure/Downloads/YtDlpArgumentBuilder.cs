@@ -169,10 +169,11 @@ public static class YtDlpArgumentBuilder
                 }
 
                 var ppAudioTokens = new List<string>();
-                if (request.AudioSampleRate is 44100 or 48000)
+                var effectiveSampleRate = FormatSelectionEngine.NormalizeAudioSampleRateForFormat(request.AudioFormat, request.AudioSampleRate);
+                if (effectiveSampleRate > 0)
                 {
                     ppAudioTokens.Add("-ar");
-                    ppAudioTokens.Add(request.AudioSampleRate.ToString());
+                    ppAudioTokens.Add(effectiveSampleRate.ToString());
                 }
                 if (request.AudioChannels is 1 or 2)
                 {

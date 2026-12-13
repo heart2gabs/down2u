@@ -1,5 +1,7 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Text;
+using System.Text.Json;
 using System.Threading.Channels;
 using UniversalVideoDownloader.Core.Enums;
 using UniversalVideoDownloader.Core.Interfaces;
@@ -25,8 +27,17 @@ public sealed class ScreenRecorderService : IScreenRecorderService
     private readonly WasapiAudioCaptureService _wasapiAudio;
     private readonly ProcessRunner _runner;
     private readonly IDiagnosticsLogger _logger;
-    private readonly WindowsJobObject _recorderJobObject = new();
+    private WindowsJobObject _recorderJobObject = new();
     private readonly SemaphoreSlim _lifecycleLock = new(1, 1);
+
+    public bool IsJobObjectProtectionActive => _recorderJobObject.IsActive;
+    public bool LastRecordingUsedDegradedJobProtection { get; private set; }
+    internal JobObjectFailurePolicy JobFailurePolicy { get; set; } = JobObjectFailurePolicy.FallbackWithWarning;
+    internal void ReplaceRecorderJobObjectForTest(WindowsJobObject jobObject)
+    {
+        _recorderJobObject.Dispose();
+        _recorderJobObject = jobObject;
+    }
 
     private CancellationTokenSource? _sessionCts;
     private Process? _ffmpegProcess;
@@ -40,8 +51,11 @@ public sealed class ScreenRecorderService : IScreenRecorderService
     private CaptureRegion _activeRegion = new(0, 0, 0, 0);
     private int _activeFps;
     private string? _ffmpegPath;
+    private string? _ffprobePath;
+    private bool _requestedAudio;
     private string? _tempVideoPath;
     private string? _tempAudioPath;
+    private string? _tempFinalOutputPath;
     private string? _finalOutputPath;
     private bool _usedHardwareEncoder;
     private bool _usedCpuFallback;
@@ -68,6 +82,29 @@ public sealed class ScreenRecorderService : IScreenRecorderService
 
     public event EventHandler<ScreenRecordingTelemetry>? TelemetryUpdated;
     public RecordingState CurrentState { get; private set; } = RecordingState.Idle;
+    public string? LastStartErrorResourceKey { get; private set; }
+
+    /// <summary>
+    /// Test-only hook for deterministic synthetic BGRA frame generation without capturing the host desktop.
+    /// Production callers leave this null so native Windows screen capture is used.
+    /// </summary>
+    internal Func<CaptureRegion, byte[], CancellationToken, bool>? SyntheticFrameProvider { get; set; }
+
+    /// <summary>
+    /// Test-only hook to populate (or omit) the session's raw PCM file without opening host WASAPI hardware.
+    /// </summary>
+    internal Action<string>? SyntheticAudioPcmWriter { get; set; }
+
+    /// <summary>
+    /// Test-only hook to intercept audio mux execution (e.g. simulating a non-zero mux exit code).
+    /// </summary>
+    internal Func<string, IReadOnlyList<string>, Task<ProcessExecutionResult>>? AudioMuxRunnerOverride { get; set; }
+
+    /// <summary>
+    /// Test-only hook to inject an abnormal encoder exit code or corrupt the staged video after stop.
+    /// </summary>
+    internal int? SimulatedEncoderExitCodeOverride { get; set; }
+    internal Action<string>? PostEncodeTempVideoMutator { get; set; }
 
     public ScreenRecorderService(
         IDependencyManager dependencyManager,
@@ -113,9 +150,12 @@ public sealed class ScreenRecorderService : IScreenRecorderService
             if (CurrentState != RecordingState.Idle)
                 return false;
 
+            LastStartErrorResourceKey = null;
+
             var dep = await _dependencyManager.GetStatusAsync(cancellationToken).ConfigureAwait(false);
             if (!dep.IsFfmpegReady || string.IsNullOrWhiteSpace(dep.FfmpegPath) || !File.Exists(dep.FfmpegPath))
             {
+                LastStartErrorResourceKey = "Error_MissingFfmpeg";
                 _logger.Warn("Capture.Recorder", "FFmpeg is not ready for screen recording.");
                 return false;
             }
@@ -130,10 +170,27 @@ public sealed class ScreenRecorderService : IScreenRecorderService
                 : Path.GetFullPath(request.OutputDirectory);
             Directory.CreateDirectory(outDir);
 
+            // Resolve output destination and honor DuplicateFilePolicy.Skip BEFORE starting any encoder or writing files.
+            var kind = request.Format == RecordingOutputFormat.Gif ? CaptureKind.ScreenGif : CaptureKind.ScreenRecording;
+            var baseName = CaptureFilenameHelper.BuildCaptureBaseName(
+                request.FileNameTemplate,
+                kind,
+                region.Width,
+                region.Height);
+            var ext = CaptureFilenameHelper.GetRecordingExtension(request.Format);
+            var (finalPath, skipped) = FilenameSanitizer.ResolveUniqueFilePath(outDir, baseName, ext, request.DuplicatePolicy);
+            if (skipped)
+            {
+                LastStartErrorResourceKey = "Error_DuplicateFile";
+                _logger.Info("Capture.Recorder", $"Skipped screen recording because output file already exists: {Path.GetFileName(finalPath)}");
+                return false;
+            }
+
             // Check initial free disk space before starting
             var freeSpace = StorageMaintenanceService.GetDriveFreeSpace(outDir);
             if (freeSpace is not null && ScreenRecordingArgumentBuilder.ShouldStopForLowDiskSpace(freeSpace.AvailableBytes, request.MinFreeDiskBytes))
             {
+                LastStartErrorResourceKey = "Error_InsufficientDiskSpace";
                 _logger.Warn("Capture.Recorder", $"Insufficient free disk space ({freeSpace.AvailableBytes} bytes) to start recording.");
                 return false;
             }
@@ -148,33 +205,36 @@ public sealed class ScreenRecorderService : IScreenRecorderService
             var allow120 = ScreenRecordingArgumentBuilder.CanEnable120Fps(targetMonitor, hwCaps, request.Format);
             var effectiveFps = ScreenRecordingArgumentBuilder.NormalizeFps(request.Fps, allow120);
 
-            var kind = request.Format == RecordingOutputFormat.Gif ? CaptureKind.ScreenGif : CaptureKind.ScreenRecording;
-            var baseName = CaptureFilenameHelper.BuildCaptureBaseName(
-                request.FileNameTemplate,
-                kind,
-                region.Width,
-                region.Height);
-            var ext = CaptureFilenameHelper.GetRecordingExtension(request.Format);
-            var (finalPath, _) = FilenameSanitizer.ResolveUniqueFilePath(outDir, baseName, ext, request.DuplicatePolicy);
-
             var needsAudioMux = request.Format != RecordingOutputFormat.Gif &&
                                 (request.SystemAudioEnabled || request.MicrophoneEnabled);
             var needsGifPass = request.Format == RecordingOutputFormat.Gif;
 
-            var sessionId = Guid.NewGuid().ToString("N")[..10];
-            var videoTargetPath = (needsAudioMux || needsGifPass)
-                ? Path.Combine(outDir, $".d2u_rec_{sessionId}.{(request.Format == RecordingOutputFormat.WebM ? "webm" : "mp4")}")
-                : finalPath;
+            // ALWAYS record and post-process into exclusive session temporary files so finalPath is never
+            // truncated, written, or deleted before recording succeeds (even under Overwrite or cancellation).
+            var sessionId = Guid.NewGuid().ToString("N")[..12];
+            var tempVideoExt = request.Format == RecordingOutputFormat.WebM ? "webm" : "mp4";
+            var videoTargetPath = Path.Combine(outDir, $".d2u_rec_{sessionId}_video.{tempVideoExt}");
             var audioPcmPath = needsAudioMux
-                ? Path.Combine(outDir, $".d2u_rec_{sessionId}.pcm")
+                ? Path.Combine(outDir, $".d2u_rec_{sessionId}_audio.pcm")
+                : null;
+            var stagedFinalPath = (needsAudioMux || needsGifPass)
+                ? Path.Combine(outDir, $".d2u_rec_{sessionId}_final.{ext}")
                 : null;
 
             _activeRequest = request;
             _activeRegion = region;
             _activeFps = effectiveFps;
             _ffmpegPath = dep.FfmpegPath;
+            _ffprobePath = !string.IsNullOrWhiteSpace(dep.FfprobePath) && File.Exists(dep.FfprobePath)
+                ? dep.FfprobePath
+                : (_dependencyManager is Dependencies.DependencyManager concreteDeps &&
+                   concreteDeps.TryResolveVerifiedFfmpegPair(out _, out var verifiedProbe, out _)
+                    ? verifiedProbe
+                    : null);
+            _requestedAudio = needsAudioMux;
             _tempVideoPath = videoTargetPath;
             _tempAudioPath = audioPcmPath;
+            _tempFinalOutputPath = stagedFinalPath;
             _finalOutputPath = finalPath;
             _usedHardwareEncoder = false;
             _usedCpuFallback = false;
@@ -228,6 +288,7 @@ public sealed class ScreenRecorderService : IScreenRecorderService
             if (startedProcess is null)
             {
                 CleanupTempFiles();
+                ResetSessionState();
                 return false;
             }
 
@@ -276,6 +337,7 @@ public sealed class ScreenRecorderService : IScreenRecorderService
                 if (cpuProc is null)
                 {
                     CleanupTempFiles();
+                    ResetSessionState();
                     return false;
                 }
 
@@ -304,16 +366,23 @@ public sealed class ScreenRecorderService : IScreenRecorderService
 
             if (needsAudioMux && !string.IsNullOrWhiteSpace(audioPcmPath))
             {
-                _audioSession = _wasapiAudio.StartSession(
-                    audioPcmPath,
-                    request.SystemAudioEnabled,
-                    request.SystemAudioDeviceId,
-                    request.SystemAudioVolume,
-                    request.MicrophoneEnabled,
-                    request.MicrophoneDeviceId,
-                    request.MicrophoneVolume,
-                    getActiveElapsedSeconds: () => _activeClock.Elapsed.TotalSeconds,
-                    isPaused: () => _isPaused);
+                if (SyntheticAudioPcmWriter is not null)
+                {
+                    SyntheticAudioPcmWriter(audioPcmPath);
+                }
+                else
+                {
+                    _audioSession = _wasapiAudio.StartSession(
+                        audioPcmPath,
+                        request.SystemAudioEnabled,
+                        request.SystemAudioDeviceId,
+                        request.SystemAudioVolume,
+                        request.MicrophoneEnabled,
+                        request.MicrophoneDeviceId,
+                        request.MicrophoneVolume,
+                        getActiveElapsedSeconds: () => _activeClock.Elapsed.TotalSeconds,
+                        isPaused: () => _isPaused);
+                }
             }
 
             var frameChannel = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(4)
@@ -404,6 +473,9 @@ public sealed class ScreenRecorderService : IScreenRecorderService
             _audioSession?.Dispose();
             _audioSession = null;
 
+            int? encoderExitCode = null;
+            var encoderExitedAbnormally = false;
+
             if (_ffmpegProcess is not null)
             {
                 try
@@ -412,14 +484,25 @@ public sealed class ScreenRecorderService : IScreenRecorderService
                     {
                         try { _ffmpegProcess.StandardInput.Close(); } catch { }
                         await _ffmpegProcess.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(15)).ConfigureAwait(false);
+                        encoderExitCode = _ffmpegProcess.ExitCode;
+                        if (encoderExitCode != 0)
+                        {
+                            encoderExitedAbnormally = true;
+                            _logger.Warn("Capture.Recorder", $"FFmpeg video encoder exited abnormally (code={encoderExitCode}).");
+                        }
                     }
                     else
                     {
                         KillFfmpegProcess();
                     }
                 }
-                catch
+                catch (Exception ex)
                 {
+                    if (!cancelled)
+                    {
+                        encoderExitedAbnormally = true;
+                        _logger.Warn("Capture.Recorder", $"FFmpeg video encoder did not finalize cleanly: {ex.Message}");
+                    }
                     KillFfmpegProcess();
                 }
                 finally
@@ -427,6 +510,12 @@ public sealed class ScreenRecorderService : IScreenRecorderService
                     try { _ffmpegProcess.Dispose(); } catch { }
                     _ffmpegProcess = null;
                 }
+            }
+
+            if (!cancelled && SimulatedEncoderExitCodeOverride is { } simCode)
+            {
+                encoderExitCode = simCode;
+                encoderExitedAbnormally = simCode != 0;
             }
 
             if (_stderrReaderTask is not null)
@@ -439,13 +528,21 @@ public sealed class ScreenRecorderService : IScreenRecorderService
             var finalPath = _finalOutputPath;
             var tempVideo = _tempVideoPath;
             var tempAudio = _tempAudioPath;
+            var tempFinal = _tempFinalOutputPath;
             var ffmpegPath = _ffmpegPath;
+            var ffprobePath = _ffprobePath;
+            var requestedAudio = _requestedAudio;
 
             if (cancelled || req is null || string.IsNullOrWhiteSpace(finalPath) || string.IsNullOrWhiteSpace(tempVideo))
             {
                 CleanupTempFiles();
                 ResetSessionState();
                 return new ScreenRecordingResult(false, WasCancelled: true);
+            }
+
+            if (PostEncodeTempVideoMutator is not null && File.Exists(tempVideo))
+            {
+                PostEncodeTempVideoMutator(tempVideo);
             }
 
             if (!File.Exists(tempVideo) || new FileInfo(tempVideo).Length == 0)
@@ -455,60 +552,179 @@ public sealed class ScreenRecorderService : IScreenRecorderService
                 ResetSessionState();
                 return new ScreenRecordingResult(
                     false,
+                    EncoderExitedAbnormally: encoderExitedAbnormally,
                     ErrorResourceKey: "Capture_ErrorRecordingFailed",
                     TechnicalDetails: errDetails);
             }
 
-            // Finalize post-steps: GIF palette conversion or lossless A/V mux
+            // Finalize post-steps strictly into exclusive session temp files before touching finalPath
             var postOk = true;
+            var missingRequestedAudio = false;
+            string? postErrKey = null;
             string? postErr = null;
+            string? stagedOutputToPromote = null;
+            var diagnosticNotes = new List<string>();
+
+            if (encoderExitedAbnormally)
+            {
+                var stderrSnippet = _ffmpegStderr.ToString().Trim();
+                diagnosticNotes.Add(encoderExitCode.HasValue
+                    ? $"Encoder exited with code {encoderExitCode.Value}."
+                    : "Encoder terminated abnormally before clean finalization.");
+                if (!string.IsNullOrWhiteSpace(stderrSnippet))
+                    diagnosticNotes.Add(stderrSnippet);
+            }
 
             if (req.Format == RecordingOutputFormat.Gif && !string.IsNullOrWhiteSpace(ffmpegPath))
             {
+                var stagedGifPath = !string.IsNullOrWhiteSpace(tempFinal)
+                    ? tempFinal
+                    : Path.Combine(Path.GetDirectoryName(finalPath)!, $".d2u_rec_{Guid.NewGuid():N}_final.gif");
+                _tempFinalOutputPath = stagedGifPath;
+
                 var gifArgs = ScreenRecordingArgumentBuilder.BuildGifPaletteConvertArguments(
                     tempVideo,
-                    finalPath,
+                    stagedGifPath,
                     _activeFps,
                     req.QualityPreset,
                     req.MaxWidth);
                 var res = await _runner.RunBufferedAsync(ffmpegPath, gifArgs, timeout: TimeSpan.FromMinutes(3)).ConfigureAwait(false);
-                if (res.ExitCode != 0 || !File.Exists(finalPath))
+                if (res.ExitCode != 0 || !File.Exists(stagedGifPath) || new FileInfo(stagedGifPath).Length == 0)
                 {
                     postOk = false;
                     postErr = res.StandardError;
                 }
-            }
-            else if (!string.IsNullOrWhiteSpace(tempAudio) &&
-                     File.Exists(tempAudio) &&
-                     new FileInfo(tempAudio).Length > 0 &&
-                     !string.IsNullOrWhiteSpace(ffmpegPath))
-            {
-                var muxArgs = ScreenRecordingArgumentBuilder.BuildAudioMuxArguments(
-                    tempVideo,
-                    tempAudio,
-                    req.Format,
-                    finalPath);
-                var res = await _runner.RunBufferedAsync(ffmpegPath, muxArgs, timeout: TimeSpan.FromMinutes(3)).ConfigureAwait(false);
-                if (res.ExitCode != 0 || !File.Exists(finalPath))
+                else
                 {
-                    // Fallback: keep valid video-only file so user never loses their recording!
-                    _logger.Warn("Capture.Recorder", $"Audio mux failed (exit={res.ExitCode}); saving video track: {res.StandardError}");
-                    File.Move(tempVideo, finalPath, overwrite: true);
+                    stagedOutputToPromote = stagedGifPath;
                 }
             }
-            else if (!string.Equals(tempVideo, finalPath, StringComparison.OrdinalIgnoreCase))
+            else if (requestedAudio)
             {
-                File.Move(tempVideo, finalPath, overwrite: true);
+                var hasRecordedPcm = !string.IsNullOrWhiteSpace(tempAudio) &&
+                                     File.Exists(tempAudio) &&
+                                     new FileInfo(tempAudio).Length > 0;
+
+                if (!hasRecordedPcm || string.IsNullOrWhiteSpace(ffmpegPath))
+                {
+                    missingRequestedAudio = true;
+                    diagnosticNotes.Add("Requested audio track was empty or unavailable; preserving video-only recording.");
+                    _logger.Warn("Capture.Recorder", "Requested audio capture produced no PCM data; preserving video track as partial recovery.");
+                    stagedOutputToPromote = tempVideo;
+                }
+                else
+                {
+                    var stagedMuxPath = !string.IsNullOrWhiteSpace(tempFinal)
+                        ? tempFinal
+                        : Path.Combine(Path.GetDirectoryName(finalPath)!, $".d2u_rec_{Guid.NewGuid():N}_final{Path.GetExtension(finalPath)}");
+                    _tempFinalOutputPath = stagedMuxPath;
+
+                    var muxArgs = ScreenRecordingArgumentBuilder.BuildAudioMuxArguments(
+                        tempVideo,
+                        tempAudio!,
+                        req.Format,
+                        stagedMuxPath);
+                    var res = AudioMuxRunnerOverride is not null
+                        ? await AudioMuxRunnerOverride(ffmpegPath, muxArgs).ConfigureAwait(false)
+                        : await _runner.RunBufferedAsync(ffmpegPath, muxArgs, timeout: TimeSpan.FromMinutes(3)).ConfigureAwait(false);
+
+                    if (res.ExitCode == 0 && File.Exists(stagedMuxPath) && new FileInfo(stagedMuxPath).Length > 0)
+                    {
+                        stagedOutputToPromote = stagedMuxPath;
+                    }
+                    else
+                    {
+                        missingRequestedAudio = true;
+                        diagnosticNotes.Add($"Audio mux failed (exit={res.ExitCode}): {res.StandardError}".Trim());
+                        _logger.Warn("Capture.Recorder", $"Audio mux failed (exit={res.ExitCode}); preserving video track as partial recovery: {res.StandardError}");
+                        stagedOutputToPromote = tempVideo;
+                    }
+                }
+            }
+            else
+            {
+                stagedOutputToPromote = tempVideo;
             }
 
-            CleanupTempFiles(preserveFinalPath: finalPath);
+            // Probe staged output with verified FFprobe (when available) to confirm readability, streams, and duration BEFORE promotion.
+            var isGif = req.Format == RecordingOutputFormat.Gif;
+            var probedDuration = durationSec;
+            if (postOk &&
+                !string.IsNullOrWhiteSpace(stagedOutputToPromote) &&
+                File.Exists(stagedOutputToPromote) &&
+                new FileInfo(stagedOutputToPromote).Length > 0 &&
+                !string.IsNullOrWhiteSpace(ffprobePath) &&
+                File.Exists(ffprobePath))
+            {
+                var probe = await ProbeRecordingOutputAsync(ffprobePath, stagedOutputToPromote, isGif).ConfigureAwait(false);
+                if (!probe.IsReadable)
+                {
+                    postOk = false;
+                    postErrKey = "Capture_ErrorRecordingFailed";
+                    postErr = string.IsNullOrWhiteSpace(probe.DiagnosticReason)
+                        ? "Recorded output failed media readability verification."
+                        : probe.DiagnosticReason;
+                    _logger.Error("Capture.Recorder", $"Discarding unreadable recorded output: {postErr}");
+                }
+                else
+                {
+                    if (probe.DurationSeconds > 0)
+                        probedDuration = probe.DurationSeconds;
 
-            var result = postOk && File.Exists(finalPath)
+                    if (requestedAudio && !probe.HasAudioStream)
+                    {
+                        missingRequestedAudio = true;
+                        diagnosticNotes.Add("Probed output does not contain the requested audio stream.");
+                        _logger.Warn("Capture.Recorder", "Probed recording is missing the requested audio stream; marking as partial recovery.");
+                    }
+                }
+            }
+
+            string? promotedOutputPath = null;
+            if (postOk &&
+                !string.IsNullOrWhiteSpace(stagedOutputToPromote) &&
+                File.Exists(stagedOutputToPromote) &&
+                new FileInfo(stagedOutputToPromote).Length > 0)
+            {
+                var (promoted, promoteErrKey, promoteErrDetails) = PromoteRecordingOutput(
+                    stagedOutputToPromote,
+                    finalPath,
+                    req.DuplicatePolicy);
+                if (!string.IsNullOrWhiteSpace(promoted))
+                {
+                    promotedOutputPath = promoted;
+                }
+                else
+                {
+                    postOk = false;
+                    postErrKey = promoteErrKey;
+                    postErr = promoteErrDetails;
+                }
+            }
+
+            CleanupTempFiles();
+
+            var isPartialRecovery = postOk &&
+                                    !string.IsNullOrWhiteSpace(promotedOutputPath) &&
+                                    File.Exists(promotedOutputPath) &&
+                                    (encoderExitedAbnormally || missingRequestedAudio);
+
+            var warningKey = isPartialRecovery
+                ? (missingRequestedAudio
+                    ? "Capture_RecPartialMissingAudioNotice"
+                    : "Capture_RecPartialEncoderInterruptedNotice")
+                : null;
+
+            var combinedTechDetails = diagnosticNotes.Count > 0
+                ? string.Join(Environment.NewLine, diagnosticNotes)
+                : postErr;
+
+            var result = postOk && !string.IsNullOrWhiteSpace(promotedOutputPath) && File.Exists(promotedOutputPath)
                 ? new ScreenRecordingResult(
-                    Success: true,
-                    OutputFilePath: finalPath,
-                    FileSizeBytes: new FileInfo(finalPath).Length,
-                    DurationSeconds: durationSec,
+                    Success: !isPartialRecovery,
+                    OutputFilePath: promotedOutputPath,
+                    FileSizeBytes: new FileInfo(promotedOutputPath).Length,
+                    DurationSeconds: probedDuration,
                     Width: _activeRegion.Width,
                     Height: _activeRegion.Height,
                     Fps: _activeFps,
@@ -516,11 +732,19 @@ public sealed class ScreenRecorderService : IScreenRecorderService
                     DroppedFrames: _droppedFrames,
                     UsedHardwareEncoder: _usedHardwareEncoder,
                     UsedCpuFallback: _usedCpuFallback,
-                    StoppedByLowDiskSpace: _stoppedByLowDisk)
+                    StoppedByLowDiskSpace: _stoppedByLowDisk,
+                    ErrorResourceKey: warningKey,
+                    TechnicalDetails: combinedTechDetails,
+                    IsPartialRecovery: isPartialRecovery,
+                    MissingRequestedAudio: missingRequestedAudio,
+                    EncoderExitedAbnormally: encoderExitedAbnormally,
+                    WarningResourceKey: warningKey)
                 : new ScreenRecordingResult(
                     Success: false,
-                    ErrorResourceKey: "Capture_ErrorRecordingFailed",
-                    TechnicalDetails: postErr);
+                    EncoderExitedAbnormally: encoderExitedAbnormally,
+                    MissingRequestedAudio: missingRequestedAudio,
+                    ErrorResourceKey: postErrKey ?? "Capture_ErrorRecordingFailed",
+                    TechnicalDetails: combinedTechDetails);
 
             ResetSessionState();
             return result;
@@ -576,7 +800,24 @@ public sealed class ScreenRecorderService : IScreenRecorderService
                 return null;
             }
 
-            _recorderJobObject.TryAssignProcess(proc);
+            var assignment = _recorderJobObject.AssignProcess(proc);
+            if (!assignment.Succeeded && !string.Equals(assignment.Stage, "ProcessAlreadyExited", StringComparison.Ordinal))
+            {
+                LastRecordingUsedDegradedJobProtection = true;
+                _logger.Warn(
+                    "Capture.Recorder",
+                    $"Job Object protection degraded for recorder encoder at {assignment.Stage} (Win32Error={assignment.Win32ErrorCode}); policy={JobFailurePolicy}.");
+                if (JobFailurePolicy == JobObjectFailurePolicy.RejectUnsupervised)
+                {
+                    try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { }
+                    proc.Dispose();
+                    return null;
+                }
+            }
+            else
+            {
+                LastRecordingUsedDegradedJobProtection = false;
+            }
             return proc;
         }
         catch (Exception ex)
@@ -593,18 +834,27 @@ public sealed class ScreenRecorderService : IScreenRecorderService
         ScreenRecordingRequest request,
         CancellationToken token)
     {
-        var screenDc = NativeCaptureInterop.GetDC(IntPtr.Zero);
-        if (screenDc == IntPtr.Zero)
+        var syntheticProvider = SyntheticFrameProvider;
+        IntPtr screenDc = IntPtr.Zero;
+        NativeCaptureInterop.SafeBgraDibSurface? surface = null;
+        if (syntheticProvider is null)
         {
-            writer.TryComplete();
-            return;
+            screenDc = NativeCaptureInterop.GetDC(IntPtr.Zero);
+            if (screenDc == IntPtr.Zero)
+            {
+                writer.TryComplete();
+                return;
+            }
         }
 
         try
         {
-            using var surface = new NativeCaptureInterop.SafeBgraDibSurface(screenDc, region.Width, region.Height);
-            NativeCaptureInterop.ReleaseDC(IntPtr.Zero, screenDc);
-            screenDc = IntPtr.Zero;
+            if (syntheticProvider is null)
+            {
+                surface = new NativeCaptureInterop.SafeBgraDibSurface(screenDc, region.Width, region.Height);
+                NativeCaptureInterop.ReleaseDC(IntPtr.Zero, screenDc);
+                screenDc = IntPtr.Zero;
+            }
 
             var frameBytes = region.Width * region.Height * 4;
             var frameIntervalMs = 1000.0 / Math.Max(5, fps);
@@ -642,13 +892,16 @@ public sealed class ScreenRecorderService : IScreenRecorderService
                 }
 
                 var frameBuffer = new byte[frameBytes];
-                if (!WindowsGraphicsCaptureService.CaptureRegionIntoSurface(surface, region, request.IncludeCursor, frameBuffer))
+                var captured = syntheticProvider is not null
+                    ? syntheticProvider(region, frameBuffer, token)
+                    : WindowsGraphicsCaptureService.CaptureRegionIntoSurface(surface!, region, request.IncludeCursor, frameBuffer);
+                if (!captured)
                 {
                     Interlocked.Increment(ref _droppedFrames);
                     continue;
                 }
 
-                if (request.HighlightClicks)
+                if (request.HighlightClicks && syntheticProvider is null)
                 {
                     ApplyClickHighlights(frameBuffer, region, (long)nowMs);
                 }
@@ -663,12 +916,17 @@ public sealed class ScreenRecorderService : IScreenRecorderService
                 }
             }
         }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            // Normal stop/cancel
+        }
         catch (Exception ex)
         {
             _logger.Warn("Capture.Recorder", $"Frame capture loop ended: {ex.Message}");
         }
         finally
         {
+            surface?.Dispose();
             if (screenDc != IntPtr.Zero)
                 NativeCaptureInterop.ReleaseDC(IntPtr.Zero, screenDc);
             writer.TryComplete();
@@ -847,24 +1105,203 @@ public sealed class ScreenRecorderService : IScreenRecorderService
         catch { }
     }
 
-    private void CleanupTempFiles(string? preserveFinalPath = null)
+    private static (string? PromotedPath, string? ErrorResourceKey, string? ErrorDetails) PromoteRecordingOutput(
+        string stagedOutputPath,
+        string plannedFinalPath,
+        DuplicateFilePolicy duplicatePolicy)
     {
-        void TryDelete(string? path)
+        try
+        {
+            if (duplicatePolicy == DuplicateFilePolicy.Skip)
+            {
+                if (File.Exists(plannedFinalPath))
+                {
+                    return (null, "Error_DuplicateFile", $"Skipped because output file already exists: {Path.GetFileName(plannedFinalPath)}");
+                }
+
+                try
+                {
+                    File.Move(stagedOutputPath, plannedFinalPath, overwrite: false);
+                    return (plannedFinalPath, null, null);
+                }
+                catch (IOException) when (File.Exists(plannedFinalPath))
+                {
+                    return (null, "Error_DuplicateFile", $"Skipped because output file already exists: {Path.GetFileName(plannedFinalPath)}");
+                }
+            }
+
+            if (duplicatePolicy == DuplicateFilePolicy.Overwrite)
+            {
+                File.Move(stagedOutputPath, plannedFinalPath, overwrite: true);
+                return (plannedFinalPath, null, null);
+            }
+
+            // AutoRename: never overwrite an existing file even if another file appeared during recording
+            try
+            {
+                File.Move(stagedOutputPath, plannedFinalPath, overwrite: false);
+                return (plannedFinalPath, null, null);
+            }
+            catch (IOException) when (File.Exists(plannedFinalPath))
+            {
+                var dir = Path.GetDirectoryName(plannedFinalPath)!;
+                var stem = Path.GetFileNameWithoutExtension(plannedFinalPath);
+                var ext = Path.GetExtension(plannedFinalPath).TrimStart('.');
+                for (var attempt = 0; attempt < 5; attempt++)
+                {
+                    var (freshPath, _) = FilenameSanitizer.ResolveUniqueFilePath(
+                        dir,
+                        stem,
+                        ext,
+                        DuplicateFilePolicy.AutoRename);
+                    try
+                    {
+                        File.Move(stagedOutputPath, freshPath, overwrite: false);
+                        return (freshPath, null, null);
+                    }
+                    catch (IOException) when (File.Exists(freshPath) && attempt < 4)
+                    {
+                        // Retry with next unique suffix
+                    }
+                }
+
+                throw;
+            }
+        }
+        catch (Exception ex)
+        {
+            return (null, "Capture_ErrorRecordingFailed", ex.Message);
+        }
+    }
+
+    private void CleanupTempFiles()
+    {
+        static void TryDeleteOwnedTemp(string? path)
         {
             if (string.IsNullOrWhiteSpace(path))
                 return;
-            if (!string.IsNullOrWhiteSpace(preserveFinalPath) &&
-                string.Equals(path, preserveFinalPath, StringComparison.OrdinalIgnoreCase))
-            {
+
+            // Safety invariant: NEVER delete anything except this session's exclusive .d2u_rec_* temp files.
+            var fileName = Path.GetFileName(path);
+            if (!fileName.StartsWith(".d2u_rec_", StringComparison.OrdinalIgnoreCase))
                 return;
+
+            for (var attempt = 0; attempt < 5; attempt++)
+            {
+                try
+                {
+                    if (File.Exists(path))
+                        File.Delete(path);
+                    return;
+                }
+                catch
+                {
+                    if (attempt < 4)
+                        Thread.Sleep(50);
+                }
             }
-            try { if (File.Exists(path)) File.Delete(path); } catch { }
         }
 
-        TryDelete(_tempVideoPath);
-        TryDelete(_tempAudioPath);
-        if (string.IsNullOrWhiteSpace(preserveFinalPath))
-            TryDelete(_finalOutputPath);
+        TryDeleteOwnedTemp(_tempVideoPath);
+        TryDeleteOwnedTemp(_tempAudioPath);
+        TryDeleteOwnedTemp(_tempFinalOutputPath);
+    }
+
+    private sealed record RecordingProbeSummary(
+        bool IsReadable,
+        bool HasVideoStream,
+        bool HasAudioStream,
+        double DurationSeconds,
+        string? DiagnosticReason = null);
+
+    private async Task<RecordingProbeSummary> ProbeRecordingOutputAsync(
+        string ffprobePath,
+        string filePath,
+        bool isGif)
+    {
+        try
+        {
+            var probeRes = await _runner.RunBufferedAsync(
+                ffprobePath,
+                [
+                    "-v", "error",
+                    "-print_format", "json",
+                    "-show_format",
+                    "-show_streams",
+                    filePath
+                ],
+                timeout: TimeSpan.FromSeconds(15)).ConfigureAwait(false);
+
+            if (probeRes.ExitCode != 0 || string.IsNullOrWhiteSpace(probeRes.StandardOutput))
+            {
+                return new RecordingProbeSummary(
+                    IsReadable: false,
+                    HasVideoStream: false,
+                    HasAudioStream: false,
+                    DurationSeconds: 0,
+                    DiagnosticReason: string.IsNullOrWhiteSpace(probeRes.StandardError)
+                        ? $"ffprobe exited with code {probeRes.ExitCode}."
+                        : probeRes.StandardError.Trim());
+            }
+
+            using var doc = JsonDocument.Parse(probeRes.StandardOutput);
+            var hasVideo = false;
+            var hasAudio = false;
+            double streamDuration = 0;
+
+            if (doc.RootElement.TryGetProperty("streams", out var streams) && streams.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var stream in streams.EnumerateArray())
+                {
+                    var codecType = stream.TryGetProperty("codec_type", out var ctEl) ? ctEl.GetString() : null;
+                    if (string.Equals(codecType, "video", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var width = stream.TryGetProperty("width", out var wEl) && wEl.TryGetInt32(out var w) ? w : 0;
+                        var height = stream.TryGetProperty("height", out var hEl) && hEl.TryGetInt32(out var h) ? h : 0;
+                        if (width > 0 && height > 0)
+                            hasVideo = true;
+                    }
+                    else if (string.Equals(codecType, "audio", StringComparison.OrdinalIgnoreCase))
+                    {
+                        hasAudio = true;
+                    }
+
+                    if (stream.TryGetProperty("duration", out var sdEl) &&
+                        double.TryParse(sdEl.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var sd) &&
+                        sd > streamDuration)
+                    {
+                        streamDuration = sd;
+                    }
+                }
+            }
+
+            double formatDuration = 0;
+            if (doc.RootElement.TryGetProperty("format", out var formatEl) &&
+                formatEl.TryGetProperty("duration", out var fdEl))
+            {
+                double.TryParse(fdEl.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out formatDuration);
+            }
+
+            var duration = formatDuration > 0 ? formatDuration : streamDuration;
+            var isReadable = hasVideo && (isGif || duration > 0);
+            return new RecordingProbeSummary(
+                IsReadable: isReadable,
+                HasVideoStream: hasVideo,
+                HasAudioStream: hasAudio,
+                DurationSeconds: duration,
+                DiagnosticReason: isReadable
+                    ? null
+                    : $"Recording probe invalid (hasVideo={hasVideo}, duration={duration.ToString("0.###", CultureInfo.InvariantCulture)}s).");
+        }
+        catch (Exception ex)
+        {
+            return new RecordingProbeSummary(
+                IsReadable: false,
+                HasVideoStream: false,
+                HasAudioStream: false,
+                DurationSeconds: 0,
+                DiagnosticReason: $"Recording probe error: {ex.Message}");
+        }
     }
 
     private void ResetSessionState()
@@ -872,8 +1309,11 @@ public sealed class ScreenRecorderService : IScreenRecorderService
         try { _sessionCts?.Dispose(); } catch { }
         _sessionCts = null;
         _activeRequest = null;
+        _ffprobePath = null;
+        _requestedAudio = false;
         _tempVideoPath = null;
         _tempAudioPath = null;
+        _tempFinalOutputPath = null;
         _finalOutputPath = null;
         _captureLoopTask = null;
         _pipeWriterTask = null;

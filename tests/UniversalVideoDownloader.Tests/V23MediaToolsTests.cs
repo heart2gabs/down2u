@@ -40,26 +40,14 @@ public sealed class V23MediaToolsTests : IDisposable
         }
     }
 
-    private static string? TryFindLocalFfmpeg()
+    private (DependencyManager Deps, ProcessRunner Runner, HttpClient Http, string FfmpegPath) CreateIsolatedMediaRuntime()
     {
-        var candidate = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "down2u",
-            "bin",
-            "ffmpeg.exe");
-        return File.Exists(candidate) ? candidate : null;
-    }
-
-    private (DependencyManager Deps, ProcessRunner Runner, HttpClient Http) CreateLocalMediaRuntime()
-    {
-        var localAppPaths = new AppPaths(Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "down2u"));
+        var (ffmpegPath, _) = VerifiedMediaToolsHelper.ProvisionVerifiedPairInto(_paths);
         var settingsService = new SettingsService(_paths);
         var runner = new ProcessRunner();
         var http = new HttpClient();
-        var deps = new DependencyManager(localAppPaths, settingsService, runner, http, _logger);
-        return (deps, runner, http);
+        var deps = new DependencyManager(_paths, settingsService, runner, http, _logger);
+        return (deps, runner, http, ffmpegPath);
     }
 
     private static async Task<string> CreateTestMp4Async(ProcessRunner runner, string ffmpegPath, string destPath, int durationSeconds = 3)
@@ -207,14 +195,11 @@ public sealed class V23MediaToolsTests : IDisposable
         Assert.Contains("libx264", cpuArgs);
     }
 
-    [Fact]
+    [RequiresFfmpegFact]
+    [Trait("Category", "MediaTools")]
     public async Task LocalMediaConverter_CustomVideo_RealFfmpegConvertsMp4ToMkvAndGif()
     {
-        var ffmpegPath = TryFindLocalFfmpeg();
-        if (ffmpegPath is null)
-            return;
-
-        var (deps, runner, http) = CreateLocalMediaRuntime();
+        var (deps, runner, http, ffmpegPath) = CreateIsolatedMediaRuntime();
         using (runner)
         using (http)
         {
@@ -518,14 +503,11 @@ public sealed class V23MediaToolsTests : IDisposable
         Assert.Equal("1000", argsRange[argsRange.ToList().IndexOf("-frames:v") + 1]);
     }
 
-    [Fact]
+    [RequiresFfmpegFact]
+    [Trait("Category", "MediaTools")]
     public async Task LocalMediaConverter_ExtractFramesBatchAsync_ExtractsPngSubfolderAndRespectsCap()
     {
-        var ffmpegPath = TryFindLocalFfmpeg();
-        if (ffmpegPath is null)
-            return;
-
-        var (deps, runner, http) = CreateLocalMediaRuntime();
+        var (deps, runner, http, ffmpegPath) = CreateIsolatedMediaRuntime();
         using (runner)
         using (http)
         {
@@ -606,12 +588,11 @@ public sealed class V23MediaToolsTests : IDisposable
 
     // ==================== PILLAR 2.4: METADATA EDITOR & PRIVACY STRIP ====================
 
-    [Fact]
+    [RequiresFfmpegFact]
+    [Trait("Category", "MediaTools")]
     public async Task AudioMetadataService_UpdateTags_UpdatesTextTagsAndRemovesCoverArt()
     {
-        var ffmpegPath = TryFindLocalFfmpeg();
-        if (ffmpegPath is null)
-            return;
+        var (ffmpegPath, _) = VerifiedMediaToolsHelper.ProvisionVerifiedPairInto(_paths);
 
         using var runner = new ProcessRunner();
         var mp3Path = Path.Combine(_tempDir, "song.mp3");
@@ -658,7 +639,7 @@ public sealed class V23MediaToolsTests : IDisposable
     }
 
     [Fact]
-    public async Task VideoMetadataService_BuildArgsAndLosslessRoundtrip()
+    public void VideoMetadataService_BuildWriteMetadataArguments_UsesLosslessCopyAndSanitizesNewlines()
     {
         var meta = new VideoTagMetadata
         {
@@ -675,12 +656,23 @@ public sealed class V23MediaToolsTests : IDisposable
         Assert.Contains("copy", args);
         Assert.Contains("+faststart", args);
         Assert.Contains("title=Demo Clip Line2", args);
+    }
 
-        var ffmpegPath = TryFindLocalFfmpeg();
-        if (ffmpegPath is null)
-            return;
+    [RequiresFfmpegFact]
+    [Trait("Category", "MediaTools")]
+    public async Task VideoMetadataService_LosslessRoundtrip_PreservesOriginalAndPersistsTags()
+    {
+        var meta = new VideoTagMetadata
+        {
+            Title = "Demo Clip\nLine2",
+            Artist = "down2u",
+            Album = "Tests",
+            Year = "2026",
+            Genre = "Tutorial",
+            Comment = "Lossless copy"
+        };
 
-        var (deps, runner, http) = CreateLocalMediaRuntime();
+        var (deps, runner, http, ffmpegPath) = CreateIsolatedMediaRuntime();
         using (runner)
         using (http)
         {

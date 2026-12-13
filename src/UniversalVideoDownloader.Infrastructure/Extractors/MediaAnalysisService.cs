@@ -160,8 +160,7 @@ public sealed class MediaAnalysisService : IMediaAnalysisService
         if (_dependencyManager is null)
             return true; // In isolated unit tests without DependencyManager, don't force missing-gallery-dl errors
 
-        var path = _dependencyManager.ResolveToolPath("gallery-dl.exe");
-        return DependencyManager.HasRecordedIntegrity(path);
+        return _dependencyManager.TryResolveVerifiedTool("gallery-dl.exe", out _);
     }
 
     private IEnumerable<IMediaExtractor> OrderExtractorsForHint(MediaCategory hint)

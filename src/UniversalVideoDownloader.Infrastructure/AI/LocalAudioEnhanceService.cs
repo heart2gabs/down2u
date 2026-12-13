@@ -52,11 +52,10 @@ public sealed class LocalAudioEnhanceService : ILocalAudioEnhanceService
                 ErrorResourceKey: "AiComp_MissingRequired");
         }
 
-        var ffmpegPath = _dependencies.ResolveToolPath("ffmpeg.exe");
-        if (!DependencyManager.HasRecordedIntegrity(ffmpegPath))
+        if (!_dependencies.TryResolveVerifiedFfmpegPair(out var ffmpegPath, out _, out _))
             return new AudioEnhanceResult(false, ErrorResourceKey: "Error_FfmpegMissing");
 
-        using var _ = await _gate.AcquireAsync(cancellationToken).ConfigureAwait(false);
+        using var gateLease = await _gate.AcquireAsync(cancellationToken).ConfigureAwait(false);
 
         var inputFull = Path.GetFullPath(request.InputFilePath);
         var targetDir = !string.IsNullOrWhiteSpace(request.OutputDirectory) && Directory.Exists(request.OutputDirectory)

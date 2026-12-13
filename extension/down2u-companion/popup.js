@@ -1,3 +1,4 @@
+const isPromiseApi = typeof globalThis.browser !== "undefined";
 const ext = globalThis.browser ?? globalThis.chrome;
 const statusPill = document.getElementById("status-pill");
 const contentEl = document.getElementById("content");
@@ -223,6 +224,8 @@ async function sendDownload(payload) {
     void refreshQueue();
   } else if (resp && resp.offline) {
     setOfflineUi();
+  } else if (resp && resp.pairingRequired) {
+    setPairingUi();
   } else {
     showToast((resp && resp.error) || "Erro ao enviar download.", true);
   }
@@ -245,6 +248,10 @@ function translateStatus(status) {
 
 async function refreshQueue() {
   const res = await ext.runtime.sendMessage({ type: "DOWN2U_QUEUE" });
+  if (res && res.pairingRequired) {
+    setPairingUi();
+    return;
+  }
   if (!res || !res.ok || !res.data) {
     return;
   }
@@ -558,6 +565,66 @@ function renderFormats() {
   }
 }
 
+async function createTabCompat(createProperties) {
+  if (!ext.tabs || typeof ext.tabs.create !== "function") {
+    throw new Error("API de abas indisponível.");
+  }
+  if (isPromiseApi) {
+    // Firefox Promise API rejects unexpected callback arguments (BUG-030)
+    return await ext.tabs.create(createProperties);
+  }
+  return await new Promise((resolve, reject) => {
+    try {
+      const maybe = ext.tabs.create(createProperties, (tab) => {
+        const err = ext.runtime?.lastError;
+        if (err) reject(new Error(err.message || "Falha ao abrir aba."));
+        else resolve(tab);
+      });
+      if (maybe && typeof maybe.then === "function") {
+        maybe.then(resolve, reject);
+      }
+    } catch (err) {
+      reject(err);
+    }
+  });
+}
+
+async function removeTabCompat(tabId) {
+  if (!ext.tabs || typeof ext.tabs.remove !== "function" || tabId === undefined || tabId === null) {
+    return;
+  }
+  if (isPromiseApi) {
+    await ext.tabs.remove(tabId);
+    return;
+  }
+  await new Promise((resolve) => {
+    try {
+      const maybe = ext.tabs.remove(tabId, () => {
+        void ext.runtime?.lastError;
+        resolve();
+      });
+      if (maybe && typeof maybe.then === "function") {
+        maybe.then(() => resolve(), () => resolve());
+      }
+    } catch {
+      resolve();
+    }
+  });
+}
+
+async function launchDesktopAppFromPopup() {
+  const created = await createTabCompat({ url: "down2u://open", active: false });
+  if (!created) {
+    throw new Error("O navegador não abriu o protocolo down2u://.");
+  }
+  if (created.id !== undefined && created.id !== null) {
+    setTimeout(() => {
+      void removeTabCompat(created.id).catch(() => {});
+    }, 1500);
+  }
+  return created;
+}
+
 function setOfflineUi() {
   stopQueuePolling();
   queueSection.classList.add("hidden");
@@ -569,27 +636,96 @@ function setOfflineUi() {
       primary: true,
       onClick: async () => {
         try {
-          const created = await new Promise((resolve) => {
-            try {
-              const maybe = ext.tabs.create({ url: "down2u://open", active: false }, (t) => resolve(t));
-              if (maybe && typeof maybe.then === "function") maybe.then(resolve).catch(() => resolve(null));
-            } catch {
-              resolve(null);
-            }
-          });
-          if (created && created.id) {
-            setTimeout(() => {
-              try { ext.tabs.remove(created.id); } catch { /* ignore */ }
-            }, 1500);
-          }
-        } catch {
-          // Ignore tab launch error
+          await launchDesktopAppFromPopup();
+          showToast("Abrindo down2u...");
+          setTimeout(() => init(false), 2500);
+        } catch (err) {
+          showToast(
+            `Não foi possível abrir o down2u automaticamente (${err?.message || "protocolo indisponível"}). Abra o aplicativo manualmente.`,
+            true
+          );
         }
-        setTimeout(() => init(false), 2500);
       }
     },
     { label: "Reconectar", primary: false, onClick: () => init(false) }
   ]);
+}
+
+function setIncompatibleVersionUi(ping) {
+  stopQueuePolling();
+  queueSection.classList.add("hidden");
+  statusPill.className = "status-pill offline";
+  statusPill.textContent = "Atualizar";
+  const detected = ping?.apiVersion ?? 1;
+  const required = ping?.minApiVersion ?? 2;
+  renderState(
+    `O down2u instalado usa API v${detected}, incompatível com esta extensão (requer API v${required}+). Atualize o aplicativo down2u para continuar.`,
+    [{ label: "Verificar novamente", primary: true, onClick: () => init(false) }]
+  );
+}
+
+function setPairingUi(version = "") {
+  stopQueuePolling();
+  queueSection.classList.add("hidden");
+  statusPill.className = "status-pill pairing";
+  statusPill.textContent = "Parear";
+
+  contentEl.textContent = "";
+  const box = document.createElement("div");
+  box.className = "state-box";
+
+  const tx = document.createElement("div");
+  tx.className = "state-text";
+  tx.textContent =
+    "Para proteger sua fila e histórico, pareie esta extensão com o down2u: abra Configurações → Extensão → Parear extensão e cole o código abaixo.";
+
+  const input = document.createElement("input");
+  input.type = "text";
+  input.className = "pair-input";
+  input.placeholder = "XXXX-XXXX-XXXX";
+  input.autocomplete = "off";
+  input.spellcheck = false;
+
+  const row = document.createElement("div");
+  row.className = "btn-row";
+
+  const submitBtn = document.createElement("button");
+  submitBtn.className = "btn btn-pri";
+  submitBtn.textContent = "Conectar";
+
+  const doPair = async () => {
+    const code = input.value.trim();
+    if (!code) {
+      showToast("Cole o código de pareamento.", true);
+      return;
+    }
+    submitBtn.disabled = true;
+    const res = await ext.runtime.sendMessage({ type: "DOWN2U_PAIR", pairingCode: code });
+    submitBtn.disabled = false;
+    if (res && res.ok) {
+      showToast("Extensão pareada ✓");
+      await init(false);
+    } else if (res && res.offline) {
+      setOfflineUi();
+    } else {
+      showToast((res && res.error) || "Código inválido ou expirado.", true);
+    }
+  };
+
+  submitBtn.addEventListener("click", doPair);
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      void doPair();
+    }
+  });
+
+  row.appendChild(submitBtn);
+  box.append(tx, input, row);
+  contentEl.appendChild(box);
+  if (version) {
+    input.focus();
+  }
 }
 
 async function analyzeActiveUrl() {
@@ -599,8 +735,15 @@ async function analyzeActiveUrl() {
     setOfflineUi();
     return;
   }
+  if (res.pairingRequired) {
+    setPairingUi();
+    return;
+  }
   if (!res.ok) {
-    renderState("Nenhuma mídia pública compatível encontrada nesta página.", [
+    const message = res.protocolError
+      ? "Resposta inválida da ponte local do down2u. Atualize o aplicativo ou tente novamente."
+      : "Nenhuma mídia pública compatível encontrada nesta página.";
+    renderState(message, [
       { label: "Tentar novamente", primary: false, onClick: analyzeActiveUrl }
     ]);
     return;
@@ -616,6 +759,16 @@ async function init(forceAnalyze = false) {
   const ping = await ext.runtime.sendMessage({ type: "DOWN2U_PING" });
   if (!ping || !ping.online) {
     setOfflineUi();
+    return;
+  }
+
+  if (ping.compatible === false) {
+    setIncompatibleVersionUi(ping);
+    return;
+  }
+
+  if (ping.authRequired && !ping.paired) {
+    setPairingUi(ping.version || "");
     return;
   }
 

@@ -66,8 +66,7 @@ public sealed class AudioWaveformService : IAudioWaveformService
         if (TryGetCached(cacheKey, out var cached))
             return cached;
 
-        var ffmpegPath = _dependencies.ResolveToolPath("ffmpeg.exe");
-        if (!File.Exists(ffmpegPath))
+        if (!_dependencies.TryResolveVerifiedFfmpegPair(out var ffmpegPath, out _, out _))
             return null;
 
         var args = BuildFfmpegArguments(fullPath);

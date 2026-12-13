@@ -33,8 +33,7 @@ public sealed class VideoMetadataService : IVideoMetadataService
         if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
             return null;
 
-        var ffprobePath = _dependencies.ResolveToolPath("ffprobe.exe");
-        if (!File.Exists(ffprobePath))
+        if (!_dependencies.TryResolveVerifiedFfmpegPair(out _, out var ffprobePath, out _))
             return null;
 
         var fullPath = Path.GetFullPath(filePath);
@@ -118,9 +117,8 @@ public sealed class VideoMetadataService : IVideoMetadataService
 
         var fullInput = Path.GetFullPath(filePath);
         var inputSize = new FileInfo(fullInput).Length;
-        var ffmpegPath = _dependencies.ResolveToolPath("ffmpeg.exe");
-        if (!File.Exists(ffmpegPath))
-            return new LocalConversionResult(false, null, inputSize, 0, "Error_MissingFfmpeg", "Verified FFmpeg binary was not found.");
+        if (!_dependencies.TryResolveVerifiedFfmpegPair(out var ffmpegPath, out _, out _))
+            return new LocalConversionResult(false, null, inputSize, 0, "Error_MissingFfmpeg", "Verified FFmpeg and FFprobe binaries were not found.");
 
         var ext = Path.GetExtension(fullInput).TrimStart('.').ToLowerInvariant();
         if (string.IsNullOrWhiteSpace(ext))

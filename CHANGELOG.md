@@ -4,6 +4,31 @@ All notable changes to **down2u** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.5.1] - 2026-12-13
+
+### Fixed — Comprehensive Technical Audit Hardening (38/38 Findings Resolved: P0–P4)
+- **File Ownership, Safe Destination Reservation & Atomic Staging (P0 — BUG-001 to BUG-004)**:
+  - Isolated download fragments and subtitle/lyrics/thumbnail sidecars into per-job private staging directories so cleanup and lyrics promotion never touch or delete neighboring user files under `AutoRename`, `Overwrite`, or `Skip` policies.
+  - Protected every input clip (including last/aliased paths and container switches) from collision during local clip concatenation (`LocalMediaConverterService.ResolveSafeOutputPath`).
+  - Enforced `DuplicateFilePolicy.Skip` in `ScreenRecorderService` before launching FFmpeg and staged all recordings into exclusive temporary files prior to policy-respecting atomic promotion.
+- **Byte Integrity, Privacy, Reversible Updates & Companion Security (P1 — BUG-005 to BUG-014)**:
+  - Rejected empty, `204`, and HTML/text-disguised direct HTTP responses and validated media signatures/headers before promoting files; enforced strong `ETag`/`Last-Modified` validators and exact `Content-Range` bounds on HTTP `206` resumes.
+  - Routed edited/redacted raster buffers to OCR (`PrepareEditedBufferForOcrAsync`) and centralized sensitive-capture privacy exclusions (`CapturePrivacyPolicy`) across save, preview, pin, and converter actions.
+  - Separated tool discovery from verified execution in `DependencyManager`, requiring a SHA-256-verified `ffmpeg.exe` + `ffprobe.exe` pair and atomic versioned swaps with rollback for dependency updates and portable self-updates (`AppUpdateService` transaction journal + startup reconciliation).
+  - Validated target-size feasibility upfront and post-encode in `LocalMediaConverterService`, verified recorded video/audio streams via FFprobe (`ScreenRecorderService`), and added origin-bound local pairing tokens (`X-Down2u-Token`) to `CompanionBridgeServer` and both companion extensions (v2.1.0).
+- **Media Fidelity, Persistence, Throttling, Updater & Protocol Compatibility (P2 — BUG-015 to BUG-026, BUG-029 to BUG-033)**:
+  - Fixed direct HTTP speed throttling with monotonic `Stopwatch` debt-settling and adaptive read chunk sizes; preserved URL path/query case in batch parsing, URL export, and bridge cache while normalizing scheme/host (`UrlValidator.CanonicalizeUrlKey`).
+  - Added `yt-dlp` playlist truncation lookahead (`HasMoreItems` / `LoadedItemLimit`), actual delivered image dimension probing with EXIF orientation handling, Opus sample-rate matrix blocking 44.1 kHz, explicit `-ar`/bitrate/channel preservation after `loudnorm`, honest failure reporting when image target KB cannot be met, and keyframe-variance notices + measured duration for `LosslessTrim`.
+  - Hardened `SettingsService` JSON import validation with upfront profile/preset checks and rollback; moved SQLite open/write contention off calling threads with serialized `RunWriteAsync`; added keyset-paginated streaming history exports (CSV/TXT/full JSON) and full-table missing-file sweeps across 3,000+ rows.
+  - Scrubbed usernames with spaces, Unicode paths, non-Users drives, UNC paths, and trailing URL query parameters from `DiagnosticsLogger` (both on write and read) and replaced personal filenames in `DownloadManager` logs with job IDs.
+  - Decided updater channel (`isPortable`) before architecture to prevent installed ARM64 copies from switching to portable ZIPs; prevented portable launches from hijacking existing HKCU/HKLM `down2u://` protocol ownership (`UriProtocolRegistrationPolicy`).
+  - Hardened Chromium & Firefox companion extensions (v2.1.0) with strict JSON/payload contract validation, `apiVersion >= 2` compatibility checks, Firefox Promise-API adapters (`contextMenus.removeAll`, `tabs.create`, `tabs.remove`), and context-menu direct media `srcUrl` selection with safe `blob:`/platform fallbacks (BUG-036).
+- **Capture Preview, Accessibility Contrast, Test Integrity, Process Supervision & CI Packaging (P2–P4 — BUG-027, BUG-028, BUG-032, BUG-034, BUG-035, BUG-037, BUG-038)**:
+  - Separated temporary drag-out copy ownership from definitive saved files in `FloatingPreviewWindow` (`PreviewFileState`) and matched temp extensions strictly to actual PNG/JPEG/WebP byte signatures.
+  - Raised `TextTertiaryBrush` / `TextSecondaryBrush` in `DarkTheme.xaml` and `LightTheme.xaml` so all `CaptionText` instructions achieve `>= 4.5:1` WCAG AA contrast across opaque and alpha-composited surfaces while preserving 3-tier hierarchy.
+  - Replaced silent early-return passes in FFmpeg tests with `[RequiresFfmpegFact]` (`Skipped` in optional lane, explicit `Failed` in mandatory lane); added Win32 return-value verification, sanitized degraded-state logging, and managed fallback process-tree termination to `WindowsJobObject` / `ProcessRunner` / `ScreenRecorderService`.
+  - Added `installer/verify-release.ps1` and hardened `installer/build-release.ps1` + `.github/workflows/release.yml` to enforce Git tag/version/license parity, fatal `ISCC.exe` checks in CI, and complete artifact + SHA-256 verification before upload/release/Winget; synchronized `PlatformRegistry` (`snd.sc`, `wixmp.com`), `docs/PLATFORM_COMPATIBILITY.md`, and `SECURITY.md`.
+
 ## [2.5.0] - 2026-12-12
 
 ### Added — Native Screen Capture, Global Hotkeys & Tray Foundation (Pillar 1 — 0 MB Base Bloat)

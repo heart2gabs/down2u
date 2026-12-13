@@ -13,8 +13,29 @@ public sealed record ClassifiedError(
 
 public static partial class ErrorClassifier
 {
-    [GeneratedRegex(@"([A-Za-z]):\\Users\\[^\\/\s]+", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
-    private static partial Regex UserPathRegex();
+    [GeneratedRegex(@"""\\\\[^\\/:*?""<>|\r\n]+[\\/][^""\r\n]+""", RegexOptions.Compiled)]
+    private static partial Regex DoubleQuotedUncPathRegex();
+
+    [GeneratedRegex(@"'\\\\[^\\/:*?""<>|\r\n']+[\\/][^'\r\n]+'", RegexOptions.Compiled)]
+    private static partial Regex SingleQuotedUncPathRegex();
+
+    [GeneratedRegex(@"""[A-Za-z]:(?:\\|/(?!/))[^""\r\n]*""", RegexOptions.Compiled)]
+    private static partial Regex DoubleQuotedDrivePathRegex();
+
+    [GeneratedRegex(@"'[A-Za-z]:(?:\\|/(?!/))[^'\r\n]*'", RegexOptions.Compiled)]
+    private static partial Regex SingleQuotedDrivePathRegex();
+
+    [GeneratedRegex(@"file://[^\s<>""']+", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    private static partial Regex FileUriRegex();
+
+    [GeneratedRegex(@"(?<![A-Za-z0-9_:\\/])\\\\[^\\/:*?""<>|\r\n\s]+[\\/](?:[^\\/:*?""<>|\r\n]+[\\/])*(?:[^\\/:*?""<>|\r\n|,;)\]]{1,120}?\.[A-Za-z0-9]{1,8}(?=$|[\s""'<>|,;)\]:?])|[^\s""'<>|,;)\]]+)", RegexOptions.Compiled)]
+    private static partial Regex UnquotedUncPathRegex();
+
+    [GeneratedRegex(@"(?<![A-Za-z0-9_])[A-Za-z]:(?:\\|/(?!/))Users[\\/][^\\/:*?""<>|\r\n|,;)\]]+(?=$|[\r\n""'<>|,;)\]:])", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    private static partial Regex BareUserProfilePathRegex();
+
+    [GeneratedRegex(@"(?<![A-Za-z0-9_])[A-Za-z]:(?:\\|/(?!/))(?:[^\\/:*?""<>|\r\n]+[\\/])*(?:[^\\/:*?""<>|\r\n|,;)\]]{1,120}?\.[A-Za-z0-9]{1,8}(?=$|[\s""'<>|,;)\]:?])|[^\s""'<>|,;)\]]*)", RegexOptions.Compiled)]
+    private static partial Regex UnquotedDrivePathRegex();
 
     [GeneratedRegex(@"(token|auth|cookie|key|password|secret|signature|sig|hdnts|policy|key-pair-id|expires|x-amz-signature|x-amz-credential|x-amz-security-token)=[^&\s""']+", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
     private static partial Regex SecretParamRegex();
@@ -250,8 +271,15 @@ public static partial class ErrorClassifier
         if (string.IsNullOrWhiteSpace(details))
             return string.Empty;
 
-        var scrubbed = UserPathRegex().Replace(details, @"$1:\Users\<user>");
-        scrubbed = SecretParamRegex().Replace(scrubbed, "$1=<redacted>");
+        var scrubbed = DoubleQuotedUncPathRegex().Replace(details, "\"[unc-path]\"");
+        scrubbed = SingleQuotedUncPathRegex().Replace(scrubbed, "'[unc-path]'");
+        scrubbed = DoubleQuotedDrivePathRegex().Replace(scrubbed, "\"[local-path]\"");
+        scrubbed = SingleQuotedDrivePathRegex().Replace(scrubbed, "'[local-path]'");
+        scrubbed = FileUriRegex().Replace(scrubbed, "[local-path]");
+        scrubbed = UnquotedUncPathRegex().Replace(scrubbed, "[unc-path]");
+        scrubbed = BareUserProfilePathRegex().Replace(scrubbed, "[local-path]");
+        scrubbed = UnquotedDrivePathRegex().Replace(scrubbed, "[local-path]");
+        scrubbed = SecretParamRegex().Replace(scrubbed, "$1=[redacted]");
         return scrubbed.Length > 4000 ? scrubbed[..4000] + "\n..." : scrubbed;
     }
 }

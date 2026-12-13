@@ -82,6 +82,54 @@ public sealed class LocalImageProcessingService : ILocalImageProcessingService
         }
     }
 
+    /// <summary>
+    /// Reads the actual delivered pixel dimensions from an image file header without decoding the full
+    /// raster, adjusting width/height when EXIF orientation rotates the image by 90 or 270 degrees (BUG-017).
+    /// </summary>
+    public static bool TryMeasureDeliveredImageDimensions(string filePath, out int width, out int height)
+    {
+        width = 0;
+        height = 0;
+        if (!IsAllowedLocalImagePath(filePath))
+            return false;
+
+        try
+        {
+            using var img = new MagickImage();
+            img.Ping(filePath);
+            var w = (int)img.Width;
+            var h = (int)img.Height;
+            if (w <= 0 || h <= 0)
+                return false;
+
+            // Swap dimensions for 90°/270° EXIF orientations (TIFF orientation tags 5, 6, 7, 8)
+            var isRotated = img.Orientation is Orientation.LeftTop
+                or Orientation.RightTop
+                or Orientation.RightBottom
+                or Orientation.LeftBottom;
+
+            if (!isRotated && img.Orientation == Orientation.Undefined)
+            {
+                var exifTagVal = img.GetExifProfile()?.GetValue(ExifTag.Orientation)?.Value;
+                if (exifTagVal is 5 or 6 or 7 or 8)
+                    isRotated = true;
+            }
+
+            if (isRotated)
+            {
+                (w, h) = (h, w);
+            }
+
+            width = w;
+            height = h;
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     public static string GetExtensionForFormat(ImageFormat format, string? sourceFilePath = null)
     {
         if (format == ImageFormat.Original)
@@ -385,10 +433,11 @@ public sealed class LocalImageProcessingService : ILocalImageProcessingService
                     sourceImage.Strip();
 
                 byte[] outputBytes;
+                long? requestedTargetBytes = null;
                 if (request.TargetSizeKb is > 0)
                 {
-                    var targetBytes = request.TargetSizeKb.Value * 1024L;
-                    outputBytes = CompressToTargetSize(sourceImage, magickFormat, targetBytes, request.StripMetadata, progress, cancellationToken);
+                    requestedTargetBytes = request.TargetSizeKb.Value * 1024L;
+                    outputBytes = CompressToTargetSize(sourceImage, magickFormat, requestedTargetBytes.Value, request.StripMetadata, progress, cancellationToken);
                 }
                 else
                 {
@@ -401,6 +450,24 @@ public sealed class LocalImageProcessingService : ILocalImageProcessingService
 
                 if (outputBytes.Length <= 0)
                     return new LocalConversionResult(false, null, inputSize, 0, "Error_ConversionFailure", "Compressed image was empty.");
+
+                // Never report false target-size compliance when the smallest achievable candidate still exceeds the KB ceiling (BUG-019)
+                if (requestedTargetBytes.HasValue && outputBytes.Length > requestedTargetBytes.Value)
+                {
+                    var missedDetails =
+                        $"Smallest achievable {targetExt.ToUpperInvariant()} is {ByteFormatter.FormatBytes(outputBytes.Length)} ({outputBytes.Length} bytes), " +
+                        $"exceeding target {ByteFormatter.FormatBytes(requestedTargetBytes.Value)} ({requestedTargetBytes.Value} bytes).";
+                    _logger.Warn("ImageProcessor", $"CompressImageAsync missed target KB cap for {Path.GetFileName(inputFull)}: {missedDetails}");
+                    return new LocalConversionResult(
+                        Success: false,
+                        OutputFilePath: null,
+                        InputSizeBytes: inputSize,
+                        OutputSizeBytes: outputBytes.Length,
+                        ErrorResourceKey: "Error_ImageTargetSizeMissed",
+                        TechnicalDetails: missedDetails,
+                        TargetConstraintMissed: true,
+                        WarningResourceKey: "Error_ImageTargetSizeMissed");
+                }
 
                 File.WriteAllBytes(tempPath, outputBytes);
                 File.Move(tempPath, finalPath, overwrite: true);
@@ -1001,11 +1068,14 @@ public sealed class LocalImageProcessingService : ILocalImageProcessingService
                     var nw = Math.Max(64U, (uint)Math.Round(scaled.Width * 0.8));
                     var nh = Math.Max(64U, (uint)Math.Round(scaled.Height * 0.8));
                     scaled.Resize(new MagickGeometry(nw, nh) { IgnoreAspectRatio = true });
-                    var candidate = EncodeSingleFrame((MagickImage)scaled, format, 45, stripMetadata, paletteColors: null);
-                    if (smallest is null || candidate.Length < smallest.Length)
-                        smallest = candidate;
-                    if (candidate.Length <= targetBytes)
-                        return candidate;
+                    foreach (var stepQuality in new uint[] { 45, 20 })
+                    {
+                        var candidate = EncodeSingleFrame((MagickImage)scaled, format, stepQuality, stripMetadata, paletteColors: null);
+                        if (smallest is null || candidate.Length < smallest.Length)
+                            smallest = candidate;
+                        if (candidate.Length <= targetBytes)
+                            return candidate;
+                    }
                 }
             }
             finally
@@ -1299,6 +1369,223 @@ public sealed class LocalImageProcessingService : ILocalImageProcessingService
         MagickFormat.Ico or MagickFormat.Icon => "ICO",
         _ => fmt.ToString().ToUpperInvariant()
     };
+
+    public static bool TryValidateImageFile(
+        string filePath,
+        string? expectedExtension,
+        out string? detectedExtension,
+        out string? errorReason)
+    {
+        detectedExtension = null;
+        errorReason = null;
+
+        EnsureResourceLimitsConfigured();
+
+        if (!IsAllowedLocalImagePath(filePath))
+        {
+            errorReason = "Image path is missing or invalid.";
+            return false;
+        }
+
+        var fullPath = Path.GetFullPath(filePath.Trim());
+        var fi = new FileInfo(fullPath);
+        if (!fi.Exists || fi.Length < 8)
+        {
+            errorReason = "Downloaded image file is empty or too small to be a valid image.";
+            return false;
+        }
+
+        try
+        {
+            if (!TryDetectAndCheckImageBinaryStructure(fullPath, fi.Length, out detectedExtension, out errorReason))
+                return false;
+
+            if (!string.IsNullOrWhiteSpace(expectedExtension))
+            {
+                var normalizedExpected = NormalizeImageExtension(expectedExtension);
+                if (!string.IsNullOrWhiteSpace(normalizedExpected) &&
+                    !string.Equals(detectedExtension, normalizedExpected, StringComparison.OrdinalIgnoreCase))
+                {
+                    errorReason = $"Image binary format ({detectedExtension}) does not match expected format ({normalizedExpected}).";
+                    return false;
+                }
+            }
+
+            // Bounded header ping + full pixel decode via Magick.NET (ResourceLimits enforced)
+            var (headerWidth, headerHeight, _, _) = PingHeader(fullPath);
+            if (headerWidth == 0 || headerHeight == 0 ||
+                headerWidth > DefaultMaxImageDimension || headerHeight > DefaultMaxImageDimension ||
+                (ulong)headerWidth * headerHeight > DefaultMaxImageArea)
+            {
+                errorReason = "Image dimensions are invalid or exceed safety limits.";
+                return false;
+            }
+
+            using var image = ReadImage(fullPath);
+            if (image.Width == 0 || image.Height == 0)
+            {
+                errorReason = "Decoded image has zero dimensions.";
+                return false;
+            }
+
+            return true;
+        }
+        catch (Exception ex)
+        {
+            errorReason = $"Image decode validation failed: {ex.Message}";
+            return false;
+        }
+    }
+
+    private static string NormalizeImageExtension(string ext) =>
+        FilenameSanitizer.SanitizeExtension(ext, string.Empty) switch
+        {
+            "jpeg" => "jpg",
+            "tif" => "tiff",
+            "heif" => "heic",
+            var other => other
+        };
+
+    private static bool TryDetectAndCheckImageBinaryStructure(
+        string fullPath,
+        long fileLength,
+        out string? detectedExt,
+        out string? errorReason)
+    {
+        detectedExt = null;
+        errorReason = null;
+
+        var headerLen = (int)Math.Min(32, fileLength);
+        var header = new byte[headerLen];
+        var tailLen = (int)Math.Min(64, fileLength);
+        var tail = new byte[tailLen];
+
+        using (var fs = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            var readHead = fs.Read(header, 0, headerLen);
+            if (readHead < 8)
+            {
+                errorReason = "Image header is truncated.";
+                return false;
+            }
+
+            fs.Seek(fileLength - tailLen, SeekOrigin.Begin);
+            _ = fs.Read(tail, 0, tailLen);
+        }
+
+        // PNG: 89 50 4E 47 0D 0A 1A 0A + must terminate with IEND chunk
+        if (headerLen >= 8 &&
+            header[0] == 0x89 && header[1] == 0x50 && header[2] == 0x4E && header[3] == 0x47 &&
+            header[4] == 0x0D && header[5] == 0x0A && header[6] == 0x1A && header[7] == 0x0A)
+        {
+            detectedExt = "png";
+            ReadOnlySpan<byte> iend = [0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82];
+            if (tail.AsSpan().IndexOf(iend) < 0)
+            {
+                errorReason = "PNG stream is truncated (missing IEND trailer).";
+                return false;
+            }
+            return true;
+        }
+
+        // JPEG: FF D8 FF + must end with EOI marker FF D9
+        if (headerLen >= 3 && header[0] == 0xFF && header[1] == 0xD8 && header[2] == 0xFF)
+        {
+            detectedExt = "jpg";
+            ReadOnlySpan<byte> eoi = [0xFF, 0xD9];
+            if (tail.AsSpan().LastIndexOf(eoi) < 0)
+            {
+                errorReason = "JPEG stream is truncated (missing EOI marker).";
+                return false;
+            }
+            return true;
+        }
+
+        // GIF: GIF87a / GIF89a + trailer 0x3B
+        if (headerLen >= 6 &&
+            header[0] == (byte)'G' && header[1] == (byte)'I' && header[2] == (byte)'F' &&
+            header[3] == (byte)'8' && (header[4] == (byte)'7' || header[4] == (byte)'9') &&
+            header[5] == (byte)'a')
+        {
+            detectedExt = "gif";
+            if (tail.AsSpan().LastIndexOf((byte)0x3B) < 0)
+            {
+                errorReason = "GIF stream is truncated (missing trailer byte).";
+                return false;
+            }
+            return true;
+        }
+
+        // WebP: RIFF <size> WEBP
+        if (headerLen >= 12 &&
+            header[0] == (byte)'R' && header[1] == (byte)'I' && header[2] == (byte)'F' && header[3] == (byte)'F' &&
+            header[8] == (byte)'W' && header[9] == (byte)'E' && header[10] == (byte)'B' && header[11] == (byte)'P')
+        {
+            detectedExt = "webp";
+            var riffPayloadSize = BitConverter.ToUInt32(header, 4);
+            if (fileLength < 8L + riffPayloadSize)
+            {
+                errorReason = "WebP RIFF container is truncated.";
+                return false;
+            }
+            return true;
+        }
+
+        // BMP: BM + declared size check
+        if (headerLen >= 14 && header[0] == (byte)'B' && header[1] == (byte)'M')
+        {
+            detectedExt = "bmp";
+            var declaredSize = BitConverter.ToUInt32(header, 2);
+            if (declaredSize >= 14 && fileLength < declaredSize)
+            {
+                errorReason = "BMP image file is truncated.";
+                return false;
+            }
+            return true;
+        }
+
+        // TIFF: II*\0 or MM\0*
+        if (headerLen >= 4 &&
+            ((header[0] == 0x49 && header[1] == 0x49 && header[2] == 0x2A && header[3] == 0x00) ||
+             (header[0] == 0x4D && header[1] == 0x4D && header[2] == 0x00 && header[3] == 0x2A)))
+        {
+            detectedExt = "tiff";
+            return true;
+        }
+
+        // ICO: 00 00 01 00
+        if (headerLen >= 6 && header[0] == 0x00 && header[1] == 0x00 && header[2] == 0x01 && header[3] == 0x00)
+        {
+            detectedExt = "ico";
+            return true;
+        }
+
+        // ISO BMFF (AVIF / HEIC / HEIF): ....ftyp<brand>
+        if (headerLen >= 12 &&
+            header[4] == (byte)'f' && header[5] == (byte)'t' && header[6] == (byte)'y' && header[7] == (byte)'p')
+        {
+            var brandRegion = System.Text.Encoding.ASCII.GetString(header, 8, headerLen - 8);
+            if (brandRegion.Contains("avif", StringComparison.OrdinalIgnoreCase) ||
+                brandRegion.Contains("avis", StringComparison.OrdinalIgnoreCase))
+            {
+                detectedExt = "avif";
+                return true;
+            }
+
+            if (brandRegion.Contains("heic", StringComparison.OrdinalIgnoreCase) ||
+                brandRegion.Contains("heix", StringComparison.OrdinalIgnoreCase) ||
+                brandRegion.Contains("hevc", StringComparison.OrdinalIgnoreCase) ||
+                brandRegion.Contains("mif1", StringComparison.OrdinalIgnoreCase) ||
+                brandRegion.Contains("msf1", StringComparison.OrdinalIgnoreCase))
+            {
+                detectedExt = "heic";
+                return true;
+            }
+        }
+
+        errorReason = "File signature does not match a supported raster image format.";
+        return false;
+    }
 
     private static LocalMediaProbeResult CreateInvalidImageProbe(string fullPath, string fileName, long sizeBytes) =>
         new(fullPath, fileName, sizeBytes, 0, null, null, string.Empty, string.Empty, false, false, IsValid: false, IsImage: true);
