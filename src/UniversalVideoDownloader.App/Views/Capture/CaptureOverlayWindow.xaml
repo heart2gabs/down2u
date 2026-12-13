@@ -157,9 +157,11 @@
                     <!-- Row 3: Output Actions -->
                     <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <Button Style="{StaticResource PrimaryButton}" Padding="12,5" MinHeight="30" Margin="0,0,6,0" FontSize="12"
-                                Click="CopyAction_OnClick" Content="{DynamicResource Capture_ActionCopy}" />
+                                Click="CopyAction_OnClick" Content="{DynamicResource Capture_ActionCopy}"
+                                ToolTip="{DynamicResource Capture_ActionCopyTip}" />
                         <Button Style="{StaticResource SecondaryButton}" Padding="10,5" MinHeight="30" Margin="0,0,6,0" FontSize="12"
-                                Click="SaveAction_OnClick" Content="{DynamicResource Capture_ActionSave}" />
+                                Click="SaveAction_OnClick" Content="{DynamicResource Capture_ActionSave}"
+                                ToolTip="{DynamicResource Capture_ActionSaveAsTip}" />
                         <Button Style="{StaticResource SecondaryButton}" Padding="10,5" MinHeight="30" Margin="0,0,6,0" FontSize="12"
                                 Click="PinAction_OnClick" Content="{DynamicResource Capture_ActionPin}" />
                         <Button Style="{StaticResource SecondaryButton}" Padding="10,5" MinHeight="30" Margin="0,0,6,0" FontSize="12"

@@ -39,10 +39,12 @@
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                         <Button Style="{StaticResource GhostButton}" Padding="7,3" MinHeight="24" Margin="0,0,4,0"
                                 Foreground="#F3F4F8" FontSize="11" Click="Copy_OnClick"
-                                Content="{DynamicResource Capture_ActionCopy}" />
+                                Content="{DynamicResource Capture_ActionCopy}"
+                                ToolTip="{DynamicResource Capture_ActionCopyTip}" />
                         <Button Style="{StaticResource GhostButton}" Padding="7,3" MinHeight="24" Margin="0,0,4,0"
                                 Foreground="#F3F4F8" FontSize="11" Click="Save_OnClick"
-                                Content="{DynamicResource Capture_ActionSave}" />
+                                Content="{DynamicResource Capture_ActionSave}"
+                                ToolTip="{DynamicResource Capture_ActionSaveAsTip}" />
                         <Button Style="{StaticResource GhostButton}" Width="24" Height="24" Padding="0"
                                 Foreground="#F3F4F8" Click="Close_OnClick"
                                 ToolTip="{DynamicResource Action_Close}">

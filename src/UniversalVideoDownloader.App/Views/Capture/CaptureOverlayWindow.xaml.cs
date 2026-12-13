@@ -33,7 +33,8 @@ public enum CaptureOverlayOutcome
     SendToConverter,
     OpenExternal,
     StartRecording,
-    ConfirmSimpleRegion
+    ConfirmSimpleRegion,
+    AutoPostAction
 }
 
 public sealed class CaptureOverlayResult
@@ -44,6 +45,7 @@ public sealed class CaptureOverlayResult
     public IReadOnlyList<AnnotationItem> Annotations { get; init; } = [];
     public BeautifulScreenshotPreset? SelectedBeautifulPreset { get; init; }
     public bool HasSensitiveRedactions { get; init; }
+    public string? DestinationFilePath { get; init; }
 
     // Recording options when Outcome == StartRecording
     public RecordingOutputFormat RecordingFormat { get; init; } = RecordingOutputFormat.Mp4;
@@ -70,6 +72,8 @@ public partial class CaptureOverlayWindow : Window
     private readonly CaptureSettings _captureSettings;
     private readonly IReadOnlyList<BeautifulScreenshotPreset> _beautifulPresets;
     private readonly bool _allow120Fps;
+    private readonly Func<CaptureRegion, Window, string?>? _pickSaveFilePath;
+    private bool _isSaveDialogOpen;
 
     private readonly AnnotationDocument _document = new();
     private AnnotationToolType _activeTool = AnnotationToolType.Select;
@@ -115,7 +119,8 @@ public partial class CaptureOverlayWindow : Window
         CaptureSettings captureSettings,
         IReadOnlyList<BeautifulScreenshotPreset> beautifulPresets,
         bool allow120Fps = false,
-        IReadOnlyList<MonitorInfo>? monitors = null)
+        IReadOnlyList<MonitorInfo>? monitors = null,
+        Func<CaptureRegion, Window, string?>? pickSaveFilePath = null)
     {
         InitializeComponent();
         _desktopBuffer = desktopBuffer;
@@ -126,6 +131,7 @@ public partial class CaptureOverlayWindow : Window
         _captureSettings = captureSettings;
         _beautifulPresets = beautifulPresets;
         _allow120Fps = allow120Fps;
+        _pickSaveFilePath = pickSaveFilePath;
 
         DesktopImage.Source = _desktopBitmap;
         Cursor = mode == CaptureOverlayMode.EditExistingBuffer ? Cursors.Arrow : Cursors.Cross;
@@ -651,7 +657,7 @@ public partial class CaptureOverlayWindow : Window
                 if (_mode == CaptureOverlayMode.ScreenshotRegion &&
                     _captureSettings.CapturePostAction != CapturePostAction.OpenEditor)
                 {
-                    CompleteWithOutcome(CaptureOverlayOutcome.Copy);
+                    CompleteWithOutcome(CaptureOverlayOutcome.AutoPostAction);
                     return;
                 }
 
@@ -1394,7 +1400,7 @@ public partial class CaptureOverlayWindow : Window
     }
 
     private void CopyAction_OnClick(object sender, RoutedEventArgs e) => CompleteWithOutcome(CaptureOverlayOutcome.Copy);
-    private void SaveAction_OnClick(object sender, RoutedEventArgs e) => CompleteWithOutcome(CaptureOverlayOutcome.Save);
+    private void SaveAction_OnClick(object sender, RoutedEventArgs e) => HandleSaveAction();
     private void PinAction_OnClick(object sender, RoutedEventArgs e) => CompleteWithOutcome(CaptureOverlayOutcome.Pin);
     private void OcrAction_OnClick(object sender, RoutedEventArgs e) => CompleteWithOutcome(CaptureOverlayOutcome.Ocr);
     private void ConverterAction_OnClick(object sender, RoutedEventArgs e) => CompleteWithOutcome(CaptureOverlayOutcome.SendToConverter);
@@ -1403,7 +1409,49 @@ public partial class CaptureOverlayWindow : Window
     private void StartRecording_OnClick(object sender, RoutedEventArgs e) => CompleteWithOutcome(CaptureOverlayOutcome.StartRecording);
     private void ConfirmSimpleRegion_OnClick(object sender, RoutedEventArgs e) => CompleteWithOutcome(CaptureOverlayOutcome.ConfirmSimpleRegion);
 
-    private void CompleteWithOutcome(CaptureOverlayOutcome outcome)
+    private void HandleSaveAction()
+    {
+        if (!_hasSelection || _isSaveDialogOpen)
+            return;
+
+        CommitInlineText();
+
+        if (_pickSaveFilePath is null)
+        {
+            CompleteWithOutcome(CaptureOverlayOutcome.Save);
+            return;
+        }
+
+        var region = _document.CropRegion is { IsEmpty: false } crop
+            ? crop
+            : DipSelectionToPhysicalRegion();
+
+        string? destinationPath = null;
+        _isSaveDialogOpen = true;
+        var previousTopmost = Topmost;
+        try
+        {
+            Topmost = false;
+            destinationPath = _pickSaveFilePath(region, this);
+        }
+        finally
+        {
+            _isSaveDialogOpen = false;
+            if (string.IsNullOrWhiteSpace(destinationPath))
+            {
+                Topmost = previousTopmost;
+                Activate();
+                Focus();
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(destinationPath))
+            return;
+
+        CompleteWithOutcome(CaptureOverlayOutcome.Save, destinationPath);
+    }
+
+    private void CompleteWithOutcome(CaptureOverlayOutcome outcome, string? destinationFilePath = null)
     {
         CommitInlineText();
 
@@ -1428,6 +1476,7 @@ public partial class CaptureOverlayWindow : Window
             Annotations = _document.Items.Select(a => a.Clone()).ToList(),
             SelectedBeautifulPreset = chosenPreset,
             HasSensitiveRedactions = _document.HasSensitiveRedactions,
+            DestinationFilePath = destinationFilePath,
             RecordingFormat = RecFormatCombo.SelectedItem is RecordingOutputFormat rf ? rf : RecordingOutputFormat.Mp4,
             RecordingQuality = RecQualityCombo.SelectedItem is RecordingQualityPreset rq ? rq : RecordingQualityPreset.Balanced,
             RecordingFps = selectedFps,
@@ -1443,7 +1492,7 @@ public partial class CaptureOverlayWindow : Window
 
     private void Window_OnPreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (InlineTextBoxHost.Visibility == Visibility.Visible)
+        if (InlineTextBoxHost.Visibility == Visibility.Visible || _isSaveDialogOpen)
             return;
 
         if (e.Key == Key.Escape)
@@ -1474,12 +1523,14 @@ public partial class CaptureOverlayWindow : Window
                 CompleteWithOutcome(CaptureOverlayOutcome.Copy);
             e.Handled = true;
         }
-        else if (ctrl && e.Key == Key.S && _hasSelection)
+        else if (ctrl && e.Key == Key.S && _hasSelection &&
+                 _mode is CaptureOverlayMode.ScreenshotRegion or CaptureOverlayMode.EditExistingBuffer)
         {
-            CompleteWithOutcome(CaptureOverlayOutcome.Save);
+            HandleSaveAction();
             e.Handled = true;
         }
-        else if (ctrl && e.Key == Key.P && _hasSelection)
+        else if (ctrl && e.Key == Key.P && _hasSelection &&
+                 _mode is CaptureOverlayMode.ScreenshotRegion or CaptureOverlayMode.EditExistingBuffer)
         {
             CompleteWithOutcome(CaptureOverlayOutcome.Pin);
             e.Handled = true;

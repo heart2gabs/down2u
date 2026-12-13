@@ -65,6 +65,33 @@ public static class CaptureFilenameHelper
         _ => "png"
     };
 
+    public static CaptureOutputFormat ResolveImageFormatFromFilePath(string? filePath, CaptureOutputFormat fallbackFormat)
+    {
+        if (string.IsNullOrWhiteSpace(filePath))
+            return fallbackFormat;
+
+        var ext = Path.GetExtension(filePath).Trim().TrimStart('.').ToLowerInvariant();
+        return ext switch
+        {
+            "png" => CaptureOutputFormat.Png,
+            "jpg" or "jpeg" => CaptureOutputFormat.Jpg,
+            "webp" => CaptureOutputFormat.WebP,
+            _ => fallbackFormat
+        };
+    }
+
+    public static string BuildImageSaveFilter(CaptureOutputFormat preferredFormat, out int filterIndex)
+    {
+        filterIndex = preferredFormat switch
+        {
+            CaptureOutputFormat.Jpg => 2,
+            CaptureOutputFormat.WebP => 3,
+            _ => 1
+        };
+
+        return "PNG (*.png)|*.png|JPEG (*.jpg;*.jpeg)|*.jpg;*.jpeg|WebP (*.webp)|*.webp";
+    }
+
     public static string GetRecordingExtension(RecordingOutputFormat format) => format switch
     {
         RecordingOutputFormat.WebM => "webm",

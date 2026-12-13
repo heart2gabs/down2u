@@ -15,6 +15,7 @@ public partial class FloatingPreviewWindow : Window
 
     private readonly DispatcherTimer _autoDismissTimer;
     private readonly PreviewFileState _fileState;
+    private bool _autoDismissSuspended;
 
     public event EventHandler? CopyRequested;
     public event EventHandler? SaveRequested;
@@ -50,6 +51,10 @@ public partial class FloatingPreviewWindow : Window
             PinBtn.Visibility = Visibility.Collapsed;
             SaveBtn.Visibility = Visibility.Collapsed;
         }
+        else
+        {
+            CopyBtn.SetResourceReference(ToolTipProperty, "Capture_ActionCopyTip");
+        }
 
         _fileState = PreviewFileState.Create(savedFilePath, fallbackDragBytes, fallbackDragExtension);
 
@@ -57,7 +62,6 @@ public partial class FloatingPreviewWindow : Window
         {
             FileDragOutHelper.SetFilePath(PreviewContainer, _fileState.SavedFilePath);
             FolderBtn.Visibility = Visibility.Visible;
-            SaveBtn.Visibility = Visibility.Collapsed;
         }
         else if (_fileState.IsUsingTempDragFile && !string.IsNullOrWhiteSpace(_fileState.OwnedTempFilePath))
         {
@@ -99,15 +103,31 @@ public partial class FloatingPreviewWindow : Window
         };
     }
 
-    public void UpdateSavedPath(string savedPath)
+    public void UpdateSavedPath(string savedPath, string? updatedSubtitle = null, string? updatedBadge = null)
     {
         _fileState.SetSavedPath(savedPath);
         FileDragOutHelper.SetFilePath(PreviewContainer, savedPath);
         FolderBtn.Visibility = Visibility.Visible;
-        SaveBtn.Visibility = Visibility.Collapsed;
-        SubtitleText.Text = Path.GetFileName(savedPath);
+        TitleText.Text = Path.GetFileName(savedPath);
+        if (!string.IsNullOrWhiteSpace(updatedSubtitle))
+            SubtitleText.Text = updatedSubtitle;
+        if (!string.IsNullOrWhiteSpace(updatedBadge))
+            BadgeText.Text = updatedBadge;
         // Schedule cleanup of the superseded temporary drag copy without touching savedPath (BUG-027)
         _ = _fileState.CleanupOwnedTempFileAsync(DragCleanupGraceDelay);
+    }
+
+    public void SuspendAutoDismiss()
+    {
+        _autoDismissSuspended = true;
+        _autoDismissTimer.Stop();
+    }
+
+    public void ResumeAutoDismiss()
+    {
+        _autoDismissSuspended = false;
+        if (IsLoaded && !IsMouseOver)
+            _autoDismissTimer.Start();
     }
 
     private void PositionBottomRight()
@@ -124,7 +144,8 @@ public partial class FloatingPreviewWindow : Window
 
     private void Window_OnMouseLeave(object sender, System.Windows.Input.MouseEventArgs e)
     {
-        _autoDismissTimer.Start();
+        if (!_autoDismissSuspended)
+            _autoDismissTimer.Start();
     }
 
     private void Copy_OnClick(object sender, RoutedEventArgs e) => CopyRequested?.Invoke(this, EventArgs.Empty);

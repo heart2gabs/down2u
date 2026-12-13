@@ -54,7 +54,8 @@
                 <Button x:Name="CopyBtn" Style="{StaticResource PrimaryButton}" Padding="10,5" MinHeight="28" Margin="0,0,6,6"
                         FontSize="11.5" Click="Copy_OnClick" Content="{DynamicResource Capture_ActionCopy}" />
                 <Button x:Name="SaveBtn" Style="{StaticResource SecondaryButton}" Padding="9,5" MinHeight="28" Margin="0,0,6,6"
-                        FontSize="11.5" Click="Save_OnClick" Content="{DynamicResource Capture_ActionSave}" />
+                        FontSize="11.5" Click="Save_OnClick" Content="{DynamicResource Capture_ActionSave}"
+                        ToolTip="{DynamicResource Capture_ActionSaveAsTip}" />
                 <Button x:Name="EditBtn" Style="{StaticResource SecondaryButton}" Padding="9,5" MinHeight="28" Margin="0,0,6,6"
                         FontSize="11.5" Click="Edit_OnClick" Content="{DynamicResource Capture_ActionEdit}" />
                 <Button x:Name="PinBtn" Style="{StaticResource SecondaryButton}" Padding="9,5" MinHeight="28" Margin="0,0,6,6"

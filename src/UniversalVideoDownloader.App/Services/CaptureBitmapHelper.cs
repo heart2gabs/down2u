@@ -84,6 +84,29 @@ public static class CaptureBitmapHelper
         return false;
     }
 
+    public static CaptureImageBuffer ToCaptureImageBuffer(BitmapSource bitmap, string backendUsed = "BitmapSource")
+    {
+        var bgra = bitmap.Format == PixelFormats.Bgra32
+            ? bitmap
+            : new FormatConvertedBitmap(bitmap, PixelFormats.Bgra32, null, 0);
+
+        var width = Math.Max(1, bgra.PixelWidth);
+        var height = Math.Max(1, bgra.PixelHeight);
+        var stride = width * 4;
+        var pixels = new byte[stride * height];
+        bgra.CopyPixels(pixels, stride, 0);
+
+        return new CaptureImageBuffer
+        {
+            Width = width,
+            Height = height,
+            Stride = stride,
+            BgraPixels = pixels,
+            ScreenRegion = new CaptureRegion(0, 0, width, height),
+            BackendUsed = backendUsed
+        };
+    }
+
     public static Color SampleBufferPixel(CaptureImageBuffer buffer, int x, int y)
     {
         if (buffer.Width <= 0 || buffer.Height <= 0 || buffer.BgraPixels.Length < buffer.Stride * buffer.Height)

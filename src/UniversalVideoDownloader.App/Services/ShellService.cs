@@ -301,18 +301,52 @@ public sealed class ShellService
         return dialog.ShowDialog() == true ? dialog.FileNames : [];
     }
 
-    public string? PickSaveFile(string title, string defaultFileName, string filter)
+    public string? PickSaveFile(
+        string title,
+        string defaultFileName,
+        string filter,
+        string? initialDirectory = null,
+        int filterIndex = 1,
+        string? defaultExt = null,
+        Window? owner = null)
     {
         var dialog = new SaveFileDialog
         {
             Title = title,
             FileName = defaultFileName,
             Filter = filter,
+            FilterIndex = Math.Max(1, filterIndex),
             AddExtension = true,
             OverwritePrompt = true
         };
 
-        return dialog.ShowDialog() == true ? dialog.FileName : null;
+        if (!string.IsNullOrWhiteSpace(defaultExt))
+            dialog.DefaultExt = defaultExt.Trim().TrimStart('.');
+
+        if (!string.IsNullOrWhiteSpace(initialDirectory))
+        {
+            try
+            {
+                var fullDir = Path.GetFullPath(initialDirectory);
+                if (Directory.Exists(fullDir))
+                {
+                    dialog.InitialDirectory = fullDir;
+                }
+                else
+                {
+                    var parentDir = Path.GetDirectoryName(fullDir);
+                    if (!string.IsNullOrWhiteSpace(parentDir) && Directory.Exists(parentDir))
+                        dialog.InitialDirectory = parentDir;
+                }
+            }
+            catch
+            {
+                // Ignore invalid initial directory syntax and let Windows fall back cleanly
+            }
+        }
+
+        var confirmed = owner is not null ? dialog.ShowDialog(owner) : dialog.ShowDialog();
+        return confirmed == true ? dialog.FileName : null;
     }
 
     public string? PickOpenFile(string title, string filter)

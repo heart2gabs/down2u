@@ -825,6 +825,97 @@ public sealed class V25CaptureUpdateTests : IDisposable
         Assert.Contains("Capture_RecSettingsTitle", ptSet);
         Assert.Contains("History_FilterScreenshots", ptSet);
         Assert.Contains("Tools_CapBeautifulTitle", ptSet);
+        Assert.Contains("Capture_ActionCopyTip", ptSet);
+        Assert.Contains("Capture_ActionSaveAsTip", ptSet);
+        Assert.Contains("Capture_SaveAsDialogTitle", ptSet);
+        Assert.Contains("Capture_CopiedAndSavedNotice", ptSet);
+    }
+
+    // ==================== 8. COPY AUTO-SAVE & SAVE-AS OUTPUT POLICY ====================
+
+    [Fact]
+    public void CaptureOutputPolicy_CopyAlwaysAutoSavesToDefaultFolder_AndSaveAsTargetsCustomPath()
+    {
+        var defaultSettings = CaptureSettings.CreateDefault();
+        Assert.False(defaultSettings.AutoSaveCapture);
+
+        // 1. Clicking Copy MUST copy to clipboard AND auto-save to the default captures folder even when AutoSaveCapture is false
+        var copyPlan = CaptureOutputPolicy.ResolvePlan(CaptureActionIntent.Copy, defaultSettings);
+        Assert.True(copyPlan.ShouldCopyToClipboard);
+        Assert.True(copyPlan.ShouldSave);
+        Assert.Equal(CaptureSaveTarget.DefaultDirectory, copyPlan.SaveTarget);
+
+        // 2. Clicking Save MUST target a user-selected custom file path (Save As), never silently default directory
+        var saveAsPlan = CaptureOutputPolicy.ResolvePlan(CaptureActionIntent.SaveAs, defaultSettings);
+        Assert.True(saveAsPlan.ShouldSave);
+        Assert.Equal(CaptureSaveTarget.CustomFilePath, saveAsPlan.SaveTarget);
+        Assert.True(saveAsPlan.ShouldCopyToClipboard);
+
+        // Respects AutoCopyCaptureToClipboard = false on Save As
+        var noAutoCopySettings = CaptureSettings.CreateDefault();
+        noAutoCopySettings.AutoCopyCaptureToClipboard = false;
+        noAutoCopySettings.AutoSaveCapture = true;
+        var saveAsNoCopyPlan = CaptureOutputPolicy.ResolvePlan(CaptureActionIntent.SaveAs, noAutoCopySettings);
+        Assert.False(saveAsNoCopyPlan.ShouldCopyToClipboard);
+        Assert.Equal(CaptureSaveTarget.CustomFilePath, saveAsNoCopyPlan.SaveTarget);
+
+        // 3. Fast-path AutoCopyAndSave still auto-saves to DefaultDirectory (never pops up Save As dialog)
+        var fastAutoSave = CaptureSettings.CreateDefault();
+        fastAutoSave.CapturePostAction = CapturePostAction.AutoCopyAndSave;
+        var fastAutoSavePlan = CaptureOutputPolicy.ResolvePlan(CaptureActionIntent.AutoPostAction, fastAutoSave);
+        Assert.True(fastAutoSavePlan.ShouldCopyToClipboard);
+        Assert.Equal(CaptureSaveTarget.DefaultDirectory, fastAutoSavePlan.SaveTarget);
+
+        // 4. Fast-path AutoCopyOnly without AutoSaveCapture only copies
+        var fastCopyOnly = CaptureSettings.CreateDefault();
+        fastCopyOnly.CapturePostAction = CapturePostAction.AutoCopyOnly;
+        var fastCopyOnlyPlan = CaptureOutputPolicy.ResolvePlan(CaptureActionIntent.AutoPostAction, fastCopyOnly);
+        Assert.True(fastCopyOnlyPlan.ShouldCopyToClipboard);
+        Assert.Equal(CaptureSaveTarget.None, fastCopyOnlyPlan.SaveTarget);
+    }
+
+    [Fact]
+    public async Task AnnotationRenderer_RenderAndSaveToFileAsync_SavesToCustomFolderAndMatchesExtensionFormat()
+    {
+        var source = CreateTestBuffer(120, 80, (x, y) => ((byte)(x * 2), (byte)(y * 3), 180));
+        var renderer = new AnnotationRenderer(new BeautifulScreenshotService());
+        var customFolder = Path.Combine(_tempDir, "custom_client_folder", "nested");
+        var jpegTarget = Path.Combine(customFolder, "my_capture.jpg");
+        var webpTarget = Path.Combine(customFolder, "my_capture.webp");
+
+        var pngRequest = new CaptureExportRequest
+        {
+            Format = CaptureOutputFormat.Png,
+            Quality = 90,
+            StripMetadata = true
+        };
+
+        // Even when request default format is PNG, choosing .jpg in Save As encodes real JPEG bytes
+        var jpgResult = await renderer.RenderAndSaveToFileAsync(source, pngRequest, jpegTarget);
+        Assert.True(jpgResult.Success);
+        Assert.Equal(Path.GetFullPath(jpegTarget), jpgResult.OutputFilePath);
+        Assert.Equal("jpg", jpgResult.Extension);
+        Assert.True(File.Exists(jpegTarget));
+        Assert.Equal("jpg", PreviewFileState.DetectCaptureImageExtension(await File.ReadAllBytesAsync(jpegTarget)));
+
+        // Choosing .webp in Save As encodes real WebP bytes
+        var webpResult = await renderer.RenderAndSaveToFileAsync(source, pngRequest, webpTarget);
+        Assert.True(webpResult.Success);
+        Assert.Equal(Path.GetFullPath(webpTarget), webpResult.OutputFilePath);
+        Assert.Equal("webp", webpResult.Extension);
+        Assert.True(File.Exists(webpTarget));
+        Assert.Equal("webp", PreviewFileState.DetectCaptureImageExtension(await File.ReadAllBytesAsync(webpTarget)));
+
+        // Filter index helper aligns with configured preferred format
+        var filterPng = CaptureFilenameHelper.BuildImageSaveFilter(CaptureOutputFormat.Png, out var pngIdx);
+        var filterJpg = CaptureFilenameHelper.BuildImageSaveFilter(CaptureOutputFormat.Jpg, out var jpgIdx);
+        var filterWebp = CaptureFilenameHelper.BuildImageSaveFilter(CaptureOutputFormat.WebP, out var webpIdx);
+        Assert.Contains("*.png", filterPng);
+        Assert.Equal(filterPng, filterJpg);
+        Assert.Equal(filterPng, filterWebp);
+        Assert.Equal(1, pngIdx);
+        Assert.Equal(2, jpgIdx);
+        Assert.Equal(3, webpIdx);
     }
 
     private static List<string> LoadResourceKeys(string xamlPath)

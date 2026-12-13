@@ -42,6 +42,7 @@ public sealed class CaptureCoordinatorService : IDisposable
     private FloatingPreviewWindow? _activeFloatingPreview;
     private RecordingHudWindow? _activeRecordingHud;
     private CancellationTokenSource? _activeDelayOrScrollCts;
+    private string? _lastCustomSaveDirectory;
     private bool _isCaptureSessionOpen;
     private bool _disposed;
 
@@ -210,7 +211,13 @@ public sealed class CaptureCoordinatorService : IDisposable
                 CaptureOverlayMode.ScreenshotRegion,
                 _settingsService.Current.Capture,
                 presets,
-                monitors: monitors);
+                monitors: monitors,
+                pickSaveFilePath: (region, owner) => PickScreenshotSaveFilePath(
+                    CaptureKind.Screenshot,
+                    region.Width,
+                    region.Height,
+                    windowTitle: null,
+                    owner: owner));
 
             var confirmed = overlay.ShowDialog() == true;
             var res = overlay.Result;
@@ -649,7 +656,13 @@ public sealed class CaptureCoordinatorService : IDisposable
                 [],
                 CaptureOverlayMode.EditExistingBuffer,
                 _settingsService.Current.Capture,
-                presets);
+                presets,
+                pickSaveFilePath: (region, owner) => PickScreenshotSaveFilePath(
+                    CaptureKind.ScrollingScreenshot,
+                    region.Width,
+                    region.Height,
+                    windowTitle: null,
+                    owner: owner));
 
             var reviewOk = reviewOverlay.ShowDialog() == true;
             if (!reviewOk || reviewOverlay.Result.Outcome == CaptureOverlayOutcome.Cancelled)
@@ -917,10 +930,11 @@ public sealed class CaptureCoordinatorService : IDisposable
         CaptureImageBuffer buffer,
         CaptureKind kind,
         string? windowTitle,
-        IntPtr previousHwnd)
+        IntPtr previousHwnd,
+        bool forceOpenEditor = false)
     {
         var cap = _settingsService.Current.Capture;
-        if (cap.CapturePostAction == CapturePostAction.OpenEditor)
+        if (forceOpenEditor || cap.CapturePostAction == CapturePostAction.OpenEditor)
         {
             var presets = await LoadAllBeautifulPresetsAsync();
             var editor = new CaptureOverlayWindow(
@@ -928,7 +942,13 @@ public sealed class CaptureCoordinatorService : IDisposable
                 [],
                 CaptureOverlayMode.EditExistingBuffer,
                 cap,
-                presets);
+                presets,
+                pickSaveFilePath: (region, owner) => PickScreenshotSaveFilePath(
+                    kind,
+                    region.Width,
+                    region.Height,
+                    windowTitle,
+                    owner: owner));
 
             var ok = editor.ShowDialog() == true;
             if (!ok || editor.Result.Outcome == CaptureOverlayOutcome.Cancelled)
@@ -943,9 +963,7 @@ public sealed class CaptureCoordinatorService : IDisposable
 
         var defaultResult = new CaptureOverlayResult
         {
-            Outcome = cap.CapturePostAction == CapturePostAction.AutoCopyAndSave
-                ? CaptureOverlayOutcome.Save
-                : CaptureOverlayOutcome.Copy,
+            Outcome = CaptureOverlayOutcome.AutoPostAction,
             SelectedPhysicalRegion = buffer.ScreenRegion
         };
         await ProcessCompletedScreenshotAsync(buffer, kind, defaultResult, windowTitle, previousHwnd);
@@ -983,22 +1001,36 @@ public sealed class CaptureCoordinatorService : IDisposable
             return;
         }
 
-        var shouldSave = overlayResult.Outcome is CaptureOverlayOutcome.Save or CaptureOverlayOutcome.SendToConverter or CaptureOverlayOutcome.OpenExternal
-                         || cap.AutoSaveCapture
-                         || cap.CapturePostAction == CapturePostAction.AutoCopyAndSave;
-
-        var shouldCopy = overlayResult.Outcome == CaptureOverlayOutcome.Copy
-                         || cap.AutoCopyCaptureToClipboard
-                         || cap.CapturePostAction is CapturePostAction.AutoCopyOnly or CapturePostAction.AutoCopyAndSave;
+        var plan = CaptureOutputPolicy.ResolvePlan(MapOverlayOutcomeToIntent(overlayResult.Outcome), cap);
+        var effWidth = overlayResult.RelativeCropRegion is { IsEmpty: false } cropW ? cropW.Width : buffer.Width;
+        var effHeight = overlayResult.RelativeCropRegion is { IsEmpty: false } cropH ? cropH.Height : buffer.Height;
 
         CaptureExportResult exportRes;
-        if (shouldSave)
+        if (plan.SaveTarget == CaptureSaveTarget.CustomFilePath)
+        {
+            var destinationPath = overlayResult.DestinationFilePath;
+            if (string.IsNullOrWhiteSpace(destinationPath))
+            {
+                destinationPath = PickScreenshotSaveFilePath(kind, effWidth, effHeight, windowTitle);
+                if (string.IsNullOrWhiteSpace(destinationPath))
+                {
+                    RestoreFocus(previousHwnd);
+                    return;
+                }
+            }
+
+            exportRes = await _annotationRenderer.RenderAndSaveToFileAsync(
+                buffer,
+                exportReq,
+                destinationPath);
+        }
+        else if (plan.SaveTarget == CaptureSaveTarget.DefaultDirectory)
         {
             var baseName = CaptureFilenameHelper.BuildCaptureBaseName(
                 cap.CaptureFileNameTemplate,
                 kind,
-                buffer.Width,
-                buffer.Height,
+                effWidth,
+                effHeight,
                 windowTitle);
             exportRes = await _annotationRenderer.RenderAndSaveAsync(
                 buffer,
@@ -1014,19 +1046,23 @@ public sealed class CaptureCoordinatorService : IDisposable
 
         if (!exportRes.Success || exportRes.EncodedBytes.Length == 0)
         {
+            if (plan.ShouldCopyToClipboard && exportRes.EncodedBytes.Length > 0)
+            {
+                CaptureBitmapHelper.CopyImageToClipboard(exportRes.EncodedBytes);
+            }
             RestoreFocus(previousHwnd);
             NotifyError(exportRes.ErrorResourceKey ?? "Error_ConversionFailure");
             return;
         }
 
-        if (shouldCopy)
+        if (plan.ShouldCopyToClipboard)
         {
             CaptureBitmapHelper.CopyImageToClipboard(exportRes.EncodedBytes, exportRes.OutputFilePath);
         }
 
         // Record in unified SQLite history unless disabled or excluded as redacted sensitive capture
         var isSensitive = CapturePrivacyPolicy.HasSensitiveRedactions(overlayResult.HasSensitiveRedactions, exportReq.Annotations);
-        if (shouldSave && !string.IsNullOrWhiteSpace(exportRes.OutputFilePath))
+        if (plan.ShouldSave && !string.IsNullOrWhiteSpace(exportRes.OutputFilePath))
         {
             await RecordSavedCaptureIfEligibleAsync(
                 exportRes.OutputFilePath,
@@ -1043,7 +1079,7 @@ public sealed class CaptureCoordinatorService : IDisposable
         {
             var bmp = CaptureBitmapHelper.BytesToFrozenBitmapSource(exportRes.EncodedBytes);
             if (bmp is not null)
-                ShowPinnedWindow(bmp, buffer, exportReq, isSensitive);
+                ShowPinnedWindow(bmp, buffer, exportReq, isSensitive, exportRes.OutputFilePath, kind, windowTitle);
             RestoreFocus(previousHwnd);
             return;
         }
@@ -1064,15 +1100,127 @@ public sealed class CaptureCoordinatorService : IDisposable
         RestoreFocus(previousHwnd);
 
         var loc = LocalizationService.Instance;
-        if (shouldSave && !string.IsNullOrWhiteSpace(exportRes.OutputFilePath))
-            NotifyInfo(loc.Format("Capture_SavedAndCopiedNotice", Path.GetFileName(exportRes.OutputFilePath)));
-        else if (shouldCopy)
+        if (plan.ShouldSave && !string.IsNullOrWhiteSpace(exportRes.OutputFilePath))
+        {
+            var noticeKey = plan.ShouldCopyToClipboard
+                ? "Capture_CopiedAndSavedNotice"
+                : "Capture_SavedAndCopiedNotice";
+            NotifyInfo(loc.Format(noticeKey, Path.GetFileName(exportRes.OutputFilePath)));
+        }
+        else if (plan.ShouldCopyToClipboard)
+        {
             NotifyInfo(loc["Capture_CopiedNotice"]);
+        }
 
         if (cap.ShowFloatingPreview && cap.CapturePostAction != CapturePostAction.AutoCopyOnly)
         {
             ShowFloatingPreviewForScreenshot(buffer, exportReq, exportRes, kind, windowTitle, isSensitive);
         }
+    }
+
+    private static CaptureActionIntent MapOverlayOutcomeToIntent(CaptureOverlayOutcome outcome) => outcome switch
+    {
+        CaptureOverlayOutcome.Copy => CaptureActionIntent.Copy,
+        CaptureOverlayOutcome.Save => CaptureActionIntent.SaveAs,
+        CaptureOverlayOutcome.AutoPostAction => CaptureActionIntent.AutoPostAction,
+        CaptureOverlayOutcome.Pin => CaptureActionIntent.Pin,
+        CaptureOverlayOutcome.SendToConverter => CaptureActionIntent.SendToConverter,
+        CaptureOverlayOutcome.OpenExternal => CaptureActionIntent.OpenExternal,
+        _ => CaptureActionIntent.Copy
+    };
+
+    private string? PickScreenshotSaveFilePath(
+        CaptureKind kind,
+        int width,
+        int height,
+        string? windowTitle = null,
+        string? preferredFileName = null,
+        string? preferredDirectory = null,
+        Window? owner = null)
+    {
+        var cap = _settingsService.Current.Capture ?? CaptureSettings.CreateDefault();
+        var ext = CaptureFilenameHelper.GetImageExtension(cap.CaptureImageFormat);
+        var defaultFileName = !string.IsNullOrWhiteSpace(preferredFileName)
+            ? preferredFileName
+            : $"{CaptureFilenameHelper.BuildCaptureBaseName(cap.CaptureFileNameTemplate, kind, width, height, windowTitle)}.{ext}";
+
+        var effectiveFormat = CaptureFilenameHelper.ResolveImageFormatFromFilePath(defaultFileName, cap.CaptureImageFormat);
+        var filter = CaptureFilenameHelper.BuildImageSaveFilter(effectiveFormat, out var filterIndex);
+        var defaultExt = CaptureFilenameHelper.GetImageExtension(effectiveFormat);
+        var initialDir = ResolveInitialSaveDirectory(preferredDirectory, cap.CaptureOutputDirectory);
+
+        var chosen = _shell.PickSaveFile(
+            LocalizationService.Instance["Capture_SaveAsDialogTitle"],
+            defaultFileName,
+            filter,
+            initialDirectory: initialDir,
+            filterIndex: filterIndex,
+            defaultExt: defaultExt,
+            owner: owner);
+
+        if (!string.IsNullOrWhiteSpace(chosen))
+        {
+            var chosenDir = Path.GetDirectoryName(chosen);
+            if (!string.IsNullOrWhiteSpace(chosenDir))
+                _lastCustomSaveDirectory = chosenDir;
+        }
+
+        return chosen;
+    }
+
+    private string ResolveInitialSaveDirectory(string? preferredDirectory, string? configuredCapturesDirectory)
+    {
+        if (!string.IsNullOrWhiteSpace(_lastCustomSaveDirectory) && Directory.Exists(_lastCustomSaveDirectory))
+            return _lastCustomSaveDirectory;
+
+        if (!string.IsNullOrWhiteSpace(preferredDirectory) && Directory.Exists(preferredDirectory))
+            return preferredDirectory;
+
+        if (!string.IsNullOrWhiteSpace(configuredCapturesDirectory))
+            return configuredCapturesDirectory;
+
+        return AppSettings.GetDefaultCapturesFolder();
+    }
+
+    private static string BuildScreenshotSubtitle(CaptureExportResult exportRes) =>
+        $"{exportRes.OutputWidth} × {exportRes.OutputHeight} px · {ByteFormatter.FormatBytes(exportRes.EncodedBytes.Length)}";
+
+    private async Task<CaptureExportResult> SaveScreenshotToDefaultFolderAsync(
+        CaptureImageBuffer sourceBuffer,
+        CaptureExportRequest exportReq,
+        CaptureKind kind,
+        int width,
+        int height,
+        string? windowTitle,
+        bool hasSensitiveRedactions)
+    {
+        var cap = _settingsService.Current.Capture;
+        var baseName = CaptureFilenameHelper.BuildCaptureBaseName(
+            cap.CaptureFileNameTemplate,
+            kind,
+            width,
+            height,
+            windowTitle);
+        var saved = await _annotationRenderer.RenderAndSaveAsync(
+            sourceBuffer,
+            exportReq,
+            cap.CaptureOutputDirectory,
+            baseName,
+            _settingsService.Current.DuplicatePolicy);
+
+        if (saved.Success && !string.IsNullOrWhiteSpace(saved.OutputFilePath))
+        {
+            await RecordSavedCaptureIfEligibleAsync(
+                saved.OutputFilePath,
+                kind,
+                saved.OutputWidth,
+                saved.OutputHeight,
+                sourceBuffer,
+                exportReq,
+                hasSensitiveRedactions);
+        }
+
+        return saved;
     }
 
     private Task<CaptureImageBuffer?> PrepareEditedBufferForOcrAsync(
@@ -1144,7 +1292,7 @@ public sealed class CaptureCoordinatorService : IDisposable
         var title = !string.IsNullOrWhiteSpace(exportRes.OutputFilePath)
             ? Path.GetFileName(exportRes.OutputFilePath)
             : LocalizationService.Instance["Capture_ScreenshotTitle"];
-        var subtitle = $"{exportRes.OutputWidth} × {exportRes.OutputHeight} px · {ByteFormatter.FormatBytes(exportRes.EncodedBytes.Length)}";
+        var subtitle = BuildScreenshotSubtitle(exportRes);
 
         var preview = new FloatingPreviewWindow(
             bmp,
@@ -1157,63 +1305,84 @@ public sealed class CaptureCoordinatorService : IDisposable
             durationSeconds: cap.FloatingPreviewDurationSeconds,
             fallbackDragExtension: exportRes.Extension);
 
-        preview.CopyRequested += (_, _) =>
+        var isCopyInFlight = false;
+        var isSaveInFlight = false;
+
+        preview.CopyRequested += async (_, _) =>
         {
-            CaptureBitmapHelper.CopyImageToClipboard(exportRes.EncodedBytes, preview.ActiveFilePath);
-            NotifyInfo(LocalizationService.Instance["Capture_CopiedNotice"]);
+            if (isCopyInFlight)
+                return;
+
+            isCopyInFlight = true;
+            try
+            {
+                var savedPath = preview.HasDefinitiveSavedFile ? preview.ActiveFilePath : null;
+                var copiedBytes = exportRes.EncodedBytes;
+
+                if (string.IsNullOrWhiteSpace(savedPath) || !File.Exists(savedPath))
+                {
+                    var saved = await SaveScreenshotToDefaultFolderAsync(
+                        sourceBuffer,
+                        exportReq,
+                        kind,
+                        exportRes.OutputWidth,
+                        exportRes.OutputHeight,
+                        windowTitle,
+                        hasSensitiveRedactions);
+
+                    if (saved.Success && !string.IsNullOrWhiteSpace(saved.OutputFilePath))
+                    {
+                        savedPath = saved.OutputFilePath;
+                        copiedBytes = saved.EncodedBytes;
+                        preview.UpdateSavedPath(saved.OutputFilePath, BuildScreenshotSubtitle(saved), saved.Extension.ToUpperInvariant());
+                        CaptureBitmapHelper.CopyImageToClipboard(copiedBytes, savedPath);
+                        NotifyInfo(LocalizationService.Instance.Format("Capture_CopiedAndSavedNotice", Path.GetFileName(savedPath)));
+                        return;
+                    }
+                }
+
+                CaptureBitmapHelper.CopyImageToClipboard(copiedBytes, savedPath ?? preview.ActiveFilePath);
+                NotifyInfo(LocalizationService.Instance["Capture_CopiedNotice"]);
+            }
+            finally
+            {
+                isCopyInFlight = false;
+            }
         };
 
         preview.SaveRequested += async (_, _) =>
         {
-            var baseName = CaptureFilenameHelper.BuildCaptureBaseName(
-                cap.CaptureFileNameTemplate,
-                kind,
-                exportRes.OutputWidth,
-                exportRes.OutputHeight,
-                windowTitle);
-            var saved = await _annotationRenderer.RenderAndSaveAsync(
-                sourceBuffer,
-                exportReq,
-                cap.CaptureOutputDirectory,
-                baseName,
-                _settingsService.Current.DuplicatePolicy);
-            if (saved.Success && !string.IsNullOrWhiteSpace(saved.OutputFilePath))
+            if (isSaveInFlight)
+                return;
+
+            isSaveInFlight = true;
+            var prevTopmost = preview.Topmost;
+            preview.SuspendAutoDismiss();
+            try
             {
-                preview.UpdateSavedPath(saved.OutputFilePath);
-                await RecordSavedCaptureIfEligibleAsync(
-                    saved.OutputFilePath,
+                preview.Topmost = false;
+                var preferredName = preview.HasDefinitiveSavedFile && !string.IsNullOrWhiteSpace(preview.ActiveFilePath)
+                    ? Path.GetFileName(preview.ActiveFilePath)
+                    : null;
+                var destinationPath = PickScreenshotSaveFilePath(
                     kind,
-                    saved.OutputWidth,
-                    saved.OutputHeight,
+                    exportRes.OutputWidth,
+                    exportRes.OutputHeight,
+                    windowTitle,
+                    preferredFileName: preferredName,
+                    owner: preview);
+
+                if (string.IsNullOrWhiteSpace(destinationPath))
+                    return;
+
+                var saved = await _annotationRenderer.RenderAndSaveToFileAsync(
                     sourceBuffer,
                     exportReq,
-                    hasSensitiveRedactions);
-                NotifyInfo(LocalizationService.Instance.Format("Capture_SavedAndCopiedNotice", Path.GetFileName(saved.OutputFilePath)));
-            }
-        };
+                    destinationPath);
 
-        preview.EditRequested += async (_, _) =>
-        {
-            await HandleDirectCapturedBufferAsync(sourceBuffer, kind, windowTitle, IntPtr.Zero);
-        };
-
-        preview.PinRequested += (_, _) =>
-        {
-            if (bmp is not null)
-                ShowPinnedWindow(bmp, sourceBuffer, exportReq, hasSensitiveRedactions);
-        };
-
-        preview.SendToConverterRequested += async (_, _) =>
-        {
-            var path = preview.ActiveFilePath;
-            if (!preview.HasDefinitiveSavedFile || string.IsNullOrWhiteSpace(path) || !File.Exists(path))
-            {
-                var baseName = CaptureFilenameHelper.BuildCaptureBaseName(cap.CaptureFileNameTemplate, kind, exportRes.OutputWidth, exportRes.OutputHeight, windowTitle);
-                var saved = await _annotationRenderer.RenderAndSaveAsync(sourceBuffer, exportReq, cap.CaptureOutputDirectory, baseName, _settingsService.Current.DuplicatePolicy);
-                path = saved.OutputFilePath;
                 if (saved.Success && !string.IsNullOrWhiteSpace(saved.OutputFilePath))
                 {
-                    preview.UpdateSavedPath(saved.OutputFilePath);
+                    preview.UpdateSavedPath(saved.OutputFilePath, BuildScreenshotSubtitle(saved), saved.Extension.ToUpperInvariant());
                     await RecordSavedCaptureIfEligibleAsync(
                         saved.OutputFilePath,
                         kind,
@@ -1222,7 +1391,55 @@ public sealed class CaptureCoordinatorService : IDisposable
                         sourceBuffer,
                         exportReq,
                         hasSensitiveRedactions);
+                    NotifyInfo(LocalizationService.Instance.Format("Capture_SavedAndCopiedNotice", Path.GetFileName(saved.OutputFilePath)));
                 }
+                else
+                {
+                    NotifyError(saved.ErrorResourceKey ?? "Error_PermissionDenied");
+                }
+            }
+            finally
+            {
+                try
+                {
+                    preview.Topmost = prevTopmost;
+                    preview.ResumeAutoDismiss();
+                }
+                catch { }
+                isSaveInFlight = false;
+            }
+        };
+
+        preview.EditRequested += async (_, _) =>
+        {
+            await HandleDirectCapturedBufferAsync(sourceBuffer, kind, windowTitle, IntPtr.Zero, forceOpenEditor: true);
+        };
+
+        preview.PinRequested += (_, _) =>
+        {
+            if (bmp is not null)
+            {
+                var pinnedSavedPath = preview.HasDefinitiveSavedFile ? preview.ActiveFilePath : null;
+                ShowPinnedWindow(bmp, sourceBuffer, exportReq, hasSensitiveRedactions, pinnedSavedPath, kind, windowTitle);
+            }
+        };
+
+        preview.SendToConverterRequested += async (_, _) =>
+        {
+            var path = preview.ActiveFilePath;
+            if (!preview.HasDefinitiveSavedFile || string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+            {
+                var saved = await SaveScreenshotToDefaultFolderAsync(
+                    sourceBuffer,
+                    exportReq,
+                    kind,
+                    exportRes.OutputWidth,
+                    exportRes.OutputHeight,
+                    windowTitle,
+                    hasSensitiveRedactions);
+                path = saved.OutputFilePath;
+                if (saved.Success && !string.IsNullOrWhiteSpace(saved.OutputFilePath))
+                    preview.UpdateSavedPath(saved.OutputFilePath, BuildScreenshotSubtitle(saved), saved.Extension.ToUpperInvariant());
             }
             if (!string.IsNullOrWhiteSpace(path))
                 SendToConverterRequested?.Invoke(this, path);
@@ -1285,10 +1502,22 @@ public sealed class CaptureCoordinatorService : IDisposable
             var bmp = CaptureBitmapHelper.BytesToFrozenBitmapSource(bytes);
             if (bmp is not null)
             {
-                var pin = new PinnedCaptureWindow(bmp);
-                pin.Closed += (_, _) => _pinnedWindows.Remove(pin);
-                _pinnedWindows.Add(pin);
-                pin.Show();
+                var cap = _settingsService.Current.Capture ?? CaptureSettings.CreateDefault();
+                var srcBuffer = CaptureBitmapHelper.ToCaptureImageBuffer(bmp, "File");
+                var exportReq = new CaptureExportRequest
+                {
+                    Format = CaptureFilenameHelper.ResolveImageFormatFromFilePath(filePath, cap.CaptureImageFormat),
+                    Quality = cap.CaptureImageQuality,
+                    StripMetadata = cap.StripCaptureMetadata
+                };
+                ShowPinnedWindow(
+                    bmp,
+                    srcBuffer,
+                    exportReq,
+                    hasSensitiveRedactions: false,
+                    initialSavedFilePath: filePath,
+                    kind: CaptureKind.Screenshot,
+                    windowTitle: null);
             }
         }
         catch { }
@@ -1298,25 +1527,108 @@ public sealed class CaptureCoordinatorService : IDisposable
         System.Windows.Media.Imaging.BitmapSource bmp,
         CaptureImageBuffer srcBuffer,
         CaptureExportRequest exportReq,
-        bool hasSensitiveRedactions)
+        bool hasSensitiveRedactions,
+        string? initialSavedFilePath = null,
+        CaptureKind kind = CaptureKind.Screenshot,
+        string? windowTitle = null)
     {
         var pin = new PinnedCaptureWindow(bmp);
+        var currentSavedPath = initialSavedFilePath;
+        var isCopyInFlight = false;
+        var isSaveInFlight = false;
+
+        pin.CopyRequested += async (_, _) =>
+        {
+            if (isCopyInFlight)
+                return;
+
+            isCopyInFlight = true;
+            try
+            {
+                if (string.IsNullOrWhiteSpace(currentSavedPath) || !File.Exists(currentSavedPath))
+                {
+                    var saved = await SaveScreenshotToDefaultFolderAsync(
+                        srcBuffer,
+                        exportReq,
+                        kind,
+                        bmp.PixelWidth,
+                        bmp.PixelHeight,
+                        windowTitle,
+                        hasSensitiveRedactions);
+
+                    if (saved.Success && !string.IsNullOrWhiteSpace(saved.OutputFilePath))
+                    {
+                        currentSavedPath = saved.OutputFilePath;
+                        CaptureBitmapHelper.CopyImageToClipboard(saved.EncodedBytes, currentSavedPath);
+                        NotifyInfo(LocalizationService.Instance.Format("Capture_CopiedAndSavedNotice", Path.GetFileName(currentSavedPath)));
+                        return;
+                    }
+                }
+
+                CaptureBitmapHelper.CopyBitmapToClipboard(bmp, currentSavedPath);
+                NotifyInfo(LocalizationService.Instance["Capture_CopiedNotice"]);
+            }
+            finally
+            {
+                isCopyInFlight = false;
+            }
+        };
+
         pin.SaveRequested += async (_, _) =>
         {
-            var cap = _settingsService.Current.Capture;
-            var baseName = CaptureFilenameHelper.BuildCaptureBaseName(cap.CaptureFileNameTemplate, CaptureKind.Screenshot, srcBuffer.Width, srcBuffer.Height);
-            var saved = await _annotationRenderer.RenderAndSaveAsync(srcBuffer, exportReq, cap.CaptureOutputDirectory, baseName, _settingsService.Current.DuplicatePolicy);
-            if (saved.Success && !string.IsNullOrWhiteSpace(saved.OutputFilePath))
+            if (isSaveInFlight)
+                return;
+
+            isSaveInFlight = true;
+            var prevTopmost = pin.Topmost;
+            try
             {
-                await RecordSavedCaptureIfEligibleAsync(
-                    saved.OutputFilePath,
-                    CaptureKind.Screenshot,
-                    saved.OutputWidth,
-                    saved.OutputHeight,
+                pin.Topmost = false;
+                var preferredName = !string.IsNullOrWhiteSpace(currentSavedPath)
+                    ? Path.GetFileName(currentSavedPath)
+                    : null;
+                var preferredDir = !string.IsNullOrWhiteSpace(currentSavedPath)
+                    ? Path.GetDirectoryName(currentSavedPath)
+                    : null;
+                var destinationPath = PickScreenshotSaveFilePath(
+                    kind,
+                    bmp.PixelWidth,
+                    bmp.PixelHeight,
+                    windowTitle,
+                    preferredFileName: preferredName,
+                    preferredDirectory: preferredDir,
+                    owner: pin);
+
+                if (string.IsNullOrWhiteSpace(destinationPath))
+                    return;
+
+                var saved = await _annotationRenderer.RenderAndSaveToFileAsync(
                     srcBuffer,
                     exportReq,
-                    hasSensitiveRedactions);
-                NotifyInfo(LocalizationService.Instance.Format("Capture_SavedAndCopiedNotice", Path.GetFileName(saved.OutputFilePath)));
+                    destinationPath);
+
+                if (saved.Success && !string.IsNullOrWhiteSpace(saved.OutputFilePath))
+                {
+                    currentSavedPath = saved.OutputFilePath;
+                    await RecordSavedCaptureIfEligibleAsync(
+                        saved.OutputFilePath,
+                        kind,
+                        saved.OutputWidth,
+                        saved.OutputHeight,
+                        srcBuffer,
+                        exportReq,
+                        hasSensitiveRedactions);
+                    NotifyInfo(LocalizationService.Instance.Format("Capture_SavedAndCopiedNotice", Path.GetFileName(saved.OutputFilePath)));
+                }
+                else
+                {
+                    NotifyError(saved.ErrorResourceKey ?? "Error_PermissionDenied");
+                }
+            }
+            finally
+            {
+                try { pin.Topmost = prevTopmost; } catch { }
+                isSaveInFlight = false;
             }
         };
         pin.Closed += (_, _) => _pinnedWindows.Remove(pin);

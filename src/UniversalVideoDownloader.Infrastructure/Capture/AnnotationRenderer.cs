@@ -208,6 +208,88 @@ public sealed class AnnotationRenderer : IAnnotationRenderer
         }, cancellationToken).ConfigureAwait(false);
     }
 
+    public async Task<CaptureExportResult> RenderAndSaveToFileAsync(
+        CaptureImageBuffer source,
+        CaptureExportRequest request,
+        string destinationFilePath,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(request);
+
+        return await Task.Run(() =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (string.IsNullOrWhiteSpace(destinationFilePath))
+            {
+                return new CaptureExportResult(
+                    false,
+                    [],
+                    0,
+                    0,
+                    CaptureFilenameHelper.GetImageExtension(request.Format),
+                    ErrorResourceKey: "Error_PermissionDenied");
+            }
+
+            var effectiveFormat = CaptureFilenameHelper.ResolveImageFormatFromFilePath(destinationFilePath, request.Format);
+            var effectiveRequest = effectiveFormat == request.Format
+                ? request
+                : new CaptureExportRequest
+                {
+                    Format = effectiveFormat,
+                    Quality = request.Quality,
+                    StripMetadata = request.StripMetadata,
+                    CropRegion = request.CropRegion,
+                    Annotations = request.Annotations,
+                    BeautifulPreset = request.BeautifulPreset
+                };
+
+            var rendered = RenderAndExport(source, effectiveRequest);
+            if (!rendered.Success || rendered.EncodedBytes.Length == 0)
+                return rendered;
+
+            string finalPath;
+            try
+            {
+                finalPath = Path.GetFullPath(destinationFilePath.Trim());
+                if (string.IsNullOrWhiteSpace(Path.GetExtension(finalPath)))
+                    finalPath += "." + rendered.Extension;
+
+                var dir = Path.GetDirectoryName(finalPath);
+                if (!string.IsNullOrWhiteSpace(dir))
+                    Directory.CreateDirectory(dir);
+            }
+            catch (Exception ex)
+            {
+                return rendered with
+                {
+                    Success = false,
+                    ErrorResourceKey = "Error_PermissionDenied",
+                    TechnicalDetails = ex.Message
+                };
+            }
+
+            var tempPath = finalPath + ".tmp";
+            try
+            {
+                File.WriteAllBytes(tempPath, rendered.EncodedBytes);
+                File.Move(tempPath, finalPath, overwrite: true);
+                return rendered with { OutputFilePath = finalPath };
+            }
+            catch (Exception ex)
+            {
+                try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
+                return rendered with
+                {
+                    Success = false,
+                    ErrorResourceKey = "Error_PermissionDenied",
+                    TechnicalDetails = ex.Message
+                };
+            }
+        }, cancellationToken).ConfigureAwait(false);
+    }
+
     internal static MagickImage CreateMagickImageFromBgra(CaptureImageBuffer buffer)
     {
         var readSettings = new PixelReadSettings((uint)buffer.Width, (uint)buffer.Height, StorageType.Char, PixelMapping.BGRA);

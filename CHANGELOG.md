@@ -4,6 +4,17 @@ All notable changes to **down2u** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.2] - 2026-12-13
+
+### Changed — Screenshot Copy Auto-Save & Save As Folder Selection
+- **Auto-Save on Copy (`CaptureOutputPolicy`, `CaptureCoordinatorService`, `FloatingPreviewWindow`, `PinnedCaptureWindow`)**:
+  - Clicking **Copy** (or pressing `Ctrl+C` / `Enter`) on a captured screenshot now copies the image to the clipboard **and** automatically saves it to the configured captures directory (`CaptureOutputDirectory`), logging eligible captures in history while preserving privacy redaction exclusions.
+  - Clicking **Copy** in the floating preview or pinned screenshot window also auto-saves once if the capture has not yet been saved, avoiding duplicate files on subsequent copies.
+  - Fast-path post-capture actions (`AutoCopyAndSave`, `AutoCopyOnly`, `ShowFloatingPreview`) continue honoring their configured behavior without prompting.
+- **Interactive "Save As..." Dialog (`CaptureOverlayWindow`, `AnnotationRenderer`, `ShellService`)**:
+  - Clicking **Save** (or pressing `Ctrl+S`) in the screenshot overlay, floating preview, or pinned window now opens the native Windows **Save capture as...** dialog pre-filled with the configured filename template and format filter (`PNG`, `JPG`, `WebP`), allowing the user to pick any destination folder and optionally rename the file or switch image format (with real byte-format encoding and atomic writes).
+  - Cancelling the Save As dialog from the capture overlay keeps the active selection and all annotations intact; the floating preview keeps the **Save** button available for screenshots even after auto-save and pauses auto-dismiss while the dialog is open.
+
 ## [3.0.1] - 2026-12-13
 
 ### Fixed — Automations Freeze Hotfix & Independent Per-Tab Scrolling

@@ -995,7 +995,10 @@
     <sys:String x:Key="Capture_DragOutHint">Arrastra directo a Discord, WhatsApp, navegador o editores</sys:String>
 
     <sys:String x:Key="Capture_ActionCopy">Copiar</sys:String>
+    <sys:String x:Key="Capture_ActionCopyTip">Copiar al portapapeles y guardar automáticamente en la carpeta de capturas</sys:String>
     <sys:String x:Key="Capture_ActionSave">Guardar</sys:String>
+    <sys:String x:Key="Capture_ActionSaveAsTip">Elegir carpeta y nombre de archivo para guardar</sys:String>
+    <sys:String x:Key="Capture_SaveAsDialogTitle">Guardar captura como...</sys:String>
     <sys:String x:Key="Capture_ActionEdit">Editar</sys:String>
     <sys:String x:Key="Capture_ActionPin">Fijar</sys:String>
     <sys:String x:Key="Capture_ActionConverter">Conversor</sys:String>
@@ -1121,6 +1124,7 @@
     <sys:String x:Key="Capture_ScreenshotTitle">Captura de pantalla</sys:String>
     <sys:String x:Key="Capture_HistorySourceName">Captura</sys:String>
     <sys:String x:Key="Capture_CopiedNotice">Captura copiada al portapapeles.</sys:String>
+    <sys:String x:Key="Capture_CopiedAndSavedNotice">Captura copiada y guardada: {0}</sys:String>
     <sys:String x:Key="Capture_SavedAndCopiedNotice">Captura guardada: {0}</sys:String>
     <sys:String x:Key="Capture_RepeatRegionFallback">Cambió la distribución de monitores o DPI — selecciona la región nuevamente.</sys:String>
     <sys:String x:Key="Capture_ErrorInvalidRegion">Región de captura inválida o vacía.</sys:String>

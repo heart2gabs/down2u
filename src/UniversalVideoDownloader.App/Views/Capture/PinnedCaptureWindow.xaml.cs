@@ -12,6 +12,7 @@ public partial class PinnedCaptureWindow : Window
     private readonly double _baseHeight;
     private double _zoomScale = 1.0;
 
+    public event EventHandler<BitmapSource>? CopyRequested;
     public event EventHandler<BitmapSource>? SaveRequested;
 
     public PinnedCaptureWindow(BitmapSource bitmap)
@@ -95,14 +96,27 @@ public partial class PinnedCaptureWindow : Window
         }
         else if (e.Key == Key.C && (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
         {
-            CaptureBitmapHelper.CopyBitmapToClipboard(_bitmap);
+            TriggerCopy();
+            e.Handled = true;
+        }
+        else if (e.Key == Key.S && (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
+        {
+            SaveRequested?.Invoke(this, _bitmap);
             e.Handled = true;
         }
     }
 
+    private void TriggerCopy()
+    {
+        if (CopyRequested is not null)
+            CopyRequested.Invoke(this, _bitmap);
+        else
+            CaptureBitmapHelper.CopyBitmapToClipboard(_bitmap);
+    }
+
     private void Copy_OnClick(object sender, RoutedEventArgs e)
     {
-        CaptureBitmapHelper.CopyBitmapToClipboard(_bitmap);
+        TriggerCopy();
     }
 
     private void Save_OnClick(object sender, RoutedEventArgs e)

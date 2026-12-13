@@ -995,7 +995,10 @@
     <sys:String x:Key="Capture_DragOutHint">Drag straight into Discord, WhatsApp, browsers, or editors</sys:String>
 
     <sys:String x:Key="Capture_ActionCopy">Copy</sys:String>
+    <sys:String x:Key="Capture_ActionCopyTip">Copy to clipboard and auto-save to the captures folder</sys:String>
     <sys:String x:Key="Capture_ActionSave">Save</sys:String>
+    <sys:String x:Key="Capture_ActionSaveAsTip">Choose a folder and filename to save</sys:String>
+    <sys:String x:Key="Capture_SaveAsDialogTitle">Save capture as...</sys:String>
     <sys:String x:Key="Capture_ActionEdit">Edit</sys:String>
     <sys:String x:Key="Capture_ActionPin">Pin</sys:String>
     <sys:String x:Key="Capture_ActionConverter">Converter</sys:String>
@@ -1121,6 +1124,7 @@
     <sys:String x:Key="Capture_ScreenshotTitle">Screenshot</sys:String>
     <sys:String x:Key="Capture_HistorySourceName">Capture</sys:String>
     <sys:String x:Key="Capture_CopiedNotice">Capture copied to clipboard.</sys:String>
+    <sys:String x:Key="Capture_CopiedAndSavedNotice">Capture copied and saved: {0}</sys:String>
     <sys:String x:Key="Capture_SavedAndCopiedNotice">Capture saved: {0}</sys:String>
     <sys:String x:Key="Capture_RepeatRegionFallback">Monitor layout or DPI changed — please select the region again.</sys:String>
     <sys:String x:Key="Capture_ErrorInvalidRegion">Invalid or empty capture region.</sys:String>

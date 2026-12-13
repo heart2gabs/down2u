@@ -519,6 +519,11 @@ public interface IAnnotationRenderer
         string fileNameBase,
         DuplicateFilePolicy duplicatePolicy = DuplicateFilePolicy.AutoRename,
         CancellationToken cancellationToken = default);
+    Task<CaptureExportResult> RenderAndSaveToFileAsync(
+        CaptureImageBuffer source,
+        CaptureExportRequest request,
+        string destinationFilePath,
+        CancellationToken cancellationToken = default);
 }
 
 public interface IBeautifulScreenshotService
