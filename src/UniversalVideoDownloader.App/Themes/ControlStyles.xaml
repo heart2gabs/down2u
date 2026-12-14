@@ -214,6 +214,77 @@
         </Setter>
     </Style>
 
+    <!-- Compact Close Button for Collapsible Submenus & Inline Panels (× + Close label via ControlTemplate) -->
+    <Style x:Key="SubmenuCloseButton" TargetType="Button" BasedOn="{StaticResource GhostButton}">
+        <Setter Property="Padding" Value="8,3" />
+        <Setter Property="MinHeight" Value="24" />
+        <Setter Property="FontSize" Value="11.5" />
+        <Setter Property="ToolTip" Value="{DynamicResource Action_Close}" />
+        <Setter Property="AutomationProperties.Name" Value="{DynamicResource Action_Close}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="Bd" Background="{TemplateBinding Background}"
+                            CornerRadius="5" Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center">
+                            <TextBlock Text="&#xE711;" FontFamily="{StaticResource IconFontFamily}" FontSize="9.5"
+                                       Foreground="{TemplateBinding Foreground}" VerticalAlignment="Center" Margin="0,0,5,0" />
+                            <TextBlock Text="{DynamicResource Action_Close}" FontFamily="{StaticResource AppFontFamily}"
+                                       FontSize="11.5" FontWeight="Medium" Foreground="{TemplateBinding Foreground}"
+                                       VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource NavHoverBrush}" />
+                            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource NavSelectedBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter TargetName="Bd" Property="Opacity" Value="0.38" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Compact Icon-Only Close Button for Modal Headers & Tight Inline Details (× via ControlTemplate) -->
+    <Style x:Key="SubmenuCloseIconButton" TargetType="Button" BasedOn="{StaticResource GhostButton}">
+        <Setter Property="Width" Value="28" />
+        <Setter Property="Height" Value="28" />
+        <Setter Property="MinHeight" Value="28" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="ToolTip" Value="{DynamicResource Action_Close}" />
+        <Setter Property="AutomationProperties.Name" Value="{DynamicResource Action_Close}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="Bd" Background="{TemplateBinding Background}"
+                            CornerRadius="6" SnapsToDevicePixels="True">
+                        <TextBlock Text="&#xE711;" FontFamily="{StaticResource IconFontFamily}" FontSize="10.5"
+                                   Foreground="{TemplateBinding Foreground}"
+                                   VerticalAlignment="Center" HorizontalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource NavHoverBrush}" />
+                            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource NavSelectedBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter TargetName="Bd" Property="Opacity" Value="0.38" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
     <!-- Subtle Destructive Ghost Button (individual remove / clear all) -->
     <Style x:Key="DangerGhostButton" TargetType="Button" BasedOn="{StaticResource GhostButton}">
         <Setter Property="Template">

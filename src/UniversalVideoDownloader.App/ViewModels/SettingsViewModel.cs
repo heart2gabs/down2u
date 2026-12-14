@@ -176,6 +176,14 @@ public sealed partial class SettingsViewModel : ObservableObject
     private HardwareEncoderCapabilities? _lastHwCaps;
     private CacheUsageInfo? _lastCacheUsage;
     private CancellationTokenSource? _componentInstallCts;
+    private readonly SemaphoreSlim _diagnosticsGate = new(1, 1);
+    private bool _diagnosticsInitialized;
+    private bool _optionalComponentsLoaded;
+    private bool _optionalComponentsDirty = true;
+    private DateTime _lastAudioDevicesRefreshUtc = DateTime.MinValue;
+    private DateTime _lastLogsRefreshUtc = DateTime.MinValue;
+    private DateTime _lastCacheRefreshUtc = DateTime.MinValue;
+    private DateTime _lastDriveSpaceRefreshUtc = DateTime.MinValue;
 
     public event EventHandler<AppUpdateInfo>? AppUpdateAvailable;
     public event EventHandler<(string Message, bool IsError)>? TransientNoticeRequested;
@@ -417,7 +425,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         RebuildAudioDefaultsOptions();
         RebuildAiOptions();
         RebuildCaptureOptions();
-        RefreshAudioDevices();
+        SystemAudioDeviceOptions.Add(new("", LocalizationService.Instance["Capture_AudioDeviceDefault"]));
+        MicrophoneDeviceOptions.Add(new("", LocalizationService.Instance["Capture_AudioDeviceDefault"]));
         foreach (var desc in _componentManager.GetCatalog())
         {
             OptionalComponents.Add(new OptionalComponentItemViewModel(new OptionalComponentStatus
@@ -428,9 +437,13 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
         LoadFromModel(settingsService.Current);
         RefreshCompanionStatus();
-        UpdateOutputDriveFreeSpace();
+        _ = UpdateOutputDriveFreeSpaceAsync();
 
-        _componentManager.ComponentsChanged += (_, _) => _ = RefreshOptionalComponentsAsync();
+        _componentManager.ComponentsChanged += (_, _) =>
+        {
+            _optionalComponentsDirty = true;
+            _ = RefreshOptionalComponentsAsync();
+        };
         _companionBridge.PairedSessionsChanged += (_, _) =>
             Application.Current?.Dispatcher.BeginInvoke(() =>
             {
@@ -562,20 +575,75 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
     }
 
-    public async Task InitializeDiagnosticsAsync()
+    public async Task InitializeDiagnosticsAsync(bool force = false)
     {
-        var status = await _dependencyManager.GetStatusAsync();
-        _lastDepStatus = status;
-        _lastHwCaps = await _hwDetector.DetectAsync(status.FfmpegPath);
-        _lastCacheUsage = await Task.Run(() => StorageMaintenanceService.CalculateCacheUsage(_paths, _logger.CurrentLogFilePath));
-        await Application.Current.Dispatcher.InvokeAsync(() =>
+        if (force)
+            await _diagnosticsGate.WaitAsync().ConfigureAwait(false);
+        else if (!await _diagnosticsGate.WaitAsync(0).ConfigureAwait(false))
+            return;
+
+        try
         {
-            RefreshLocalizedDiagnosticsDisplay();
-            RefreshCacheUsageDisplay();
-            UpdateOutputDriveFreeSpace();
-        });
-        await RefreshOptionalComponentsAsync();
-        await RefreshLogsAsync();
+            var status = await _dependencyManager.GetStatusAsync().ConfigureAwait(false);
+            _lastDepStatus = status;
+            _lastHwCaps = await _hwDetector.DetectAsync(status.FfmpegPath).ConfigureAwait(false);
+            _lastCacheUsage = await Task.Run(() => StorageMaintenanceService.CalculateCacheUsage(_paths, _logger.CurrentLogFilePath)).ConfigureAwait(false);
+            _lastCacheRefreshUtc = DateTime.UtcNow;
+            var freeSpaceText = await ComputeOutputDriveFreeSpaceTextAsync().ConfigureAwait(false);
+            _lastDriveSpaceRefreshUtc = DateTime.UtcNow;
+            await Application.Current.Dispatcher.InvokeAsync(() =>
+            {
+                RefreshLocalizedDiagnosticsDisplay();
+                RefreshCacheUsageDisplay();
+                OutputDriveFreeSpaceText = freeSpaceText;
+            });
+            await RefreshOptionalComponentsAsync().ConfigureAwait(false);
+            await RefreshLogsAsync().ConfigureAwait(false);
+            _diagnosticsInitialized = true;
+        }
+        finally
+        {
+            _diagnosticsGate.Release();
+        }
+    }
+
+    public Task RefreshForTabEnterAsync()
+    {
+        if (!_diagnosticsInitialized)
+            return InitializeDiagnosticsAsync();
+
+        return RefreshActiveSubTabIfStaleAsync(SelectedCategory);
+    }
+
+    private Task RefreshActiveSubTabIfStaleAsync(string category)
+    {
+        var now = DateTime.UtcNow;
+        if (category == "advanced")
+        {
+            if ((now - _lastLogsRefreshUtc).TotalSeconds > 15)
+                _ = RefreshLogsAsync();
+            if ((now - _lastCacheRefreshUtc).TotalSeconds > 30)
+                _ = RefreshCacheUsageAsync();
+        }
+        else if (category == "components")
+        {
+            if (!_optionalComponentsLoaded || _optionalComponentsDirty)
+                _ = RefreshOptionalComponentsAsync();
+        }
+        else if (category == "capture")
+        {
+            if ((now - _lastAudioDevicesRefreshUtc).TotalSeconds > 15)
+                _ = RefreshAudioDevicesAsync();
+            _ = RefreshCaptureHardwareCapabilitiesAsync();
+            ApplyHotkeyStatuses(_captureCoordinator.GetHotkeyStatuses());
+        }
+        else if (category == "downloads")
+        {
+            if ((now - _lastDriveSpaceRefreshUtc).TotalSeconds > 20)
+                _ = UpdateOutputDriveFreeSpaceAsync();
+        }
+
+        return Task.CompletedTask;
     }
 
     private void RebuildAiOptions()
@@ -623,10 +691,12 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         try
         {
-            var statuses = await _componentManager.GetStatusesAsync();
-            var totalBytes = _componentManager.CalculateTotalInstalledBytes();
+            var statuses = await _componentManager.GetStatusesAsync().ConfigureAwait(false);
+            var totalBytes = await Task.Run(() => _componentManager.CalculateTotalInstalledBytes()).ConfigureAwait(false);
             await Application.Current.Dispatcher.InvokeAsync(() =>
             {
+                _optionalComponentsLoaded = true;
+                _optionalComponentsDirty = false;
                 AiTotalDiskUsageText = ByteFormatter.FormatBytes(totalBytes);
                 if (OptionalComponents.Count == 0)
                 {
@@ -769,13 +839,39 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     private void UpdateOutputDriveFreeSpace()
     {
+        _ = UpdateOutputDriveFreeSpaceAsync();
+    }
+
+    private async Task UpdateOutputDriveFreeSpaceAsync()
+    {
+        try
+        {
+            var text = await ComputeOutputDriveFreeSpaceTextAsync().ConfigureAwait(false);
+            _lastDriveSpaceRefreshUtc = DateTime.UtcNow;
+            var disp = Application.Current?.Dispatcher;
+            if (disp is null || disp.CheckAccess())
+                OutputDriveFreeSpaceText = text;
+            else
+                await disp.InvokeAsync(() => OutputDriveFreeSpaceText = text);
+        }
+        catch
+        {
+            // Non-fatal drive space probe failure
+        }
+    }
+
+    private Task<string> ComputeOutputDriveFreeSpaceTextAsync()
+    {
         var dir = string.IsNullOrWhiteSpace(OutputDirectory)
             ? AppSettings.GetDefaultDownloadsFolder()
             : OutputDirectory;
-        var info = StorageMaintenanceService.GetDriveFreeSpace(dir);
-        OutputDriveFreeSpaceText = info is not null
-            ? LocalizationService.Instance.Format("Storage_FreeSpaceShort", ByteFormatter.FormatBytes(info.AvailableBytes), info.DriveName)
-            : string.Empty;
+        return Task.Run(() =>
+        {
+            var info = StorageMaintenanceService.GetDriveFreeSpace(dir);
+            return info is not null
+                ? LocalizationService.Instance.Format("Storage_FreeSpaceShort", ByteFormatter.FormatBytes(info.AvailableBytes), info.DriveName)
+                : string.Empty;
+        });
     }
 
     private void RefreshLocalizedDiagnosticsDisplay()
@@ -923,25 +1019,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         OnPropertyChanged(nameof(IsCaptureTab));
         OnPropertyChanged(nameof(IsComponentsTab));
         OnPropertyChanged(nameof(IsAdvancedTab));
-        if (value == "advanced")
-        {
-            _ = RefreshLogsAsync();
-            _ = RefreshCacheUsageAsync();
-        }
-        else if (value == "components")
-        {
-            _ = RefreshOptionalComponentsAsync();
-        }
-        else if (value == "capture")
-        {
-            RefreshAudioDevices();
-            _ = RefreshCaptureHardwareCapabilitiesAsync();
-            ApplyHotkeyStatuses(_captureCoordinator.GetHotkeyStatuses());
-        }
-        else if (value == "downloads")
-        {
-            UpdateOutputDriveFreeSpace();
-        }
+        _ = RefreshActiveSubTabIfStaleAsync(value);
     }
 
     partial void OnLanguageChanged(string value)
@@ -1342,7 +1420,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         if (!string.IsNullOrWhiteSpace(picked))
         {
             CustomDependenciesDirectory = picked;
-            _ = InitializeDiagnosticsAsync();
+            _ = InitializeDiagnosticsAsync(force: true);
         }
     }
 
@@ -1385,7 +1463,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         try
         {
             var ok = await _dependencyManager.EnsureYtDlpAsync(progress, forceUpdate: true);
-            await InitializeDiagnosticsAsync();
+            await InitializeDiagnosticsAsync(force: true);
             DependencyUpdateMessage = loc[ok ? "Settings_YtDlpUpdatedOk" : "Settings_YtDlpUpdatedFail"];
         }
         finally
@@ -1409,7 +1487,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         try
         {
             var ok = await _dependencyManager.EnsureFfmpegAsync(progress, forceUpdate: true);
-            await InitializeDiagnosticsAsync();
+            await InitializeDiagnosticsAsync(force: true);
             DependencyUpdateMessage = loc[ok ? "Settings_FfmpegUpdatedOk" : "Settings_FfmpegUpdatedFail"];
         }
         finally
@@ -1433,7 +1511,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         try
         {
             var ok = await _dependencyManager.EnsureGalleryDlAsync(progress, forceUpdate: true);
-            await InitializeDiagnosticsAsync();
+            await InitializeDiagnosticsAsync(force: true);
             DependencyUpdateMessage = loc[ok ? "Settings_GalleryDlUpdatedOk" : "Settings_GalleryDlUpdatedFail"];
         }
         finally
@@ -1451,7 +1529,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         try
         {
             var ok = await _dependencyManager.RemoveGalleryDlAsync();
-            await InitializeDiagnosticsAsync();
+            await InitializeDiagnosticsAsync(force: true);
             DependencyUpdateMessage = loc[ok ? "Settings_GalleryDlRemovedOk" : "Settings_GalleryDlUpdatedFail"];
         }
         finally
@@ -1531,13 +1609,19 @@ public sealed partial class SettingsViewModel : ObservableObject
     [RelayCommand]
     private async Task RefreshLogsAsync()
     {
-        var text = await _logger.ReadRecentLogsAsync(180);
-        await Application.Current.Dispatcher.InvokeAsync(() => RecentLogsText = text);
+        var text = await _logger.ReadRecentLogsAsync(180).ConfigureAwait(false);
+        _lastLogsRefreshUtc = DateTime.UtcNow;
+        await Application.Current.Dispatcher.InvokeAsync(() =>
+        {
+            if (!string.Equals(RecentLogsText, text, StringComparison.Ordinal))
+                RecentLogsText = text;
+        });
     }
 
     private async Task RefreshCacheUsageAsync()
     {
-        _lastCacheUsage = await Task.Run(() => StorageMaintenanceService.CalculateCacheUsage(_paths, _logger.CurrentLogFilePath));
+        _lastCacheUsage = await Task.Run(() => StorageMaintenanceService.CalculateCacheUsage(_paths, _logger.CurrentLogFilePath)).ConfigureAwait(false);
+        _lastCacheRefreshUtc = DateTime.UtcNow;
         await Application.Current.Dispatcher.InvokeAsync(RefreshCacheUsageDisplay);
     }
 
@@ -1712,31 +1796,62 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
     }
 
-    private void RefreshAudioDevices()
+    private async Task RefreshAudioDevicesAsync()
     {
-        var curSys = SelectedSystemAudioDeviceId;
-        var curMic = SelectedMicrophoneDeviceId;
-        var prevSuppress = _suppressSave;
-        _suppressSave = true;
         try
         {
-            var loc = LocalizationService.Instance;
-            SystemAudioDeviceOptions.Clear();
-            SystemAudioDeviceOptions.Add(new("", loc["Capture_AudioDeviceDefault"]));
-            foreach (var d in _wasapiAudio.EnumerateOutputDevices())
-                SystemAudioDeviceOptions.Add(new(d.Id, d.Name));
+            var (outputs, inputs) = await Task.Run(() =>
+                (_wasapiAudio.EnumerateOutputDevices().ToList(), _wasapiAudio.EnumerateInputDevices().ToList()))
+                .ConfigureAwait(false);
+            _lastAudioDevicesRefreshUtc = DateTime.UtcNow;
 
-            MicrophoneDeviceOptions.Clear();
-            MicrophoneDeviceOptions.Add(new("", loc["Capture_AudioDeviceDefault"]));
-            foreach (var d in _wasapiAudio.EnumerateInputDevices())
-                MicrophoneDeviceOptions.Add(new(d.Id, d.Name));
+            var disp = Application.Current?.Dispatcher;
+            void Apply()
+            {
+                var curSys = SelectedSystemAudioDeviceId;
+                var curMic = SelectedMicrophoneDeviceId;
+                var prevSuppress = _suppressSave;
+                _suppressSave = true;
+                try
+                {
+                    var loc = LocalizationService.Instance;
+                    var desiredOutputs = new List<FilterOption>(outputs.Count + 1) { new("", loc["Capture_AudioDeviceDefault"]) };
+                    foreach (var d in outputs)
+                        desiredOutputs.Add(new(d.Id, d.Name));
 
-            SelectedSystemAudioDeviceId = curSys ?? string.Empty;
-            SelectedMicrophoneDeviceId = curMic ?? string.Empty;
+                    var desiredInputs = new List<FilterOption>(inputs.Count + 1) { new("", loc["Capture_AudioDeviceDefault"]) };
+                    foreach (var d in inputs)
+                        desiredInputs.Add(new(d.Id, d.Name));
+
+                    if (!SystemAudioDeviceOptions.SequenceEqual(desiredOutputs))
+                    {
+                        SystemAudioDeviceOptions.Clear();
+                        foreach (var item in desiredOutputs)
+                            SystemAudioDeviceOptions.Add(item);
+                    }
+
+                    if (!MicrophoneDeviceOptions.SequenceEqual(desiredInputs))
+                    {
+                        MicrophoneDeviceOptions.Clear();
+                        foreach (var item in desiredInputs)
+                            MicrophoneDeviceOptions.Add(item);
+                    }
+
+                    SelectedSystemAudioDeviceId = curSys ?? string.Empty;
+                    SelectedMicrophoneDeviceId = curMic ?? string.Empty;
+                }
+                finally
+                {
+                    _suppressSave = prevSuppress;
+                }
+            }
+
+            if (disp is null || disp.CheckAccess()) Apply();
+            else await disp.InvokeAsync(Apply);
         }
-        finally
+        catch
         {
-            _suppressSave = prevSuppress;
+            // Non-fatal WASAPI enumeration error
         }
     }
 

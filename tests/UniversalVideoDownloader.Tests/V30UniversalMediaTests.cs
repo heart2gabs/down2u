@@ -849,7 +849,7 @@ public sealed class V30UniversalMediaTests : IDisposable
             // Verify clean-room MIT (zero MPL-2.0 text) and manifests
             for (const { name, dir } of dirs) {
               const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
-              assert.strictEqual(manifest.version, '3.0.0', `${name} manifest must be 3.0.0`);
+              assert.strictEqual(manifest.version, '3.0.1', `${name} manifest must be 3.0.1`);
               assert.ok(manifest.permissions.includes('webRequest'), `${name} must declare webRequest`);
               if (name === 'chromium') {
                 assert.ok(manifest.side_panel && manifest.side_panel.default_path === 'sidepanel.html');
@@ -1058,6 +1058,297 @@ public sealed class V30UniversalMediaTests : IDisposable
         Assert.Contains("ALL_COMPANION_V3_TESTS_PASSED", stdout);
     }
 
+    [Fact]
+    public async Task CompanionBridgeV3_PostPingAndQueue_FixesChromiumOriginOmissionAndModernBrowserNamespace()
+    {
+        var (paths, logger, dbFactory, settings) = CreateTestInfra("bridge_post_ping");
+        var historyRepo = new SqliteHistoryRepository(dbFactory);
+        var bookmarksRepo = new SqliteBookmarksRepository(dbFactory);
+        await historyRepo.InitializeAsync();
+        await bookmarksRepo.InitializeAsync();
+
+        using var http = new HttpClient();
+        var updateSvc = new AppUpdateService(paths, http, logger, "3.0.2");
+        var dlStub = new FakeDownloadManager();
+        var analyzerStub = new FakeMediaAnalysisService();
+
+        using var bridge = new CompanionBridgeServer(
+            analyzerStub,
+            dlStub,
+            historyRepo,
+            settings,
+            updateSvc,
+            logger,
+            paths,
+            bookmarksRepo);
+
+        var port = GetFreeLoopbackPort();
+        Assert.True(bridge.Start(port));
+        var baseUrl = $"http://127.0.0.1:{port}";
+        const string extOrigin = "chrome-extension://chromium158testext";
+        const string otherOrigin = "chrome-extension://otherext999999999";
+
+        // 1. POST /api/ping rejects missing Origin (403), web Origin (403), and missing X-Down2u-Client (403)
+        using (var noOrigin = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/api/ping"))
+        {
+            noOrigin.Headers.Add("X-Down2u-Client", "extension");
+            using var r = await http.SendAsync(noOrigin);
+            Assert.Equal(HttpStatusCode.Forbidden, r.StatusCode);
+        }
+
+        using (var webOrigin = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/api/ping"))
+        {
+            webOrigin.Headers.Add("Origin", "https://evil.example");
+            webOrigin.Headers.Add("X-Down2u-Client", "extension");
+            using var r = await http.SendAsync(webOrigin);
+            Assert.Equal(HttpStatusCode.Forbidden, r.StatusCode);
+        }
+
+        using (var noClient = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/api/ping"))
+        {
+            noClient.Headers.Add("Origin", extOrigin);
+            using var r = await http.SendAsync(noClient);
+            Assert.Equal(HttpStatusCode.Forbidden, r.StatusCode);
+        }
+
+        // 2. Unpaired POST /api/ping returns 200 with paired=false
+        using (var unpairedPing = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/api/ping"))
+        {
+            unpairedPing.Headers.Add("Origin", extOrigin);
+            unpairedPing.Headers.Add("X-Down2u-Client", "extension");
+            using var r = await http.SendAsync(unpairedPing);
+            Assert.Equal(HttpStatusCode.OK, r.StatusCode);
+            using var doc = JsonDocument.Parse(await r.Content.ReadAsStringAsync());
+            Assert.True(doc.RootElement.GetProperty("authRequired").GetBoolean());
+            Assert.False(doc.RootElement.GetProperty("paired").GetBoolean());
+        }
+
+        // 3. Pair via /api/pair, then verify POST /api/ping (paired=true) and POST /api/queue (200)
+        var pairCode = bridge.CreatePairingCode(TimeSpan.FromMinutes(2));
+        string token;
+        using (var pairReq = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/api/pair"))
+        {
+            pairReq.Headers.Add("Origin", extOrigin);
+            pairReq.Headers.Add("X-Down2u-Client", "extension");
+            pairReq.Content = new StringContent(JsonSerializer.Serialize(new { pairingCode = pairCode, clientName = "Chromium Companion v3" }), Encoding.UTF8, "application/json");
+            using var pairResp = await http.SendAsync(pairReq);
+            Assert.Equal(HttpStatusCode.OK, pairResp.StatusCode);
+            using var doc = JsonDocument.Parse(await pairResp.Content.ReadAsStringAsync());
+            token = doc.RootElement.GetProperty("token").GetString()!;
+        }
+
+        using (var pairedPing = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/api/ping"))
+        {
+            pairedPing.Headers.Add("Origin", extOrigin);
+            pairedPing.Headers.Add("X-Down2u-Client", "extension");
+            pairedPing.Headers.Add(CompanionBridgeServer.TokenHeaderName, token);
+            using var r = await http.SendAsync(pairedPing);
+            Assert.Equal(HttpStatusCode.OK, r.StatusCode);
+            using var doc = JsonDocument.Parse(await r.Content.ReadAsStringAsync());
+            Assert.True(doc.RootElement.GetProperty("paired").GetBoolean());
+        }
+
+        using (var pairedQueue = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/api/queue"))
+        {
+            pairedQueue.Headers.Add("Origin", extOrigin);
+            pairedQueue.Headers.Add("X-Down2u-Client", "extension");
+            pairedQueue.Headers.Add(CompanionBridgeServer.TokenHeaderName, token);
+            using var r = await http.SendAsync(pairedQueue);
+            Assert.Equal(HttpStatusCode.OK, r.StatusCode);
+            using var doc = JsonDocument.Parse(await r.Content.ReadAsStringAsync());
+            Assert.Equal(0, doc.RootElement.GetProperty("activeCount").GetInt32());
+        }
+
+        // 4. Origin-binding still holds on POST /api/ping (paired=false) and POST /api/queue (401) for another extension
+        using (var wrongOriginPing = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/api/ping"))
+        {
+            wrongOriginPing.Headers.Add("Origin", otherOrigin);
+            wrongOriginPing.Headers.Add("X-Down2u-Client", "extension");
+            wrongOriginPing.Headers.Add(CompanionBridgeServer.TokenHeaderName, token);
+            using var r = await http.SendAsync(wrongOriginPing);
+            Assert.Equal(HttpStatusCode.OK, r.StatusCode);
+            using var doc = JsonDocument.Parse(await r.Content.ReadAsStringAsync());
+            Assert.False(doc.RootElement.GetProperty("paired").GetBoolean());
+        }
+
+        using (var wrongOriginQueue = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/api/queue"))
+        {
+            wrongOriginQueue.Headers.Add("Origin", otherOrigin);
+            wrongOriginQueue.Headers.Add("X-Down2u-Client", "extension");
+            wrongOriginQueue.Headers.Add(CompanionBridgeServer.TokenHeaderName, token);
+            using var r = await http.SendAsync(wrongOriginQueue);
+            Assert.Equal(HttpStatusCode.Unauthorized, r.StatusCode);
+        }
+
+        // 5. Verify extension background.js under modern Chromium (globalThis.browser + chrome-extension://)
+        //    and real Firefox (globalThis.browser + globalThis.chrome + moz-extension://)
+        var repoRoot = FindRepositoryRoot();
+        var scriptPath = Path.Combine(_tempDir, "test_companion_pairing_fix.cjs");
+        const string nodeScript = """
+            const fs = require('fs');
+            const path = require('path');
+            const vm = require('vm');
+            const assert = require('assert');
+
+            const repoRoot = process.argv[2];
+
+            function makeResp(status, obj) {
+              const raw = obj === null ? '' : JSON.stringify(obj);
+              return { ok: status >= 200 && status < 300, status, async text() { return raw; } };
+            }
+
+            async function runExtension(relPath, mode) {
+              const code = fs.readFileSync(path.join(repoRoot, relPath), 'utf8');
+              const storage = {};
+              const fetchCalls = [];
+              let fetchImpl = null;
+              let messageListener = null;
+              let reqSpecCaptured = null;
+
+              const runtimeUrl = mode === 'firefox-both'
+                ? 'moz-extension://11111111-2222-3333-4444-555555555555/'
+                : 'chrome-extension://ojejfdfkaaglcimfjoanamepojepgkeh/';
+
+              const makeApi = () => ({
+                storage: {
+                  local: {
+                    async get(defs) { return { ...defs, ...storage }; },
+                    async set(obj) { Object.assign(storage, obj); },
+                    async remove(k) { delete storage[k]; }
+                  }
+                },
+                action: { setBadgeBackgroundColor() {}, setBadgeTextColor() {}, setBadgeText() {} },
+                alarms: { create() {}, clear() {}, onAlarm: { addListener() {} } },
+                runtime: {
+                  getURL(p = '') { return runtimeUrl + p; },
+                  onMessage: { addListener(fn) { messageListener = fn; } },
+                  onInstalled: { addListener() {} },
+                  onStartup: { addListener() {} }
+                },
+                contextMenus: {
+                  removeAll(cb) { if (cb) cb(); return Promise.resolve(); },
+                  create(item, cb) { if (cb) cb(); return item.id; },
+                  onClicked: { addListener() {} }
+                },
+                webRequest: {
+                  onBeforeSendHeaders: { addListener(_fn, _f, spec) { reqSpecCaptured = spec; } },
+                  onHeadersReceived: { addListener() {} },
+                  onCompleted: { addListener() {} },
+                  onErrorOccurred: { addListener() {} }
+                }
+              });
+
+              const chromeApi = makeApi();
+              const browserApi = makeApi();
+              const sandbox = {
+                console, setTimeout, clearTimeout, AbortController, URL, Promise, Set, Map, Number, Object, Array, JSON, Error, TypeError, String, Boolean, Math, Date,
+                Down2uStreamDetector: require(path.join(repoRoot, path.dirname(relPath), 'stream-detector.js')),
+                Down2uI18n: require(path.join(repoRoot, path.dirname(relPath), 'i18n.js')),
+                fetch: (...args) => {
+                  fetchCalls.push({ url: args[0], opts: args[1] || {} });
+                  return fetchImpl(...args);
+                }
+              };
+              sandbox.globalThis = sandbox;
+              sandbox.chrome = chromeApi;
+              sandbox.browser = browserApi;
+
+              vm.runInNewContext(code, sandbox, { filename: relPath });
+              assert.ok(messageListener, 'onMessage listener missing');
+
+              const isFx = mode === 'firefox-both';
+              const sendMsg = (msg) => {
+                if (isFx) return messageListener(msg, {});
+                return new Promise((resolve) => {
+                  const keepOpen = messageListener(msg, {}, resolve);
+                  assert.strictEqual(keepOpen, true, 'Chromium must use sendResponse + return true even when globalThis.browser exists');
+                });
+              };
+
+              // webRequest spec: Chromium gets extraHeaders; Firefox omits it
+              const normalizedSpec = Array.from(reqSpecCaptured || []);
+              if (isFx) {
+                assert.deepStrictEqual(normalizedSpec, ['requestHeaders']);
+              } else {
+                assert.deepStrictEqual(normalizedSpec, ['requestHeaders', 'extraHeaders']);
+              }
+
+              // Pair -> clientName matches actual engine
+              let seenClientName = null;
+              fetchImpl = async (url, opts) => {
+                if (url.endsWith('/api/pair')) {
+                  seenClientName = JSON.parse(opts.body).clientName;
+                  return makeResp(200, { ok: true, sessionId: 's1', token: 'tok_valid_1234567890abcdef' });
+                }
+                if (url.endsWith('/api/ping')) {
+                  assert.strictEqual(opts.method, 'POST', '/api/ping must use POST so Chromium sends Origin');
+                  assert.strictEqual(opts.headers['X-Down2u-Token'], 'tok_valid_1234567890abcdef');
+                  return makeResp(200, { app: 'down2u', version: '3.0.2', apiVersion: 3, minApiVersion: 2, ready: true, authRequired: true, paired: true });
+                }
+                if (url.endsWith('/api/queue')) {
+                  assert.strictEqual(opts.method, 'POST', '/api/queue must use POST so Chromium sends Origin');
+                  return makeResp(200, { activeCount: 0, items: [] });
+                }
+                return makeResp(404, { error: 'Not found.' });
+              };
+
+              const pairRes = await sendMsg({ type: 'DOWN2U_PAIR', pairingCode: 'ABCD-EFGH-2345' });
+              assert.strictEqual(pairRes.ok, true);
+              assert.strictEqual(seenClientName, isFx ? 'Firefox Companion v3' : 'Chromium Companion v3');
+              assert.strictEqual(storage.bridgeSessionToken, 'tok_valid_1234567890abcdef');
+
+              const pingRes = await sendMsg({ type: 'DOWN2U_PING' });
+              assert.strictEqual(pingRes.online, true);
+              assert.strictEqual(pingRes.paired, true);
+              assert.strictEqual(storage.bridgeSessionToken, 'tok_valid_1234567890abcdef');
+
+              const queueRes = await sendMsg({ type: 'DOWN2U_QUEUE' });
+              assert.strictEqual(queueRes.ok, true);
+
+              // Legacy v3.0.0–v3.0.2 desktop server fallback:
+              // POST /api/ping passes token validation -> 404; GET /api/ping omits Origin -> paired:false; extension must keep token & report paired:true!
+              fetchImpl = async (url, opts) => {
+                if (url.endsWith('/api/ping') && opts.method === 'POST') {
+                  return makeResp(404, { error: 'Not found.' });
+                }
+                if (url.endsWith('/api/ping') && opts.method === 'GET') {
+                  return makeResp(200, { app: 'down2u', version: '3.0.2', apiVersion: 3, minApiVersion: 2, ready: true, authRequired: true, paired: false });
+                }
+                return makeResp(404, { error: 'Not found.' });
+              };
+              const legacyPing = await sendMsg({ type: 'DOWN2U_PING' });
+              assert.strictEqual(legacyPing.online, true);
+              assert.strictEqual(legacyPing.paired, true);
+              assert.strictEqual(storage.bridgeSessionToken, 'tok_valid_1234567890abcdef');
+            }
+
+            (async () => {
+              await runExtension('extension/down2u-companion/background.js', 'chromium-both');
+              await runExtension('extension/down2u-companion-firefox/background.js', 'firefox-both');
+              console.log('PAIRING_FIX_VERIFIED');
+            })().catch((err) => { console.error(err); process.exit(1); });
+            """;
+
+        await File.WriteAllTextAsync(scriptPath, nodeScript, new UTF8Encoding(false));
+        var psi = new ProcessStartInfo("node")
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true
+        };
+        psi.ArgumentList.Add(scriptPath);
+        psi.ArgumentList.Add(repoRoot);
+
+        using var proc = Process.Start(psi)!;
+        var stdout = await proc.StandardOutput.ReadToEndAsync();
+        var stderr = await proc.StandardError.ReadToEndAsync();
+        await proc.WaitForExitAsync();
+
+        Assert.True(proc.ExitCode == 0, $"Node pairing fix test failed (exit {proc.ExitCode}):\nSTDOUT:\n{stdout}\nSTDERR:\n{stderr}");
+        Assert.Contains("PAIRING_FIX_VERIFIED", stdout);
+    }
+
     // ==================== 8. DESKTOP 3-LANGUAGE LOCALIZATION PARITY ====================
 
     [Fact]
@@ -1166,6 +1457,76 @@ public sealed class V30UniversalMediaTests : IDisposable
         var mainWindowCs = File.ReadAllText(Path.Combine(appDir, "MainWindow.xaml.cs"));
         Assert.Contains("ResetAllTabScrollPositions", mainWindowCs, StringComparison.Ordinal);
         Assert.Contains("nameof(MainViewModel.SelectedTabIndex)", mainWindowCs, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TabSwitchingPerformance_UsesInstantTabHostLazyViewsAndNonBlockingRefreshes()
+    {
+        var repoRoot = FindRepositoryRoot();
+        var appDir = Path.Combine(repoRoot, "src", "UniversalVideoDownloader.App");
+        var viewsDir = Path.Combine(appDir, "Views");
+        var vmDir = Path.Combine(appDir, "ViewModels");
+
+        // Primary shell & sub-tab hosts use InstantTabHost for zero-relayout tab swaps
+        Assert.True(File.Exists(Path.Combine(appDir, "Controls", "InstantTabHost.cs")));
+        Assert.Contains("controls:InstantTabHost", File.ReadAllText(Path.Combine(appDir, "MainWindow.xaml")), StringComparison.Ordinal);
+        Assert.Contains("controls:InstantTabHost", File.ReadAllText(Path.Combine(viewsDir, "SettingsView.xaml")), StringComparison.Ordinal);
+        Assert.Contains("controls:InstantTabHost", File.ReadAllText(Path.Combine(viewsDir, "AutomationsView.xaml")), StringComparison.Ordinal);
+        Assert.Contains("controls:InstantTabHost", File.ReadAllText(Path.Combine(viewsDir, "ToolsView.xaml")), StringComparison.Ordinal);
+
+        // MainWindow lazily instantiates non-Home tabs on first visit
+        var mainWindowCs = File.ReadAllText(Path.Combine(appDir, "MainWindow.xaml.cs"));
+        Assert.Contains("EnsureTabViewCreated", mainWindowCs, StringComparison.Ordinal);
+
+        // MainViewModel uses dirty/stale-aware refreshes instead of full rebuilds + process spawns on every tab switch
+        var mainVm = File.ReadAllText(Path.Combine(vmDir, "MainViewModel.cs"));
+        Assert.Contains("History.RefreshIfNeededAsync()", mainVm, StringComparison.Ordinal);
+        Assert.Contains("Automations.RefreshIfNeededAsync()", mainVm, StringComparison.Ordinal);
+        Assert.Contains("Settings.RefreshForTabEnterAsync()", mainVm, StringComparison.Ordinal);
+
+        // SettingsViewModel enumerates WASAPI devices off the UI thread
+        var settingsVm = File.ReadAllText(Path.Combine(vmDir, "SettingsViewModel.cs"));
+        Assert.Contains("RefreshAudioDevicesAsync()", settingsVm, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void QuickAccessIsCollapsedByDefault_AndAllSubmenusProvideExplicitCloseButtons()
+    {
+        var repoRoot = FindRepositoryRoot();
+        var appDir = Path.Combine(repoRoot, "src", "UniversalVideoDownloader.App");
+        var viewsDir = Path.Combine(appDir, "Views");
+
+        // Shared close button styles exist via ControlTemplate (never shared Content instances)
+        var stylesXaml = File.ReadAllText(Path.Combine(appDir, "Themes", "ControlStyles.xaml"));
+        Assert.Contains("x:Key=\"SubmenuCloseButton\"", stylesXaml, StringComparison.Ordinal);
+        Assert.Contains("x:Key=\"SubmenuCloseIconButton\"", stylesXaml, StringComparison.Ordinal);
+
+        // HomeView: collapsible Quick Access drawer + explicit close buttons on every submenu
+        var homeXaml = File.ReadAllText(Path.Combine(viewsDir, "HomeView.xaml"));
+        foreach (var cmd in new[]
+        {
+            "ToggleQuickToolsDrawerCommand",
+            "CloseQuickToolsDrawerCommand",
+            "ClosePodcastsPanelCommand",
+            "CloseBatchPanelCommand",
+            "CloseTechnicalDetailsCommand",
+            "CloseDownloadProfileEditorCommand",
+            "CloseClipPanelCommand",
+            "CloseAdvancedAudioParamsCommand",
+            "ClosePlatformsDialogCommand"
+        })
+        {
+            Assert.Contains(cmd, homeXaml, StringComparison.Ordinal);
+        }
+
+        // DownloadsView, ConverterView, AutomationsView, and MainWindow modals all provide explicit close controls
+        Assert.Contains("CloseTechnicalDetailsCommand", File.ReadAllText(Path.Combine(viewsDir, "DownloadsView.xaml")), StringComparison.Ordinal);
+        var converterXaml = File.ReadAllText(Path.Combine(viewsDir, "ConverterView.xaml"));
+        Assert.Contains("CloseProfileEditorCommand", converterXaml, StringComparison.Ordinal);
+        Assert.Contains("CloseTrimPreviewCommand", converterXaml, StringComparison.Ordinal);
+        Assert.Contains("CloseCreatePipelineCommand", File.ReadAllText(Path.Combine(viewsDir, "AutomationsView.xaml")), StringComparison.Ordinal);
+        var mainXaml = File.ReadAllText(Path.Combine(appDir, "MainWindow.xaml"));
+        Assert.Contains("SubmenuCloseIconButton", mainXaml, StringComparison.Ordinal);
     }
 
     // ==================== TEST STUBS ====================

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "down2u Companion",
-  "version": "3.0.0",
+  "version": "3.0.1",
   "description": "Universal local media picker & clean-room network stream detector (HLS, DASH, audio, video, images, subtitles) connected strictly to your local down2u desktop app.",
   "icons": {
     "16": "icons/icon-16.png",

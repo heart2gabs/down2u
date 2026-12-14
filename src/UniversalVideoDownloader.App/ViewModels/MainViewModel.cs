@@ -245,7 +245,7 @@ public sealed partial class MainViewModel : ObservableObject
         };
         Converter.OpenMediaViewerRequested += (_, args) => MediaViewer.Open(args.Paths, args.StartIndex);
         Converter.TransientNoticeRequested += (_, n) => ShowTransientNotice(n.Message, n.IsError);
-        Converter.ConversionHistoryRecorded += (_, _) => _ = History.RefreshAsync();
+        Converter.ConversionHistoryRecorded += (_, _) => NotifyHistoryChanged();
 
         Tools.RouteToConverterRequested += (_, route) =>
         {
@@ -264,7 +264,7 @@ public sealed partial class MainViewModel : ObservableObject
                 await SendFilesToConverterAsync([path]);
             });
         };
-        _captureCoordinator.HistoryRecorded += (_, _) => _ = History.RefreshAsync();
+        _captureCoordinator.HistoryRecorded += (_, _) => NotifyHistoryChanged();
         _captureCoordinator.TransientNoticeRequested += (_, n) => ShowTransientNotice(n.Message, n.IsError);
         _captureCoordinator.RecordingStateChanged += (_, state) => _trayIcon.SetRecordingState(state);
 
@@ -331,7 +331,7 @@ public sealed partial class MainViewModel : ObservableObject
         _downloadManager.JobCompleted += (_, job) =>
         {
             _notifications.ShowDownloadCompleted(job.FileName, job.OutputFilePath);
-            _ = History.RefreshAsync();
+            NotifyHistoryChanged();
         };
 
         if (_downloadManager is DownloadManager concreteDm)
@@ -352,6 +352,13 @@ public sealed partial class MainViewModel : ObservableObject
         };
     }
 
+    private void NotifyHistoryChanged()
+    {
+        History.MarkDirty();
+        if (SelectedTabIndex == 2)
+            _ = History.RefreshAsync();
+    }
+
     partial void OnSelectedTabIndexChanged(int value)
     {
         OnPropertyChanged(nameof(IsHomeSelected));
@@ -368,11 +375,11 @@ public sealed partial class MainViewModel : ObservableObject
             Tools.AiAudioEnhance.StopPreviewCommand.Execute(null);
 
         if (value == 2)
-            _ = History.RefreshAsync();
+            _ = History.RefreshIfNeededAsync();
         else if (value == 5)
-            _ = Automations.RefreshAllAsync();
+            _ = Automations.RefreshIfNeededAsync();
         else if (value == 6)
-            _ = Settings.InitializeDiagnosticsAsync();
+            _ = Settings.RefreshForTabEnterAsync();
     }
 
     private async Task RefreshAllAfterBackupRestoreAsync()

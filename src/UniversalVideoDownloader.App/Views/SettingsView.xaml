@@ -3,6 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:controls="clr-namespace:UniversalVideoDownloader.App.Controls"
              mc:Ignorable="d">
     <Grid Margin="36,24,36,28">
         <Grid.RowDefinitions>
@@ -39,10 +40,12 @@
             </StackPanel>
         </Border>
 
+        <!-- Sub-tabs hosted inside InstantTabHost for zero-relayout switches -->
+        <controls:InstantTabHost Grid.Row="2" ActiveTabKey="{Binding SelectedCategory}">
         <!-- ==================== GENERAL TAB ==================== -->
-        <ScrollViewer x:Name="GeneralScrollViewer" Grid.Row="2"
-                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
-                      Visibility="{Binding IsGeneralTab, Converter={StaticResource BoolToVis}}">
+        <ScrollViewer x:Name="GeneralScrollViewer"
+                      controls:InstantTabHost.TabKey="general"
+                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
             <StackPanel Margin="0,0,12,0">
 
                     <!-- Language -->
@@ -312,9 +315,9 @@
         </ScrollViewer>
 
         <!-- ==================== DOWNLOADS TAB ==================== -->
-        <ScrollViewer x:Name="DownloadsScrollViewer" Grid.Row="2"
-                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
-                      Visibility="{Binding IsDownloadsTab, Converter={StaticResource BoolToVis}}">
+        <ScrollViewer x:Name="DownloadsScrollViewer"
+                      controls:InstantTabHost.TabKey="downloads"
+                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
             <StackPanel Margin="0,0,12,0">
 
                     <!-- Default Output Folder (2-row layout prevents clipping + quick Open Folder button) -->
@@ -662,9 +665,9 @@
         </ScrollViewer>
 
         <!-- ==================== COMPONENTS & AI TAB (v2.4) ==================== -->
-        <ScrollViewer x:Name="ComponentsScrollViewer" Grid.Row="2"
-                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
-                      Visibility="{Binding IsComponentsTab, Converter={StaticResource BoolToVis}}">
+        <ScrollViewer x:Name="ComponentsScrollViewer"
+                      controls:InstantTabHost.TabKey="components"
+                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
             <StackPanel Margin="0,0,12,0">
 
                     <!-- Privacy & Global AI Execution Settings -->
@@ -851,9 +854,9 @@
         </ScrollViewer>
 
         <!-- ==================== ADVANCED TAB ==================== -->
-        <ScrollViewer x:Name="AdvancedScrollViewer" Grid.Row="2"
-                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
-                      Visibility="{Binding IsAdvancedTab, Converter={StaticResource BoolToVis}}">
+        <ScrollViewer x:Name="AdvancedScrollViewer"
+                      controls:InstantTabHost.TabKey="advanced"
+                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
             <StackPanel Margin="0,0,12,0">
 
                     <!-- Dependencies Location & Versions -->
@@ -1087,9 +1090,9 @@
         </ScrollViewer>
 
         <!-- ==================== CAPTURE TAB (v2.5) ==================== -->
-        <ScrollViewer x:Name="CaptureScrollViewer" Grid.Row="2"
-                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
-                      Visibility="{Binding IsCaptureTab, Converter={StaticResource BoolToVis}}">
+        <ScrollViewer x:Name="CaptureScrollViewer"
+                      controls:InstantTabHost.TabKey="capture"
+                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
             <StackPanel Margin="0,0,12,0">
 
                     <!-- Master Module Enable + Startup Sync -->
@@ -1353,5 +1356,6 @@
                     </Border>
             </StackPanel>
         </ScrollViewer>
+        </controls:InstantTabHost>
     </Grid>
 </UserControl>

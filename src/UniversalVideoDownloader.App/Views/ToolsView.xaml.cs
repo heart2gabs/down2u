@@ -14,7 +14,7 @@ public partial class ToolsView : UserControl
     {
         InitializeComponent();
         DataContextChanged += OnDataContextChanged;
-        IsVisibleChanged += (_, _) => ResetAllScrolls();
+        IsVisibleChanged += (_, e) => { if (e.NewValue is true) ResetAllScrolls(); };
     }
 
     private void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
@@ -37,7 +37,6 @@ public partial class ToolsView : UserControl
     {
         ScrollResetHelper.ResetScrollViewer(CatalogScrollViewer);
         ScrollResetHelper.ResetScrollViewer(ActiveToolScrollViewer);
-        ScrollResetHelper.ResetAllScrollViewers(this);
     }
 
     public void FocusSearch()

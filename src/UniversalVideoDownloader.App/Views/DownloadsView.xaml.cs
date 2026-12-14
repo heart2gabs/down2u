@@ -11,12 +11,13 @@ namespace UniversalVideoDownloader.App.Views;
 public partial class DownloadsView : UserControl
 {
     private DownloadsViewModel? _boundVm;
+    private ScrollViewer? _listScrollViewer;
 
     public DownloadsView()
     {
         InitializeComponent();
         DataContextChanged += OnDataContextChanged;
-        IsVisibleChanged += (_, _) => ResetAllScrolls();
+        IsVisibleChanged += (_, e) => { if (e.NewValue is true) ResetAllScrolls(); };
     }
 
     private void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
@@ -37,7 +38,8 @@ public partial class DownloadsView : UserControl
 
     public void ResetAllScrolls()
     {
-        ScrollResetHelper.ResetAllScrollViewers(this);
+        _listScrollViewer ??= ScrollResetHelper.FindDescendantScrollViewer(DownloadsListBox);
+        ScrollResetHelper.ResetScrollViewer(_listScrollViewer);
     }
 
     public void FocusSearch()

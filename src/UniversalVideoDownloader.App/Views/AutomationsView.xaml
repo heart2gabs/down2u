@@ -3,6 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:controls="clr-namespace:UniversalVideoDownloader.App.Controls"
              mc:Ignorable="d">
     <Grid>
         <Grid.RowDefinitions>
@@ -41,11 +42,13 @@
             </Border>
         </StackPanel>
 
+        <!-- Sub-tabs hosted inside InstantTabHost for zero-relayout switches -->
+        <controls:InstantTabHost Grid.Row="1" ActiveTabKey="{Binding SelectedSectionIndex}">
         <!-- ==================== SECTION 1: PIPELINES (FLUXOS) ==================== -->
-        <ScrollViewer x:Name="PipelinesScrollViewer" Grid.Row="1"
+        <ScrollViewer x:Name="PipelinesScrollViewer"
+                      controls:InstantTabHost.TabKey="0"
                       VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
-                      Padding="36,0,36,32"
-                      Visibility="{Binding IsPipelinesSection, Converter={StaticResource BoolToVis}}">
+                      Padding="36,0,36,32">
             <StackPanel MaxWidth="920" HorizontalAlignment="Stretch">
                 <!-- Quick 1-Click Pipeline Runner -->
                 <Border Style="{StaticResource SurfacePanel}" Padding="18,16" Margin="0,0,0,14">
@@ -53,9 +56,37 @@
                         <DockPanel LastChildFill="False" Margin="0,0,0,10">
                             <TextBlock DockPanel.Dock="Left" Text="{DynamicResource Automation_QuickRunTitle}"
                                        Style="{StaticResource SectionHeadingText}" VerticalAlignment="Center" />
-                            <Button DockPanel.Dock="Right" Style="{StaticResource SecondaryButton}" Padding="11,5" MinHeight="30"
-                                    Command="{Binding ToggleCreatePipelineCommand}"
-                                    Content="{DynamicResource Automation_NewPipeline}" />
+                            <Button DockPanel.Dock="Right" Padding="11,5" MinHeight="30"
+                                    Command="{Binding ToggleCreatePipelineCommand}">
+                                <Button.Style>
+                                    <Style TargetType="Button" BasedOn="{StaticResource SecondaryButton}">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsCreatePipelineOpen}" Value="True">
+                                                <Setter Property="Background" Value="{DynamicResource AccentSubtleBrush}" />
+                                                <Setter Property="BorderBrush" Value="{DynamicResource AccentSubtleBorderBrush}" />
+                                                <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Button.Style>
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock Text="{DynamicResource Automation_NewPipeline}" VerticalAlignment="Center"
+                                               Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                                    <TextBlock FontSize="9" Margin="6,1,0,0"
+                                               Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock" BasedOn="{StaticResource GlyphIcon}">
+                                                <Setter Property="Text" Value="&#xE70D;" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsCreatePipelineOpen}" Value="True">
+                                                        <Setter Property="Text" Value="&#xE70E;" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </StackPanel>
+                            </Button>
                         </DockPanel>
 
                         <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
@@ -80,7 +111,11 @@
                 <Border Style="{StaticResource SurfacePanel}" Padding="18,16" Margin="0,0,0,14"
                         Visibility="{Binding IsCreatePipelineOpen, Converter={StaticResource BoolToVis}}">
                     <StackPanel>
-                        <TextBlock Text="{DynamicResource Automation_CreateTitle}" Style="{StaticResource SectionHeadingText}" Margin="0,0,0,10" />
+                        <Grid Margin="0,0,0,10">
+                            <TextBlock Text="{DynamicResource Automation_CreateTitle}" Style="{StaticResource SectionHeadingText}" VerticalAlignment="Center" />
+                            <Button Style="{StaticResource SubmenuCloseButton}" HorizontalAlignment="Right"
+                                    Command="{Binding CloseCreatePipelineCommand}" />
+                        </Grid>
                         <WrapPanel Margin="0,0,0,8">
                             <StackPanel Width="260" Margin="0,0,12,8">
                                 <TextBlock Text="{DynamicResource Automation_FieldName}" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
@@ -132,7 +167,7 @@
 
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                             <Button Style="{StaticResource GhostButton}" Margin="0,0,8,0"
-                                    Command="{Binding ToggleCreatePipelineCommand}" Content="{DynamicResource Action_Cancel}" />
+                                    Command="{Binding CloseCreatePipelineCommand}" Content="{DynamicResource Action_Cancel}" />
                             <Button Style="{StaticResource PrimaryButton}"
                                     Command="{Binding CreateCustomPipelineCommand}" Content="{DynamicResource Automation_SavePipeline}" />
                         </StackPanel>
@@ -277,10 +312,10 @@
         </ScrollViewer>
 
         <!-- ==================== SECTION 2: WATCH FOLDERS ==================== -->
-        <ScrollViewer x:Name="WatchFoldersScrollViewer" Grid.Row="1"
+        <ScrollViewer x:Name="WatchFoldersScrollViewer"
+                      controls:InstantTabHost.TabKey="1"
                       VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
-                      Padding="36,0,36,32"
-                      Visibility="{Binding IsWatchFoldersSection, Converter={StaticResource BoolToVis}}">
+                      Padding="36,0,36,32">
             <StackPanel MaxWidth="920" HorizontalAlignment="Stretch">
                 <Border Style="{StaticResource SurfacePanel}" Padding="18,16" Margin="0,0,0,14">
                     <StackPanel>
@@ -366,10 +401,10 @@
         </ScrollViewer>
 
         <!-- ==================== SECTION 3: SCHEDULES (AGENDAMENTOS) ==================== -->
-        <ScrollViewer x:Name="SchedulesScrollViewer" Grid.Row="1"
+        <ScrollViewer x:Name="SchedulesScrollViewer"
+                      controls:InstantTabHost.TabKey="2"
                       VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
-                      Padding="36,0,36,32"
-                      Visibility="{Binding IsSchedulesSection, Converter={StaticResource BoolToVis}}">
+                      Padding="36,0,36,32">
             <StackPanel MaxWidth="920" HorizontalAlignment="Stretch">
                 <Border Style="{StaticResource SurfacePanel}" Padding="18,16" Margin="0,0,0,14">
                     <StackPanel>
@@ -488,10 +523,10 @@
         </ScrollViewer>
 
         <!-- ==================== SECTION 4: BOOKMARKS (FAVORITOS) ==================== -->
-        <ScrollViewer x:Name="BookmarksScrollViewer" Grid.Row="1"
+        <ScrollViewer x:Name="BookmarksScrollViewer"
+                      controls:InstantTabHost.TabKey="3"
                       VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
-                      Padding="36,0,36,32"
-                      Visibility="{Binding IsBookmarksSection, Converter={StaticResource BoolToVis}}">
+                      Padding="36,0,36,32">
             <StackPanel DataContext="{Binding Bookmarks}" MaxWidth="920" HorizontalAlignment="Stretch">
                 <!-- Add Bookmark Card -->
                 <Border Style="{StaticResource SurfacePanel}" Padding="18,16" Margin="0,0,0,14">
@@ -597,5 +632,6 @@
                 </ItemsControl>
             </StackPanel>
         </ScrollViewer>
+        </controls:InstantTabHost>
     </Grid>
 </UserControl>

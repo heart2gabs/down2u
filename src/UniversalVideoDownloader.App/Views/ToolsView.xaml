@@ -3,6 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:controls="clr-namespace:UniversalVideoDownloader.App.Controls"
              mc:Ignorable="d">
     <UserControl.Resources>
         <!-- Native WPF Checkerboard Brush for Transparent PNG/WebP Cutout Previews -->
@@ -26,12 +27,12 @@
             </DrawingBrush.Drawing>
         </DrawingBrush>
     </UserControl.Resources>
-    <Grid>
+    <controls:InstantTabHost ActiveTabKey="{Binding IsCatalogVisible}">
         <!-- ==================== CATALOG VIEW ==================== -->
         <ScrollViewer x:Name="CatalogScrollViewer"
+                      controls:InstantTabHost.TabKey="True"
                       VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
-                      Padding="36,24,36,28"
-                      Visibility="{Binding IsCatalogVisible, Converter={StaticResource BoolToVis}}">
+                      Padding="36,24,36,28">
             <StackPanel>
                 <TextBlock Text="{DynamicResource Tools_Title}" Style="{StaticResource PageTitleText}" />
                 <TextBlock Text="{DynamicResource Tools_Subtitle}" Style="{StaticResource SecondaryText}"
@@ -146,9 +147,9 @@
 
         <!-- ==================== ACTIVE TOOL CONTEXTUAL HEADER ==================== -->
         <ScrollViewer x:Name="ActiveToolScrollViewer"
+                      controls:InstantTabHost.TabKey="False"
                       VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
-                      Padding="36,24,36,28"
-                      Visibility="{Binding IsCatalogVisible, Converter={StaticResource InverseBoolToVis}}">
+                      Padding="36,24,36,28">
             <StackPanel>
                 <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
                     <Button Style="{StaticResource GhostButton}" Padding="8,4" MinHeight="30"
@@ -1663,5 +1664,5 @@
                 </StackPanel>
             </StackPanel>
         </ScrollViewer>
-    </Grid>
+    </controls:InstantTabHost>
 </UserControl>

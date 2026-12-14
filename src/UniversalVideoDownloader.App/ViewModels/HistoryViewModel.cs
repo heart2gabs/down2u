@@ -70,6 +70,8 @@ public sealed partial class HistoryViewModel : ObservableObject
     private string? _lastRedownloadUrl;
     private CancellationTokenSource? _refreshCts;
     private bool _suppressFilterRefresh;
+    private bool _hasLoadedOnce;
+    private bool _isDirty = true;
     private List<HistoryItemViewModel> _selectedItems = [];
 
     public event EventHandler<string>? RedownloadRequested;
@@ -236,6 +238,15 @@ public sealed partial class HistoryViewModel : ObservableObject
             _ = RefreshAsync();
     }
 
+    public void MarkDirty() => _isDirty = true;
+
+    public Task RefreshIfNeededAsync()
+    {
+        if (_hasLoadedOnce && !_isDirty)
+            return Task.CompletedTask;
+        return RefreshAsync();
+    }
+
     private Task RefreshDebouncedAsync(int delayMs) => RefreshInternalAsync(delayMs);
 
     [RelayCommand]
@@ -320,6 +331,31 @@ public sealed partial class HistoryViewModel : ObservableObject
             {
                 if (ct.IsCancellationRequested || !ReferenceEquals(_refreshCts, localCts))
                     return;
+
+                _hasLoadedOnce = true;
+                _isDirty = false;
+
+                var isUnchanged = Entries.Count == viewModels.Count;
+                if (isUnchanged)
+                {
+                    for (var i = 0; i < viewModels.Count; i++)
+                    {
+                        var cur = Entries[i];
+                        var next = viewModels[i];
+                        if (!string.Equals(cur.Id, next.Id, StringComparison.Ordinal) ||
+                            cur.IsFavorite != next.IsFavorite ||
+                            cur.FileExists != next.FileExists ||
+                            !string.Equals(cur.Title, next.Title, StringComparison.Ordinal))
+                        {
+                            isUnchanged = false;
+                            break;
+                        }
+                    }
+                }
+
+                if (isUnchanged)
+                    return;
+
                 Entries.Clear();
                 foreach (var vm in viewModels)
                     Entries.Add(vm);

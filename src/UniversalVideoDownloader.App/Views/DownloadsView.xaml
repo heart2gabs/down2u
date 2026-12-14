@@ -199,7 +199,10 @@
                  Foreground="{DynamicResource TextPrimaryBrush}"
                  ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                  VirtualizingPanel.IsVirtualizing="True"
+                 VirtualizingPanel.VirtualizationMode="Recycling"
                  VirtualizingPanel.ScrollUnit="Pixel"
+                 VirtualizingPanel.CacheLength="1,1"
+                 VirtualizingPanel.CacheLengthUnit="Page"
                  PreviewKeyDown="DownloadsListBox_OnPreviewKeyDown"
                  Visibility="{Binding IsEmpty, Converter={StaticResource InverseBoolToVis}}">
             <ListBox.ItemContainerStyle>
@@ -386,7 +389,21 @@
                                     <Button Grid.Column="1" Style="{StaticResource GhostButton}" Padding="6,2" MinHeight="22"
                                             Command="{Binding ToggleTechnicalDetailsCommand}"
                                             Visibility="{Binding ErrorTechnicalDetails, Converter={StaticResource StringToVis}}">
-                                        <TextBlock Text="{DynamicResource Action_TechnicalDetails}" FontSize="11" />
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock Text="{DynamicResource Action_TechnicalDetails}" FontSize="11" VerticalAlignment="Center" />
+                                            <TextBlock FontSize="8.5" Margin="4,1,0,0">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock" BasedOn="{StaticResource GlyphIcon}">
+                                                        <Setter Property="Text" Value="&#xE70D;" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding ShowTechnicalDetails}" Value="True">
+                                                                <Setter Property="Text" Value="&#xE70E;" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                        </StackPanel>
                                     </Button>
                                 </Grid>
                                 <WrapPanel Margin="0,6,0,0" VerticalAlignment="Center">
@@ -399,10 +416,17 @@
                                     <TextBlock Text="{Binding RecoveryStatusText}" Style="{StaticResource CaptionText}" VerticalAlignment="Center"
                                                Visibility="{Binding RecoveryStatusText, Converter={StaticResource StringToVis}}" />
                                 </WrapPanel>
-                                <TextBox Margin="0,6,0,0" IsReadOnly="True" Text="{Binding ErrorTechnicalDetails, Mode=OneWay}"
-                                         FontFamily="Consolas" FontSize="11" TextWrapping="Wrap" MaxHeight="90"
-                                         VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Top"
-                                         Visibility="{Binding ShowTechnicalDetails, Converter={StaticResource BoolToVis}}" />
+                                <StackPanel Margin="0,6,0,0" Visibility="{Binding ShowTechnicalDetails, Converter={StaticResource BoolToVis}}">
+                                    <Grid Margin="0,0,0,4">
+                                        <TextBlock Text="{DynamicResource Action_TechnicalDetails}" Style="{StaticResource CaptionText}"
+                                                   FontWeight="SemiBold" VerticalAlignment="Center" />
+                                        <Button Style="{StaticResource SubmenuCloseButton}" HorizontalAlignment="Right"
+                                                Command="{Binding CloseTechnicalDetailsCommand}" />
+                                    </Grid>
+                                    <TextBox IsReadOnly="True" Text="{Binding ErrorTechnicalDetails, Mode=OneWay}"
+                                             FontFamily="Consolas" FontSize="11" TextWrapping="Wrap" MaxHeight="90"
+                                             VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Top" />
+                                </StackPanel>
                             </StackPanel>
                         </StackPanel>
                     </Border>

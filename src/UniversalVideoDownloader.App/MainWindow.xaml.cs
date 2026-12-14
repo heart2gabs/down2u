@@ -10,8 +10,10 @@ using System.Windows.Media;
 using System.Windows.Media.Media3D;
 using System.Windows.Threading;
 using Microsoft.Win32;
+using UniversalVideoDownloader.App.Controls;
 using UniversalVideoDownloader.App.Services;
 using UniversalVideoDownloader.App.ViewModels;
+using UniversalVideoDownloader.App.Views;
 using UniversalVideoDownloader.Core.Enums;
 using UniversalVideoDownloader.Core.Interfaces;
 using UniversalVideoDownloader.Core.Services;
@@ -65,6 +67,14 @@ public partial class MainWindow : Window
     private bool _isExitingForUpdate;
     private bool _isSessionEnding;
     private DropPayloadKind? _cachedDragKind;
+
+    // Lazily created primary tab views (instantiated on first visit and cached inside TabViewsHost)
+    private DownloadsView? _downloadsView;
+    private HistoryView? _historyView;
+    private ConverterView? _converterView;
+    private ToolsView? _toolsView;
+    private AutomationsView? _automationsView;
+    private SettingsView? _settingsView;
 
     [DllImport("user32.dll")]
     private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
@@ -123,6 +133,7 @@ public partial class MainWindow : Window
 
         DataContext = viewModel;
         _viewModel.PropertyChanged += OnMainViewModelPropertyChanged;
+        EnsureTabViewCreated(_viewModel.SelectedTabIndex);
         RestoreWindowPlacement();
 
         Loaded += OnLoaded;
@@ -590,23 +601,101 @@ public partial class MainWindow : Window
         _hwndSource = null;
     }
 
+    private FrameworkElement? EnsureTabViewCreated(int tabIndex)
+    {
+        switch (tabIndex)
+        {
+            case 0:
+                return HomeViewControl;
+            case 1:
+                if (_downloadsView is null)
+                {
+                    _downloadsView = new DownloadsView { DataContext = _viewModel.Downloads };
+                    InstantTabHost.SetTabKey(_downloadsView, 1);
+                    TabViewsHost.Children.Add(_downloadsView);
+                }
+                return _downloadsView;
+            case 2:
+                if (_historyView is null)
+                {
+                    _historyView = new HistoryView { DataContext = _viewModel.History };
+                    InstantTabHost.SetTabKey(_historyView, 2);
+                    TabViewsHost.Children.Add(_historyView);
+                }
+                return _historyView;
+            case 3:
+                if (_converterView is null)
+                {
+                    _converterView = new ConverterView { DataContext = _viewModel.Converter };
+                    InstantTabHost.SetTabKey(_converterView, 3);
+                    TabViewsHost.Children.Add(_converterView);
+                }
+                return _converterView;
+            case 4:
+                if (_toolsView is null)
+                {
+                    _toolsView = new ToolsView { DataContext = _viewModel.Tools };
+                    InstantTabHost.SetTabKey(_toolsView, 4);
+                    TabViewsHost.Children.Add(_toolsView);
+                }
+                return _toolsView;
+            case 5:
+                if (_automationsView is null)
+                {
+                    _automationsView = new AutomationsView { DataContext = _viewModel.Automations };
+                    InstantTabHost.SetTabKey(_automationsView, 5);
+                    TabViewsHost.Children.Add(_automationsView);
+                }
+                return _automationsView;
+            case 6:
+                if (_settingsView is null)
+                {
+                    _settingsView = new SettingsView { DataContext = _viewModel.Settings };
+                    InstantTabHost.SetTabKey(_settingsView, 6);
+                    TabViewsHost.Children.Add(_settingsView);
+                }
+                return _settingsView;
+            default:
+                return HomeViewControl;
+        }
+    }
+
     private void OnMainViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(MainViewModel.SelectedTabIndex))
         {
-            Dispatcher.BeginInvoke(ResetAllTabScrollPositions);
+            EnsureTabViewCreated(_viewModel.SelectedTabIndex);
+            TabViewsHost.SyncChildrenVisibility();
+            ResetAllTabScrollPositions();
         }
     }
 
     private void ResetAllTabScrollPositions()
     {
-        HomeViewControl?.ResetAllScrolls();
-        DownloadsViewControl?.ResetAllScrolls();
-        HistoryViewControl?.ResetAllScrolls();
-        ConverterViewControl?.ResetAllScrolls();
-        ToolsViewControl?.ResetAllScrolls();
-        AutomationsViewControl?.ResetAllScrolls();
-        SettingsViewControl?.ResetAllScrolls();
+        switch (_viewModel.SelectedTabIndex)
+        {
+            case 0:
+                HomeViewControl?.ResetAllScrolls();
+                break;
+            case 1:
+                _downloadsView?.ResetAllScrolls();
+                break;
+            case 2:
+                _historyView?.ResetAllScrolls();
+                break;
+            case 3:
+                _converterView?.ResetAllScrolls();
+                break;
+            case 4:
+                _toolsView?.ResetAllScrolls();
+                break;
+            case 5:
+                _automationsView?.ResetAllScrolls();
+                break;
+            case 6:
+                _settingsView?.ResetAllScrolls();
+                break;
+        }
     }
 
     private void MainWindow_OnClosing(object? sender, CancelEventArgs e)
@@ -725,6 +814,24 @@ public partial class MainWindow : Window
                     e.Handled = true;
                     return;
                 }
+                if (_viewModel.Home.IsDownloadProfileEditorOpen)
+                {
+                    _viewModel.Home.IsDownloadProfileEditorOpen = false;
+                    e.Handled = true;
+                    return;
+                }
+                if (_viewModel.Home.ShowAdvancedAudioParams)
+                {
+                    _viewModel.Home.ShowAdvancedAudioParams = false;
+                    e.Handled = true;
+                    return;
+                }
+                if (_viewModel.Home.IsRefererPanelOpen)
+                {
+                    _viewModel.Home.IsRefererPanelOpen = false;
+                    e.Handled = true;
+                    return;
+                }
                 if (_viewModel.Home.IsBatchPanelOpen)
                 {
                     _viewModel.Home.IsBatchPanelOpen = false;
@@ -737,6 +844,18 @@ public partial class MainWindow : Window
                     e.Handled = true;
                     return;
                 }
+                if (_viewModel.Home.IsQuickToolsDrawerOpen)
+                {
+                    _viewModel.Home.IsQuickToolsDrawerOpen = false;
+                    e.Handled = true;
+                    return;
+                }
+                if (_viewModel.Home.ShowTechnicalDetails)
+                {
+                    _viewModel.Home.ShowTechnicalDetails = false;
+                    e.Handled = true;
+                    return;
+                }
                 if (_viewModel.Home.IsAnalyzing)
                 {
                     _viewModel.Home.CancelAnalysisCommand.Execute(null);
@@ -744,9 +863,30 @@ public partial class MainWindow : Window
                     return;
                 }
             }
+            else if (_viewModel.SelectedTabIndex == 3)
+            {
+                if (_viewModel.Converter.IsProfileEditorOpen)
+                {
+                    _viewModel.Converter.IsProfileEditorOpen = false;
+                    e.Handled = true;
+                    return;
+                }
+                if (_viewModel.Converter.IsTrimPreviewOpen)
+                {
+                    _viewModel.Converter.IsTrimPreviewOpen = false;
+                    e.Handled = true;
+                    return;
+                }
+            }
             else if (_viewModel.SelectedTabIndex == 4 && !_viewModel.Tools.IsCatalogVisible)
             {
                 _viewModel.Tools.BackToCatalogCommand.Execute(null);
+                e.Handled = true;
+                return;
+            }
+            else if (_viewModel.SelectedTabIndex == 5 && _viewModel.Automations.IsCreatePipelineOpen)
+            {
+                _viewModel.Automations.IsCreatePipelineOpen = false;
                 e.Handled = true;
                 return;
             }
@@ -823,14 +963,14 @@ public partial class MainWindow : Window
                 break;
 
             case Key.F:
-                if (_viewModel.SelectedTabIndex == 1)
-                    DownloadsViewControl.FocusSearch();
-                else if (_viewModel.SelectedTabIndex == 2)
-                    HistoryViewControl.FocusSearch();
-                else if (_viewModel.SelectedTabIndex == 4 && _viewModel.Tools.IsCatalogVisible)
-                    ToolsViewControl.FocusSearch();
-                else if (_viewModel.SelectedTabIndex == 5)
-                    AutomationsViewControl.FocusSearch();
+                if (_viewModel.SelectedTabIndex == 1 && EnsureTabViewCreated(1) is DownloadsView dlView)
+                    dlView.FocusSearch();
+                else if (_viewModel.SelectedTabIndex == 2 && EnsureTabViewCreated(2) is HistoryView histView)
+                    histView.FocusSearch();
+                else if (_viewModel.SelectedTabIndex == 4 && _viewModel.Tools.IsCatalogVisible && EnsureTabViewCreated(4) is ToolsView toolsView)
+                    toolsView.FocusSearch();
+                else if (_viewModel.SelectedTabIndex == 5 && EnsureTabViewCreated(5) is AutomationsView autoView)
+                    autoView.FocusSearch();
                 else
                 {
                     _viewModel.SelectedTabIndex = 0;

@@ -69,8 +69,9 @@ public sealed class IntGreaterThanZeroToBoolConverter : IValueConverter
 public sealed class FilePathToImageConverter : IValueConverter
 {
     private const int MaxCacheEntries = 128;
+    private static readonly long ValidationTtlTicks = TimeSpan.FromSeconds(5).Ticks;
     private static readonly object CacheLock = new();
-    private static readonly Dictionary<string, (long LastWriteTicks, BitmapImage Image, LinkedListNode<string> Node)> Cache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly Dictionary<string, (long LastWriteTicks, long ValidatedAtUtcTicks, BitmapImage? Image, LinkedListNode<string> Node)> Cache = new(StringComparer.OrdinalIgnoreCase);
     private static readonly LinkedList<string> LruOrder = new();
 
     public static void ClearCache()
@@ -89,18 +90,35 @@ public sealed class FilePathToImageConverter : IValueConverter
 
         try
         {
+            var nowTicks = DateTime.UtcNow.Ticks;
+
+            lock (CacheLock)
+            {
+                if (Cache.TryGetValue(path, out var entry) &&
+                    (nowTicks - entry.ValidatedAtUtcTicks) < ValidationTtlTicks)
+                {
+                    LruOrder.Remove(entry.Node);
+                    LruOrder.AddFirst(entry.Node);
+                    return entry.Image;
+                }
+            }
+
             if (!File.Exists(path))
+            {
+                StoreCacheEntry(path, 0, nowTicks, null);
                 return null;
+            }
 
             var lastWriteTicks = File.GetLastWriteTimeUtc(path).Ticks;
             lock (CacheLock)
             {
                 if (Cache.TryGetValue(path, out var entry))
                 {
-                    if (entry.LastWriteTicks == lastWriteTicks)
+                    if (entry.Image is not null && entry.LastWriteTicks == lastWriteTicks)
                     {
                         LruOrder.Remove(entry.Node);
-                        LruOrder.AddFirst(entry.Node);
+                        var node = LruOrder.AddFirst(path);
+                        Cache[path] = (lastWriteTicks, nowTicks, entry.Image, node);
                         return entry.Image;
                     }
                     LruOrder.Remove(entry.Node);
@@ -116,26 +134,32 @@ public sealed class FilePathToImageConverter : IValueConverter
             bmp.EndInit();
             bmp.Freeze();
 
-            lock (CacheLock)
-            {
-                if (!Cache.ContainsKey(path))
-                {
-                    if (Cache.Count >= MaxCacheEntries && LruOrder.Last is { } oldest)
-                    {
-                        Cache.Remove(oldest.Value);
-                        LruOrder.RemoveLast();
-                    }
-
-                    var node = LruOrder.AddFirst(path);
-                    Cache[path] = (lastWriteTicks, bmp, node);
-                }
-            }
-
+            StoreCacheEntry(path, lastWriteTicks, nowTicks, bmp);
             return bmp;
         }
         catch
         {
             return null;
+        }
+    }
+
+    private static void StoreCacheEntry(string path, long lastWriteTicks, long validatedAtUtcTicks, BitmapImage? image)
+    {
+        lock (CacheLock)
+        {
+            if (Cache.TryGetValue(path, out var existing))
+            {
+                LruOrder.Remove(existing.Node);
+                Cache.Remove(path);
+            }
+            else if (Cache.Count >= MaxCacheEntries && LruOrder.Last is { } oldest)
+            {
+                Cache.Remove(oldest.Value);
+                LruOrder.RemoveLast();
+            }
+
+            var node = LruOrder.AddFirst(path);
+            Cache[path] = (lastWriteTicks, validatedAtUtcTicks, image, node);
         }
     }
 

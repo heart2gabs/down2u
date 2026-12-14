@@ -6,8 +6,12 @@ if (typeof importScripts === "function") {
   }
 }
 
-const isPromiseApi = typeof globalThis.browser !== "undefined";
-const ext = globalThis.browser ?? globalThis.chrome;
+const rawExt = globalThis.browser ?? globalThis.chrome;
+const runtimeOriginUrl = typeof rawExt?.runtime?.getURL === "function" ? String(rawExt.runtime.getURL("") || "") : "";
+const isFirefox = runtimeOriginUrl.startsWith("moz-extension://") ||
+  (typeof globalThis.browser !== "undefined" && typeof globalThis.chrome === "undefined");
+const isPromiseApi = isFirefox;
+const ext = isFirefox ? (globalThis.browser ?? globalThis.chrome) : (globalThis.chrome ?? globalThis.browser);
 const Detector = globalThis.Down2uStreamDetector || null;
 const I18n = globalThis.Down2uI18n || null;
 
@@ -290,12 +294,29 @@ async function bridgePing() {
   const timer = setTimeout(() => controller.abort(), 2500);
   try {
     const headers = await buildAuthHeaders(false);
-    const res = await fetch(`${BRIDGE_BASE}/api/ping`, {
-      method: "GET",
+    const tokenUsed = headers["X-Down2u-Token"] || null;
+    // Use POST so Chromium/Firefox extensions with host_permissions always send the
+    // browser-enforced Origin header (browsers omit Origin on privileged GET requests).
+    let res = await fetch(`${BRIDGE_BASE}/api/ping`, {
+      method: "POST",
       headers,
       signal: controller.signal
     });
-    if (!res.ok) return { online: false, compatible: false };
+    let postAuthorizedOnLegacyServer = false;
+    if (res && (res.status === 404 || res.status === 405 || res.status === 401)) {
+      // Graceful fallback for older v2.5.1–v3.0.2 desktop servers that only accept GET /api/ping:
+      // a 404 on POST /api/ping proves origin-bound token validation succeeded before route dispatch.
+      postAuthorizedOnLegacyServer = res.status === 404 && Boolean(tokenUsed);
+      const getRes = await fetch(`${BRIDGE_BASE}/api/ping`, {
+        method: "GET",
+        headers,
+        signal: controller.signal
+      });
+      if (getRes && getRes.ok) {
+        res = getRes;
+      }
+    }
+    if (!res || !res.ok) return { online: false, compatible: false };
 
     const { parsed, data } = await readJsonPayloadStrict(res);
     if (
@@ -314,15 +335,20 @@ async function bridgePing() {
     }
 
     const compatible = data.apiVersion >= MIN_SUPPORTED_API_VERSION && data.ready !== false;
-    if (compatible && data.authRequired && !data.paired && cachedBridgeToken) {
-      await setStoredBridgeToken("");
+    const effectivePaired = Boolean(data.paired || postAuthorizedOnLegacyServer);
+    if (compatible && data.authRequired && !effectivePaired && tokenUsed) {
+      const currentToken = await getStoredBridgeToken();
+      if (currentToken === tokenUsed) {
+        await setStoredBridgeToken("");
+      }
     }
     return {
       online: true,
       compatible,
       unsupportedVersion: !compatible,
       minApiVersion: MIN_SUPPORTED_API_VERSION,
-      ...data
+      ...data,
+      paired: effectivePaired
     };
   } catch {
     return { online: false, compatible: false };
@@ -344,7 +370,7 @@ async function bridgePair(pairingCode) {
       headers: CLIENT_HEADERS,
       body: JSON.stringify({
         pairingCode: cleanCode,
-        clientName: isPromiseApi ? "Firefox Companion v3" : "Chromium Companion v3"
+        clientName: isFirefox ? "Firefox Companion v3" : "Chromium Companion v3"
       }),
       signal: controller.signal
     });
@@ -384,6 +410,7 @@ async function bridgePost(endpoint, payload, timeoutMs = 45000) {
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const headers = await buildAuthHeaders(true);
+    const tokenUsed = headers["X-Down2u-Token"] || null;
     const res = await fetch(`${BRIDGE_BASE}${endpoint}`, {
       method: "POST",
       headers,
@@ -392,7 +419,9 @@ async function bridgePost(endpoint, payload, timeoutMs = 45000) {
     });
     const { parsed, data } = await readJsonPayloadStrict(res);
     if (res.status === 401) {
-      await setStoredBridgeToken("");
+      if (tokenUsed && (await getStoredBridgeToken()) === tokenUsed) {
+        await setStoredBridgeToken("");
+      }
       return {
         ok: false,
         offline: false,
@@ -428,14 +457,17 @@ async function bridgeQueue() {
   const timer = setTimeout(() => controller.abort(), 3000);
   try {
     const headers = await buildAuthHeaders(false);
+    const tokenUsed = headers["X-Down2u-Token"] || null;
     const res = await fetch(`${BRIDGE_BASE}/api/queue`, {
-      method: "GET",
+      method: "POST",
       headers,
       signal: controller.signal
     });
     const { parsed, data } = await readJsonPayloadStrict(res);
     if (res.status === 401) {
-      await setStoredBridgeToken("");
+      if (tokenUsed && (await getStoredBridgeToken()) === tokenUsed) {
+        await setStoredBridgeToken("");
+      }
       return { ok: false, offline: false, pairingRequired: true };
     }
     if (!res.ok) {
@@ -1091,7 +1123,7 @@ ext.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
   if (!task) return false;
 
-  if (isPromiseApi) {
+  if (isPromiseApi || typeof sendResponse !== "function") {
     return task;
   }
 

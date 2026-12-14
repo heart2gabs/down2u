@@ -1,5 +1,9 @@
-const isPromiseApi = typeof globalThis.browser !== "undefined";
-const ext = globalThis.browser ?? globalThis.chrome;
+const rawExt = globalThis.browser ?? globalThis.chrome;
+const runtimeOriginUrl = typeof rawExt?.runtime?.getURL === "function" ? String(rawExt.runtime.getURL("") || "") : "";
+const isFirefox = runtimeOriginUrl.startsWith("moz-extension://") ||
+  (typeof globalThis.browser !== "undefined" && typeof globalThis.chrome === "undefined");
+const isPromiseApi = isFirefox;
+const ext = isFirefox ? (globalThis.browser ?? globalThis.chrome) : (globalThis.chrome ?? globalThis.browser);
 const Detector = globalThis.Down2uStreamDetector || null;
 const I18n = globalThis.Down2uI18n || null;
 
@@ -1305,7 +1309,7 @@ function setPairingUi(version = "") {
   const tx = document.createElement("div");
   tx.className = "state-text";
   tx.textContent =
-    "Para proteger sua fila e histórico, pareie esta extensão com o down2u: abra Configurações → Extensão → Parear extensão e cole o código abaixo.";
+    "Para proteger sua fila e histórico, pareie esta extensão com o down2u: abra Configurações → Geral → Parear extensão e cole o código abaixo.";
 
   const input = document.createElement("input");
   input.type = "text";

@@ -1,4 +1,8 @@
-const ext = globalThis.browser ?? globalThis.chrome;
+const rawExt = globalThis.browser ?? globalThis.chrome;
+const runtimeOriginUrl = typeof rawExt?.runtime?.getURL === "function" ? String(rawExt.runtime.getURL("") || "") : "";
+const isFirefox = runtimeOriginUrl.startsWith("moz-extension://") ||
+  (typeof globalThis.browser !== "undefined" && typeof globalThis.chrome === "undefined");
+const ext = isFirefox ? (globalThis.browser ?? globalThis.chrome) : (globalThis.chrome ?? globalThis.browser);
 const Detector = globalThis.Down2uStreamDetector;
 const I18n = globalThis.Down2uI18n;
 

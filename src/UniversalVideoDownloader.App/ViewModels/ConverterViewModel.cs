@@ -563,6 +563,9 @@ public sealed partial class ConverterViewModel : ObservableObject
     }
 
     [RelayCommand]
+    private void CloseProfileEditor() => IsProfileEditorOpen = false;
+
+    [RelayCommand]
     private async Task SaveNewProfileAsync()
     {
         var name = ProfileNameInput?.Trim() ?? string.Empty;
@@ -1284,6 +1287,9 @@ public sealed partial class ConverterViewModel : ObservableObject
         if (!HasItems) return;
         IsTrimPreviewOpen = !IsTrimPreviewOpen;
     }
+
+    [RelayCommand]
+    private void CloseTrimPreview() => IsTrimPreviewOpen = false;
 
     [RelayCommand]
     private void OpenItemPreview(ConverterItemViewModel? item)

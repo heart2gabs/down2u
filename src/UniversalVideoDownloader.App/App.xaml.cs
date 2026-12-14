@@ -250,6 +250,13 @@ public partial class App : Application
             vm.SelectedTabIndex = 0;
             await SnapAsync("qa_1_home_dark.png");
 
+            vm.Home.IsQuickToolsDrawerOpen = true;
+            vm.Home.IsBatchPanelOpen = true;
+            await Task.Delay(200);
+            await SnapAsync("qa_1b_home_submenus_dark.png");
+            vm.Home.IsQuickToolsDrawerOpen = false;
+            vm.Home.IsBatchPanelOpen = false;
+
             vm.SelectedTabIndex = 1;
             await Task.Delay(250);
             await SnapAsync("qa_2_downloads_dark.png");
@@ -261,6 +268,11 @@ public partial class App : Application
             vm.SelectedTabIndex = 3;
             await Task.Delay(250);
             await SnapAsync("qa_3_converter_dark.png");
+
+            vm.Converter.IsProfileEditorOpen = true;
+            await Task.Delay(200);
+            await SnapAsync("qa_3b_converter_profiles_dark.png");
+            vm.Converter.IsProfileEditorOpen = false;
 
             vm.SelectedTabIndex = 4;
             await Task.Delay(250);
@@ -276,6 +288,10 @@ public partial class App : Application
             vm.Automations.SelectedSectionIndex = 0;
             await Task.Delay(250);
             await SnapAsync("qa_4c_automations_pipelines_dark.png");
+            vm.Automations.IsCreatePipelineOpen = true;
+            await Task.Delay(200);
+            await SnapAsync("qa_4g_automations_create_dark.png");
+            vm.Automations.IsCreatePipelineOpen = false;
             vm.Automations.SelectedSectionIndex = 1;
             await Task.Delay(250);
             await SnapAsync("qa_4d_automations_watch_dark.png");

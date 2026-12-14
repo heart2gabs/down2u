@@ -2,7 +2,11 @@
   if (window.__down2uCompanionLoaded) return;
   window.__down2uCompanionLoaded = true;
 
-  const ext = globalThis.browser ?? globalThis.chrome;
+  const rawExt = globalThis.browser ?? globalThis.chrome;
+  const runtimeOriginUrl = typeof rawExt?.runtime?.getURL === "function" ? String(rawExt.runtime.getURL("") || "") : "";
+  const isFirefox = runtimeOriginUrl.startsWith("moz-extension://") ||
+    (typeof globalThis.browser !== "undefined" && typeof globalThis.chrome === "undefined");
+  const ext = isFirefox ? (globalThis.browser ?? globalThis.chrome) : (globalThis.chrome ?? globalThis.browser);
   const HOST_ID = "down2u-companion-host";
 
   const DEFAULT_SHORTCUTS = {
@@ -107,7 +111,7 @@
   let clipIn = null;
   let clipOut = null;
   let historyState = { url: null, downloaded: false, formattedDate: null };
-  let analysisState = { url: null, loading: false, offline: false, error: null, data: null };
+  let analysisState = { url: null, loading: false, offline: false, pairingRequired: false, error: null, data: null };
   let toastTimer = null;
   let fabToastTimer = null;
 
@@ -573,7 +577,7 @@
 
   async function analyzeCurrentPage() {
     const targetUrl = location.href;
-    analysisState = { url: targetUrl, loading: true, offline: false, error: null, data: null };
+    analysisState = { url: targetUrl, loading: true, offline: false, pairingRequired: false, error: null, data: null };
     renderPopover();
 
     let resp = null;
@@ -585,11 +589,20 @@
     if (location.href !== targetUrl) return;
 
     if (!resp || resp.offline) {
-      analysisState = { url: targetUrl, loading: false, offline: true, error: null, data: null };
+      analysisState = { url: targetUrl, loading: false, offline: true, pairingRequired: false, error: null, data: null };
+    } else if (resp.pairingRequired) {
+      analysisState = {
+        url: targetUrl,
+        loading: false,
+        offline: false,
+        pairingRequired: true,
+        error: "Extensão ainda não pareada com o down2u. Clique no ícone do down2u na barra do navegador e cole o código gerado em Configurações → Geral → Parear extensão.",
+        data: null
+      };
     } else if (!resp.ok) {
-      analysisState = { url: targetUrl, loading: false, offline: false, error: resp.error || "Falha ao analisar este vídeo.", data: null };
+      analysisState = { url: targetUrl, loading: false, offline: false, pairingRequired: false, error: resp.error || "Falha ao analisar este vídeo.", data: null };
     } else {
-      analysisState = { url: targetUrl, loading: false, offline: false, error: null, data: resp.data };
+      analysisState = { url: targetUrl, loading: false, offline: false, pairingRequired: false, error: null, data: resp.data };
       if (resp.data?.alreadyDownloaded) {
         historyState = {
           url: targetUrl,
@@ -637,7 +650,21 @@
       if (showFloatingFeedback || !panelOpen) {
         showFabToast("down2u offline — abra o app", "err");
       }
-      analysisState = { url: location.href, loading: false, offline: true, error: null, data: null };
+      analysisState = { url: location.href, loading: false, offline: true, pairingRequired: false, error: null, data: null };
+      if (panelOpen) renderPopover();
+    } else if (resp && resp.pairingRequired) {
+      const pairShortMsg = "Pareie a extensão pelo ícone do down2u na barra do navegador.";
+      if (showFloatingFeedback || !panelOpen) {
+        showFabToast(pairShortMsg, "err");
+      }
+      analysisState = {
+        url: location.href,
+        loading: false,
+        offline: false,
+        pairingRequired: true,
+        error: "Extensão ainda não pareada com o down2u. Clique no ícone do down2u na barra do navegador e cole o código gerado em Configurações → Geral → Parear extensão.",
+        data: null
+      };
       if (panelOpen) renderPopover();
     } else {
       const errMsg = (resp && resp.error) || "Erro ao iniciar download.";
@@ -1124,7 +1151,7 @@
       clipIn = null;
       clipOut = null;
       historyState = { url: null, downloaded: false, formattedDate: null };
-      analysisState = { url: null, loading: false, offline: false, error: null, data: null };
+      analysisState = { url: null, loading: false, offline: false, pairingRequired: false, error: null, data: null };
       if (popoverEl) popoverEl.classList.remove("open");
       updateDownloadedBadgeUi();
       evaluateVisibility();
@@ -1309,7 +1336,7 @@
     if (!msg || typeof msg !== "object") return false;
     if (msg.type === "DOWN2U_SCAN_PAGE_MEDIA") {
       const result = scanPageMedia();
-      if (typeof globalThis.browser !== "undefined") {
+      if (isFirefox || typeof sendResponse !== "function") {
         return Promise.resolve(result);
       }
       sendResponse(result);

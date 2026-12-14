@@ -11,12 +11,13 @@ namespace UniversalVideoDownloader.App.Views;
 public partial class HistoryView : UserControl
 {
     private HistoryViewModel? _boundVm;
+    private ScrollViewer? _listScrollViewer;
 
     public HistoryView()
     {
         InitializeComponent();
         DataContextChanged += OnDataContextChanged;
-        IsVisibleChanged += (_, _) => ResetAllScrolls();
+        IsVisibleChanged += (_, e) => { if (e.NewValue is true) ResetAllScrolls(); };
     }
 
     private void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
@@ -37,7 +38,8 @@ public partial class HistoryView : UserControl
 
     public void ResetAllScrolls()
     {
-        ScrollResetHelper.ResetAllScrollViewers(this);
+        _listScrollViewer ??= ScrollResetHelper.FindDescendantScrollViewer(HistoryListBox);
+        ScrollResetHelper.ResetScrollViewer(_listScrollViewer);
     }
 
     public void FocusSearch()

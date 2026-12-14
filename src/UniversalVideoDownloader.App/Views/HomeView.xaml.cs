@@ -20,7 +20,7 @@ public partial class HomeView : UserControl
         PreviewKeyDown += HomeView_OnPreviewKeyDown;
         SizeChanged += HomeView_OnSizeChanged;
         DataContextChanged += OnDataContextChanged;
-        IsVisibleChanged += (_, _) => ResetAllScrolls();
+        IsVisibleChanged += (_, e) => { if (e.NewValue is true) ResetAllScrolls(); };
         Loaded += (_, _) => UpdateResponsiveHeroSubActionLayout(ActualWidth);
         Unloaded += (_, _) =>
         {
@@ -49,7 +49,6 @@ public partial class HomeView : UserControl
     {
         ScrollResetHelper.ResetScrollViewer(MainScrollViewer);
         ScrollResetHelper.ResetScrollViewer(PlatformsDialogScrollViewer);
-        ScrollResetHelper.ResetAllScrollViewers(this);
     }
 
     private void HomeView_OnSizeChanged(object sender, SizeChangedEventArgs e)

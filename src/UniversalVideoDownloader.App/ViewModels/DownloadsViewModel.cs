@@ -280,6 +280,7 @@ public sealed partial class DownloadItemViewModel : ObservableObject, IDraggable
     }
     [RelayCommand] private Task RemoveAsync() => _manager.RemoveAsync(Id);
     [RelayCommand] private void ToggleTechnicalDetails() => ShowTechnicalDetails = !ShowTechnicalDetails;
+    [RelayCommand] private void CloseTechnicalDetails() => ShowTechnicalDetails = false;
 }
 
 public sealed partial class DownloadsViewModel : ObservableObject

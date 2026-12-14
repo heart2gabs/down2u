@@ -23,7 +23,7 @@ public partial class ConverterView : UserControl
         _positionTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
         _positionTimer.Tick += PositionTimer_OnTick;
         DataContextChanged += OnDataContextChanged;
-        IsVisibleChanged += (_, _) => ResetAllScrolls();
+        IsVisibleChanged += (_, e) => { if (e.NewValue is true) ResetAllScrolls(); };
         Unloaded += (_, _) => ReleaseMediaElement();
     }
 
@@ -54,7 +54,6 @@ public partial class ConverterView : UserControl
     public void ResetAllScrolls()
     {
         ScrollResetHelper.ResetScrollViewer(MainScrollViewer);
-        ScrollResetHelper.ResetAllScrollViewers(this);
     }
 
     private void OnPreviewSourceChanged(object? sender, string? filePath)

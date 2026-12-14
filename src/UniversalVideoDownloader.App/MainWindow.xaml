@@ -2,6 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:views="clr-namespace:UniversalVideoDownloader.App.Views"
+        xmlns:controls="clr-namespace:UniversalVideoDownloader.App.Controls"
         Title="{DynamicResource App_Title}"
         Icon="Assets/app.ico"
         Width="1160" Height="750"
@@ -350,22 +351,13 @@
                 </Border>
 
                 <!-- Views (start directly below the invisible 34px drag-caption clearance so everything feels unified) -->
-                <Grid Margin="0,24,0,0">
-                    <views:HomeView x:Name="HomeViewControl" DataContext="{Binding Home}"
-                                    Visibility="{Binding DataContext.IsHomeSelected, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVis}}" />
-                    <views:DownloadsView x:Name="DownloadsViewControl" DataContext="{Binding Downloads}"
-                                         Visibility="{Binding DataContext.IsDownloadsSelected, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVis}}" />
-                    <views:HistoryView x:Name="HistoryViewControl" DataContext="{Binding History}"
-                                       Visibility="{Binding DataContext.IsHistorySelected, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVis}}" />
-                    <views:ConverterView x:Name="ConverterViewControl" DataContext="{Binding Converter}"
-                                         Visibility="{Binding DataContext.IsConverterSelected, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVis}}" />
-                    <views:ToolsView x:Name="ToolsViewControl" DataContext="{Binding Tools}"
-                                     Visibility="{Binding DataContext.IsToolsSelected, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVis}}" />
-                    <views:AutomationsView x:Name="AutomationsViewControl" DataContext="{Binding Automations}"
-                                           Visibility="{Binding DataContext.IsAutomationsSelected, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVis}}" />
-                    <views:SettingsView x:Name="SettingsViewControl" DataContext="{Binding Settings}"
-                                        Visibility="{Binding DataContext.IsSettingsSelected, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVis}}" />
-                </Grid>
+                <!-- Primary tabs are lazily instantiated on first visit and kept layout-cached inside InstantTabHost -->
+                <controls:InstantTabHost x:Name="TabViewsHost" Margin="0,24,0,0"
+                                         ActiveTabKey="{Binding SelectedTabIndex}">
+                    <views:HomeView x:Name="HomeViewControl"
+                                    controls:InstantTabHost.TabKey="0"
+                                    DataContext="{Binding Home}" />
+                </controls:InstantTabHost>
             </Grid>
         </Border>
 
@@ -420,10 +412,11 @@
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <Image Grid.Column="0" Source="pack://application:,,,/Assets/logo-mark.png" Width="36" Height="36"
                                RenderOptions.BitmapScalingMode="HighQuality" VerticalAlignment="Center" />
-                        <StackPanel Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center">
+                        <StackPanel Grid.Column="1" Margin="12,0,8,0" VerticalAlignment="Center">
                             <TextBlock Text="{Binding AppUpdateTitleText}" FontSize="16" FontWeight="SemiBold"
                                        Foreground="{DynamicResource TextPrimaryBrush}" />
                             <Border HorizontalAlignment="Left" Margin="0,4,0,0" Padding="8,2" CornerRadius="5"
@@ -432,6 +425,9 @@
                                            Foreground="{DynamicResource AccentBrush}" />
                             </Border>
                         </StackPanel>
+                        <Button Grid.Column="2" Style="{StaticResource SubmenuCloseIconButton}" VerticalAlignment="Top"
+                                Command="{Binding DismissAppUpdateCommand}"
+                                IsEnabled="{Binding IsApplyingAppUpdate, Converter={StaticResource InverseBool}}" />
                     </Grid>
 
                     <TextBlock Text="{DynamicResource Update_PromptQuestion}" Style="{StaticResource SecondaryText}"
@@ -523,6 +519,7 @@
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <StackPanel Grid.Column="0" Margin="0,0,12,0">
                             <TextBlock Text="{DynamicResource Inspector_Title}" FontSize="15.5" FontWeight="SemiBold"
@@ -530,12 +527,14 @@
                             <TextBlock Text="{Binding MediaInspectorTitle}" Style="{StaticResource SecondaryText}"
                                        TextTrimming="CharacterEllipsis" ToolTip="{Binding MediaInspectorPath}" Margin="0,2,0,0" />
                         </StackPanel>
-                        <Border Grid.Column="1" VerticalAlignment="Top" Padding="8,2.5" CornerRadius="5"
+                        <Border Grid.Column="1" VerticalAlignment="Top" Padding="8,2.5" CornerRadius="5" Margin="0,2,8,0"
                                 Background="{DynamicResource WarningBgBrush}"
                                 BorderBrush="{DynamicResource WarningBrush}" BorderThickness="1"
                                 Visibility="{Binding MediaInspectorIsHdr, Converter={StaticResource BoolToVis}}">
                             <TextBlock Text="HDR" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource WarningBrush}" />
                         </Border>
+                        <Button Grid.Column="2" Style="{StaticResource SubmenuCloseIconButton}" VerticalAlignment="Top"
+                                Command="{Binding CloseMediaInspectorCommand}" />
                     </Grid>
 
                     <ProgressBar IsIndeterminate="{Binding IsMediaInspectorLoading}" Height="3" Margin="0,0,0,12"

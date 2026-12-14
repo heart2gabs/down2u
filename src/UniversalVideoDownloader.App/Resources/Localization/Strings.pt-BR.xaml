@@ -1164,6 +1164,7 @@
     <sys:String x:Key="Home_SaveBookmarkTooltip">Salvar link nos Favoritos</sys:String>
     <sys:String x:Key="Home_QuickAutomationLabel">Automação rápida</sys:String>
     <sys:String x:Key="Home_QuickAutomationRun">Executar fluxo</sys:String>
+    <sys:String x:Key="Home_QuickToolsToggleTooltip">Mostrar ou ocultar atalhos rápidos e automações</sys:String>
     <sys:String x:Key="Downloads_AutomationsQueue">Automações na fila</sys:String>
 
     <sys:String x:Key="Settings_BackupIncludeSettings">Configurações gerais e preferências</sys:String>

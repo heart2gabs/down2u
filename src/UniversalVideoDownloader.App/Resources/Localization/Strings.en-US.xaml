@@ -1151,6 +1151,7 @@
     <sys:String x:Key="Home_SaveBookmarkTooltip">Save link to Bookmarks</sys:String>
     <sys:String x:Key="Home_QuickAutomationLabel">Quick automation</sys:String>
     <sys:String x:Key="Home_QuickAutomationRun">Run pipeline</sys:String>
+    <sys:String x:Key="Home_QuickToolsToggleTooltip">Show or hide quick shortcuts and automations</sys:String>
     <sys:String x:Key="Downloads_AutomationsQueue">Automations in queue</sys:String>
 
     <sys:String x:Key="Settings_BackupIncludeSettings">General settings &amp; preferences</sys:String>

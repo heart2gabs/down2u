@@ -108,6 +108,7 @@ public sealed class ThemeManager
         IsDarkActive = isDark;
         var dictUri = new Uri(isDark ? "Themes/DarkTheme.xaml" : "Themes/LightTheme.xaml", UriKind.Relative);
         var newDict = new ResourceDictionary { Source = dictUri };
+        FreezeDictionaryResources(newDict);
 
         var merged = Application.Current.Resources.MergedDictionaries;
         if (_currentThemeDict is not null)
@@ -184,6 +185,15 @@ public sealed class ThemeManager
         res["AccentSubtleBrush"] = CreateFrozenBrush(subtle);
         res["AccentSubtleBorderBrush"] = CreateFrozenBrush(subtleBorder);
         res["OnAccentBrush"] = CreateFrozenBrush(onAccent);
+    }
+
+    private static void FreezeDictionaryResources(ResourceDictionary dict)
+    {
+        foreach (var value in dict.Values)
+        {
+            if (value is Freezable { CanFreeze: true, IsFrozen: false } freezable)
+                freezable.Freeze();
+        }
     }
 
     private static SolidColorBrush CreateFrozenBrush(Color c)

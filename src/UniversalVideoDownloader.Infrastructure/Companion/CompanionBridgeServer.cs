@@ -349,8 +349,9 @@ public sealed class CompanionBridgeServer : IDisposable
                 return;
             }
 
-            // Require an allowed extension Origin on OPTIONS, POST, and /api/queue
+            // Require an allowed extension Origin on OPTIONS, POST, and protected endpoints
             var isGet = req.HttpMethod.Equals("GET", StringComparison.OrdinalIgnoreCase);
+            var isPost = req.HttpMethod.Equals("POST", StringComparison.OrdinalIgnoreCase);
             if (!isGet && !hasOrigin)
             {
                 await WriteJsonAsync(resp, 403, new { error = "Extension origin required." }).ConfigureAwait(false);
@@ -375,8 +376,22 @@ public sealed class CompanionBridgeServer : IDisposable
             var path = (req.Url?.AbsolutePath ?? "/").TrimEnd('/').ToLowerInvariant();
             var presentedToken = ExtractPresentedToken(req);
 
-            if (isGet && path == "/api/ping")
+            if ((isGet || isPost) && path == "/api/ping")
             {
+                // POST /api/ping allows Chromium/Firefox extensions with host_permissions to guarantee
+                // a browser-enforced Origin header (browsers omit Origin on privileged GET requests).
+                if (isPost)
+                {
+                    var pingClientHeader = req.Headers["X-Down2u-Client"];
+                    if (!string.Equals(pingClientHeader, "extension", StringComparison.OrdinalIgnoreCase))
+                    {
+                        await WriteJsonAsync(resp, 403, new { error = "Missing companion client header." }).ConfigureAwait(false);
+                        return;
+                    }
+
+                    await DrainOptionalBodyAsync(req, ct).ConfigureAwait(false);
+                }
+
                 var isPaired = hasOrigin && TryValidateSession(origin!, presentedToken, out _);
                 await WriteJsonAsync(resp, 200, new
                 {
@@ -439,8 +454,11 @@ public sealed class CompanionBridgeServer : IDisposable
                 return;
             }
 
-            if (isGet && path == "/api/queue")
+            if ((isGet || isPost) && path == "/api/queue")
             {
+                if (isPost)
+                    await DrainOptionalBodyAsync(req, ct).ConfigureAwait(false);
+
                 var snapshot = _downloadManager.GetSnapshot();
                 var activeCount = snapshot.Count(j => j.Status is DownloadStatus.Queued
                     or DownloadStatus.Analyzing
@@ -1288,6 +1306,25 @@ public sealed class CompanionBridgeServer : IDisposable
             RefererUrl = requestContext?.Referer,
             RequestContext = requestContext
         };
+    }
+
+    private static async Task DrainOptionalBodyAsync(HttpListenerRequest req, CancellationToken ct)
+    {
+        if (!req.HasEntityBody)
+            return;
+
+        if (req.ContentLength64 > MaxBodyBytes)
+            throw new InvalidOperationException("Request payload too large.");
+
+        var buffer = new byte[1024];
+        int total = 0;
+        int read;
+        while ((read = await req.InputStream.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
+        {
+            total += read;
+            if (total > MaxBodyBytes)
+                throw new InvalidOperationException("Request payload too large.");
+        }
     }
 
     private static async Task<T?> ReadBodyJsonAsync<T>(HttpListenerRequest req, CancellationToken ct)

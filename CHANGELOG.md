@@ -4,6 +4,20 @@ All notable changes to **down2u** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.3] - 2026-12-13
+
+### Fixed — Companion Pairing on Modern Chromium/Firefox, Instant Tab Switching & Submenu Ergonomics
+- **Companion Extension Pairing & Connection (`CompanionBridgeServer`, Companion v3.0.1 for Chromium & Firefox)**:
+  - Fixed immediate unpairing after successful pairing in Chromium browsers (Chrome/Edge/Brave/Opera): extensions declaring `host_permissions` omit the `Origin` header on privileged `GET` requests, causing `GET /api/ping` to report `paired: false` (and `GET /api/queue` to fail with `403`) and wiping the stored session token.
+  - Added strict origin-bound `POST /api/ping` and `POST /api/queue` support in `CompanionBridgeServer` (preserving backward-compatible `GET` endpoints and full `Origin` + `X-Down2u-Client` + token validation) and switched `bridgePing()` / `bridgeQueue()` in both Chromium and Firefox companions (v3.0.1) to `POST` with legacy v3.0.0–v3.0.2 fallback and race-safe token cleanup.
+  - Fixed Firefox vs. Chromium runtime detection (`isFirefox` / `isPromiseApi`) for modern Chromium versions (Chrome 144+/158+, Edge 159+) that expose `globalThis.browser` alongside `globalThis.chrome`, restoring `Chromium Companion v3` identification, `extraHeaders` in `webRequest`, Chromium-compatible `downloads.download`, and callback-safe `runtime.onMessage` handling.
+  - Updated pairing instructions to `Configurações → Geral → Parear extensão` and added friendly localized `pairingRequired` guidance in the floating video popover (`content.js`).
+- **Instant Zero-Relayout Tab Switching & Non-Blocking Refreshes (`InstantTabHost`, `MainWindow`, `MainViewModel`, `HistoryViewModel`, `AutomationsViewModel`, `SettingsViewModel`)**:
+  - Introduced `InstantTabHost` for zero-relayout primary and sub-tab switches across `MainWindow`, `SettingsView`, `AutomationsView`, and `ToolsView`, with lazy instantiation of non-Home views on first visit.
+  - Replaced redundant full-tab refreshes with dirty/stale-aware refreshes and moved WASAPI audio device enumeration off the UI thread.
+- **Collapsible Quick Access & Explicit Submenu Close Controls (`HomeView`, `DownloadsView`, `ConverterView`, `AutomationsView`, `MainWindow`, `ControlStyles.xaml`)**:
+  - Made the Home Quick Access drawer collapsed by default (with 3-language tooltip parity) and added consistent explicit close buttons (`SubmenuCloseButton` / `SubmenuCloseIconButton`) across every submenu and modal.
+
 ## [3.0.2] - 2026-12-13
 
 ### Changed — Screenshot Copy Auto-Save & Save As Folder Selection

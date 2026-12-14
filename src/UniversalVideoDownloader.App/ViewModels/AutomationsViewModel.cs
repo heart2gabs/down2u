@@ -170,6 +170,8 @@ public sealed partial class AutomationsViewModel : ObservableObject
     private readonly ShellService _shell;
     private readonly SemaphoreSlim _refreshGate = new(1, 1);
     private int _refreshPending;
+    private bool _hasLoadedOnce;
+    private bool _isDirty = true;
 
     public BookmarksViewModel Bookmarks { get; }
 
@@ -300,6 +302,15 @@ public sealed partial class AutomationsViewModel : ObservableObject
             SelectedSectionIndex = Math.Clamp(idx, 0, 3);
     }
 
+    public void MarkDirty() => _isDirty = true;
+
+    public Task RefreshIfNeededAsync()
+    {
+        if (_hasLoadedOnce && !_isDirty)
+            return Task.CompletedTask;
+        return RefreshAllAsync();
+    }
+
     public async Task RefreshAllAsync()
     {
         Interlocked.Exchange(ref _refreshPending, 1);
@@ -317,6 +328,8 @@ public sealed partial class AutomationsViewModel : ObservableObject
                     await RefreshWatchFoldersAsync().ConfigureAwait(false);
                     await RefreshSchedulesAsync().ConfigureAwait(false);
                     await Bookmarks.RefreshAsync().ConfigureAwait(false);
+                    _hasLoadedOnce = true;
+                    _isDirty = false;
                 }
             }
             catch
@@ -439,6 +452,9 @@ public sealed partial class AutomationsViewModel : ObservableObject
 
     [RelayCommand]
     private void ToggleCreatePipeline() => IsCreatePipelineOpen = !IsCreatePipelineOpen;
+
+    [RelayCommand]
+    private void CloseCreatePipeline() => IsCreatePipelineOpen = false;
 
     [RelayCommand]
     private void PickNewPipelineOutputDir()

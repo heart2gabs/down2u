@@ -14,7 +14,7 @@ public partial class AutomationsView : UserControl
     {
         InitializeComponent();
         DataContextChanged += OnDataContextChanged;
-        IsVisibleChanged += (_, _) => ResetAllScrolls();
+        IsVisibleChanged += (_, e) => { if (e.NewValue is true) ResetAllScrolls(); };
     }
 
     private void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
@@ -39,7 +39,6 @@ public partial class AutomationsView : UserControl
         ScrollResetHelper.ResetScrollViewer(WatchFoldersScrollViewer);
         ScrollResetHelper.ResetScrollViewer(SchedulesScrollViewer);
         ScrollResetHelper.ResetScrollViewer(BookmarksScrollViewer);
-        ScrollResetHelper.ResetAllScrollViewers(this);
     }
 
     public void FocusSearch()

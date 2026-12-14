@@ -187,6 +187,19 @@
                                         <TextBlock Text="{DynamicResource Rss_PodcastsToggle}" FontSize="12" FontWeight="Medium"
                                                    Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
                                                    VerticalAlignment="Center" />
+                                        <TextBlock FontSize="9" Margin="5,1,0,0"
+                                                   Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock" BasedOn="{StaticResource GlyphIcon}">
+                                                    <Setter Property="Text" Value="&#xE70D;" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsPodcastsPanelOpen}" Value="True">
+                                                            <Setter Property="Text" Value="&#xE70E;" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
                                     </StackPanel>
                                 </Button>
 
@@ -213,6 +226,19 @@
                                         <TextBlock Text="{DynamicResource Home_BatchToggle}" FontSize="12" FontWeight="Medium"
                                                    Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
                                                    VerticalAlignment="Center" />
+                                        <TextBlock FontSize="9" Margin="5,1,0,0"
+                                                   Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock" BasedOn="{StaticResource GlyphIcon}">
+                                                    <Setter Property="Text" Value="&#xE70D;" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsBatchPanelOpen}" Value="True">
+                                                            <Setter Property="Text" Value="&#xE70E;" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
                                     </StackPanel>
                                 </Button>
                             </StackPanel>
@@ -296,11 +322,15 @@
                                            Foreground="{DynamicResource AccentBrush}" Margin="0,0,8,0" />
                                 <TextBlock Text="{DynamicResource Rss_PodcastsToggle}" Style="{StaticResource SectionHeadingText}" VerticalAlignment="Center" />
                             </StackPanel>
-                            <Button Style="{StaticResource SecondaryButton}" HorizontalAlignment="Right" Padding="10,4" MinHeight="28" FontSize="11.5"
-                                    Command="{Binding CheckAllPodcastsCommand}"
-                                    Visibility="{Binding HasSubscribedPodcasts, Converter={StaticResource BoolToVis}}"
-                                    IsEnabled="{Binding IsCheckingPodcasts, Converter={StaticResource InverseBool}}"
-                                    Content="{DynamicResource Rss_CheckAll}" />
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                <Button Style="{StaticResource SecondaryButton}" Padding="10,4" MinHeight="28" FontSize="11.5" Margin="0,0,8,0"
+                                        Command="{Binding CheckAllPodcastsCommand}"
+                                        Visibility="{Binding HasSubscribedPodcasts, Converter={StaticResource BoolToVis}}"
+                                        IsEnabled="{Binding IsCheckingPodcasts, Converter={StaticResource InverseBool}}"
+                                        Content="{DynamicResource Rss_CheckAll}" />
+                                <Button Style="{StaticResource SubmenuCloseButton}"
+                                        Command="{Binding ClosePodcastsPanelCommand}" />
+                            </StackPanel>
                         </Grid>
 
                         <TextBlock Text="{DynamicResource Rss_EmptyList}" Style="{StaticResource SecondaryText}" TextWrapping="Wrap"
@@ -360,8 +390,12 @@
                     <StackPanel>
                         <Grid Margin="0,0,0,10">
                             <TextBlock Text="{DynamicResource Home_BatchToggle}" Style="{StaticResource SectionHeadingText}" VerticalAlignment="Center" />
-                            <TextBlock Text="{Binding BatchDetectedSummary}" Style="{StaticResource SecondaryText}"
-                                       HorizontalAlignment="Right" VerticalAlignment="Center" />
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding BatchDetectedSummary}" Style="{StaticResource SecondaryText}"
+                                           VerticalAlignment="Center" Margin="0,0,10,0" />
+                                <Button Style="{StaticResource SubmenuCloseButton}"
+                                        Command="{Binding CloseBatchPanelCommand}" />
+                            </StackPanel>
                         </Grid>
 
                         <TextBox x:Name="BatchUrlsTextBox"
@@ -467,7 +501,21 @@
                             <Button Grid.Column="2" Style="{StaticResource GhostButton}" Margin="8,0,0,0"
                                     Command="{Binding ToggleTechnicalDetailsCommand}"
                                     Visibility="{Binding ErrorTechnicalDetails, Converter={StaticResource StringToVis}}">
-                                <TextBlock Text="{DynamicResource Action_TechnicalDetails}" FontSize="11.5" />
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock Text="{DynamicResource Action_TechnicalDetails}" FontSize="11.5" VerticalAlignment="Center" />
+                                    <TextBlock FontSize="9" Margin="5,1,0,0">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock" BasedOn="{StaticResource GlyphIcon}">
+                                                <Setter Property="Text" Value="&#xE70D;" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding ShowTechnicalDetails}" Value="True">
+                                                        <Setter Property="Text" Value="&#xE70E;" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </StackPanel>
                             </Button>
                         </Grid>
                         <WrapPanel Margin="26,10,0,0" VerticalAlignment="Center">
@@ -485,10 +533,17 @@
                                        VerticalAlignment="Center"
                                        Visibility="{Binding RecoveryStatusText, Converter={StaticResource StringToVis}}" />
                         </WrapPanel>
-                        <TextBox Margin="0,10,0,0" IsReadOnly="True" Text="{Binding ErrorTechnicalDetails, Mode=OneWay}"
-                                 TextWrapping="Wrap" FontFamily="Consolas" FontSize="11.5" MaxHeight="120"
-                                 VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Top"
-                                 Visibility="{Binding ShowTechnicalDetails, Converter={StaticResource BoolToVis}}" />
+                        <StackPanel Margin="0,10,0,0" Visibility="{Binding ShowTechnicalDetails, Converter={StaticResource BoolToVis}}">
+                            <Grid Margin="0,0,0,5">
+                                <TextBlock Text="{DynamicResource Action_TechnicalDetails}" Style="{StaticResource CaptionText}"
+                                           FontWeight="SemiBold" VerticalAlignment="Center" />
+                                <Button Style="{StaticResource SubmenuCloseButton}" HorizontalAlignment="Right"
+                                        Command="{Binding CloseTechnicalDetailsCommand}" />
+                            </Grid>
+                            <TextBox IsReadOnly="True" Text="{Binding ErrorTechnicalDetails, Mode=OneWay}"
+                                     TextWrapping="Wrap" FontFamily="Consolas" FontSize="11.5" MaxHeight="120"
+                                     VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Top" />
+                        </StackPanel>
                     </StackPanel>
                 </Border>
 
@@ -507,18 +562,24 @@
                             </StackPanel>
                             <Button Style="{StaticResource GhostButton}" HorizontalAlignment="Right" Padding="8,3" MinHeight="26"
                                     Command="{Binding ToggleRefererPanelCommand}">
-                                <TextBlock FontSize="11.5">
-                                    <TextBlock.Style>
-                                        <Style TargetType="TextBlock">
-                                            <Setter Property="Text" Value="{DynamicResource Hls_RefererExpand}" />
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding IsRefererPanelOpen}" Value="True">
-                                                    <Setter Property="Text" Value="{DynamicResource Action_Close}" />
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </TextBlock.Style>
-                                </TextBlock>
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock Text="&#xE711;" Style="{StaticResource GlyphIcon}" FontSize="9.5" Margin="0,0,5,0"
+                                               Visibility="{Binding IsRefererPanelOpen, Converter={StaticResource BoolToVis}}" />
+                                    <TextBlock FontSize="11.5" VerticalAlignment="Center">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Text" Value="{DynamicResource Hls_RefererExpand}" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsRefererPanelOpen}" Value="True">
+                                                        <Setter Property="Text" Value="{DynamicResource Action_Close}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                    <TextBlock Text="&#xE70D;" Style="{StaticResource GlyphIcon}" FontSize="9" Margin="5,1,0,0"
+                                               Visibility="{Binding IsRefererPanelOpen, Converter={StaticResource InverseBoolToVis}}" />
+                                </StackPanel>
                             </Button>
                         </Grid>
 
@@ -979,35 +1040,68 @@
                                           DisplayMemberPath="Name"
                                           Visibility="{Binding HasSavedDownloadProfiles, Converter={StaticResource BoolToVis}}"
                                           ToolTip="{DynamicResource Profile_SelectTooltip}" />
-                                <Button Style="{StaticResource GhostButton}" Padding="9,4" MinHeight="28" Margin="0,0,0,4"
+                                <Button Padding="9,4" MinHeight="28" Margin="0,0,0,4"
                                         Command="{Binding ToggleDownloadProfileEditorCommand}"
                                         ToolTip="{DynamicResource Profile_ManageTooltip}">
-                                    <StackPanel Orientation="Horizontal">
-                                        <TextBlock Text="&#xE74E;" Style="{StaticResource GlyphIcon}" FontSize="11.5" Margin="0,0,6,0" />
-                                        <TextBlock Text="{DynamicResource Profile_Button}" FontSize="11.5" VerticalAlignment="Center" />
+                                    <Button.Style>
+                                        <Style TargetType="Button" BasedOn="{StaticResource GhostButton}">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsDownloadProfileEditorOpen}" Value="True">
+                                                    <Setter Property="Background" Value="{DynamicResource AccentSubtleBrush}" />
+                                                    <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Button.Style>
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock Text="&#xE74E;" Style="{StaticResource GlyphIcon}" FontSize="11.5" Margin="0,0,6,0"
+                                                   Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                                        <TextBlock Text="{DynamicResource Profile_Button}" FontSize="11.5" VerticalAlignment="Center"
+                                                   Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                                        <TextBlock FontSize="9" Margin="5,1,0,0"
+                                                   Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock" BasedOn="{StaticResource GlyphIcon}">
+                                                    <Setter Property="Text" Value="&#xE70D;" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsDownloadProfileEditorOpen}" Value="True">
+                                                            <Setter Property="Text" Value="&#xE70E;" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
                                     </StackPanel>
                                 </Button>
                             </WrapPanel>
-                            <Border Padding="10,8" Margin="0,4,0,0" CornerRadius="7"
+                            <Border Padding="12,10" Margin="0,6,0,0" CornerRadius="7"
                                     Background="{DynamicResource InputFillBrush}"
                                     BorderBrush="{DynamicResource HairlineBorderBrush}" BorderThickness="1"
                                     Visibility="{Binding IsDownloadProfileEditorOpen, Converter={StaticResource BoolToVis}}">
-                                <WrapPanel VerticalAlignment="Center">
-                                    <TextBox Width="200" MinHeight="30" Padding="9,4" Margin="0,0,8,4"
-                                             Text="{Binding DownloadProfileNameInput, UpdateSourceTrigger=PropertyChanged}"
-                                             Tag="{DynamicResource Profile_NamePlaceholder}" />
-                                    <Button Style="{StaticResource PrimaryButton}" Padding="11,4" MinHeight="30" Margin="0,0,6,4"
-                                            Command="{Binding SaveNewDownloadProfileCommand}"
-                                            Content="{DynamicResource Profile_SaveNew}" />
-                                    <Button Style="{StaticResource SecondaryButton}" Padding="10,4" MinHeight="30" Margin="0,0,6,4"
-                                            Visibility="{Binding HasSelectedDownloadProfile, Converter={StaticResource BoolToVis}}"
-                                            Command="{Binding UpdateSelectedDownloadProfileCommand}"
-                                            Content="{DynamicResource Profile_UpdateSelected}" />
-                                    <Button Style="{StaticResource DangerGhostButton}" Padding="9,4" MinHeight="30" Margin="0,0,0,4"
-                                            Visibility="{Binding HasSelectedDownloadProfile, Converter={StaticResource BoolToVis}}"
-                                            Command="{Binding DeleteSelectedDownloadProfileCommand}"
-                                            Content="{DynamicResource Action_Delete}" />
-                                </WrapPanel>
+                                <StackPanel>
+                                    <Grid Margin="0,0,0,8">
+                                        <TextBlock Text="{DynamicResource Profile_Button}" Style="{StaticResource CaptionText}"
+                                                   FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                                        <Button Style="{StaticResource SubmenuCloseButton}" HorizontalAlignment="Right"
+                                                Command="{Binding CloseDownloadProfileEditorCommand}" />
+                                    </Grid>
+                                    <WrapPanel VerticalAlignment="Center">
+                                        <TextBox Width="200" MinHeight="30" Padding="9,4" Margin="0,0,8,4"
+                                                 Text="{Binding DownloadProfileNameInput, UpdateSourceTrigger=PropertyChanged}"
+                                                 Tag="{DynamicResource Profile_NamePlaceholder}" />
+                                        <Button Style="{StaticResource PrimaryButton}" Padding="11,4" MinHeight="30" Margin="0,0,6,4"
+                                                Command="{Binding SaveNewDownloadProfileCommand}"
+                                                Content="{DynamicResource Profile_SaveNew}" />
+                                        <Button Style="{StaticResource SecondaryButton}" Padding="10,4" MinHeight="30" Margin="0,0,6,4"
+                                                Visibility="{Binding HasSelectedDownloadProfile, Converter={StaticResource BoolToVis}}"
+                                                Command="{Binding UpdateSelectedDownloadProfileCommand}"
+                                                Content="{DynamicResource Profile_UpdateSelected}" />
+                                        <Button Style="{StaticResource DangerGhostButton}" Padding="9,4" MinHeight="30" Margin="0,0,0,4"
+                                                Visibility="{Binding HasSelectedDownloadProfile, Converter={StaticResource BoolToVis}}"
+                                                Command="{Binding DeleteSelectedDownloadProfileCommand}"
+                                                Content="{DynamicResource Action_Delete}" />
+                                    </WrapPanel>
+                                </StackPanel>
                             </Border>
                         </StackPanel>
 
@@ -1062,6 +1156,19 @@
                                         <TextBlock Text="{Binding ClipRangeBadgeText}" FontSize="10.5" FontWeight="SemiBold"
                                                    Foreground="{DynamicResource AccentBrush}" />
                                     </Border>
+                                    <TextBlock FontSize="9" Margin="6,1,0,0"
+                                               Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock" BasedOn="{StaticResource GlyphIcon}">
+                                                <Setter Property="Text" Value="&#xE70D;" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsClipPanelOpen}" Value="True">
+                                                        <Setter Property="Text" Value="&#xE70E;" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
                                 </StackPanel>
                             </Button>
                         </WrapPanel>
@@ -1072,6 +1179,16 @@
                                 BorderBrush="{DynamicResource HairlineBorderBrush}" BorderThickness="1"
                                 Visibility="{Binding IsClipPanelOpen, Converter={StaticResource BoolToVis}}">
                             <StackPanel>
+                                <Grid Margin="0,0,0,8">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock Text="&#xE8C6;" Style="{StaticResource GlyphIcon}" FontSize="11.5"
+                                                   Foreground="{DynamicResource AccentBrush}" Margin="0,0,6,0" />
+                                        <TextBlock Text="{DynamicResource Preview_ClipToggle}" Style="{StaticResource CaptionText}"
+                                                   FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                    <Button Style="{StaticResource SubmenuCloseButton}" HorizontalAlignment="Right"
+                                            Command="{Binding CloseClipPanelCommand}" />
+                                </Grid>
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="126" />
@@ -1220,11 +1337,36 @@
                                         </ComboBox>
                                     </StackPanel>
 
-                                    <Button Style="{StaticResource GhostButton}" Padding="9,5" MinHeight="32" Margin="0,0,0,8" VerticalAlignment="Bottom"
+                                    <Button Padding="9,5" MinHeight="32" Margin="0,0,0,8" VerticalAlignment="Bottom"
                                             Command="{Binding ToggleAdvancedAudioParamsCommand}">
-                                        <StackPanel Orientation="Horizontal">
-                                            <TextBlock Text="&#xE713;" Style="{StaticResource GlyphIcon}" FontSize="11.5" Margin="0,0,6,0" />
-                                            <TextBlock Text="{DynamicResource Audio_AdvancedParams}" FontSize="12" VerticalAlignment="Center" />
+                                        <Button.Style>
+                                            <Style TargetType="Button" BasedOn="{StaticResource GhostButton}">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding ShowAdvancedAudioParams}" Value="True">
+                                                        <Setter Property="Background" Value="{DynamicResource AccentSubtleBrush}" />
+                                                        <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Button.Style>
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock Text="&#xE713;" Style="{StaticResource GlyphIcon}" FontSize="11.5" Margin="0,0,6,0"
+                                                       Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                                            <TextBlock Text="{DynamicResource Audio_AdvancedParams}" FontSize="12" VerticalAlignment="Center"
+                                                       Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                                            <TextBlock FontSize="9" Margin="5,1,0,0"
+                                                       Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock" BasedOn="{StaticResource GlyphIcon}">
+                                                        <Setter Property="Text" Value="&#xE70D;" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding ShowAdvancedAudioParams}" Value="True">
+                                                                <Setter Property="Text" Value="&#xE70E;" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
                                         </StackPanel>
                                     </Button>
                                 </WrapPanel>
@@ -1235,6 +1377,16 @@
                                         BorderBrush="{DynamicResource HairlineBorderBrush}" BorderThickness="1"
                                         Visibility="{Binding ShowAdvancedAudioParams, Converter={StaticResource BoolToVis}}">
                                     <StackPanel>
+                                        <Grid Margin="0,0,0,8">
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <TextBlock Text="&#xE713;" Style="{StaticResource GlyphIcon}" FontSize="11.5"
+                                                           Foreground="{DynamicResource AccentBrush}" Margin="0,0,6,0" />
+                                                <TextBlock Text="{DynamicResource Audio_AdvancedParams}" Style="{StaticResource CaptionText}"
+                                                           FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                                            </StackPanel>
+                                            <Button Style="{StaticResource SubmenuCloseButton}" HorizontalAlignment="Right"
+                                                    Command="{Binding CloseAdvancedAudioParamsCommand}" />
+                                        </Grid>
                                         <WrapPanel VerticalAlignment="Bottom">
                                             <StackPanel Width="156" Margin="0,0,12,8"
                                                         Visibility="{Binding ShowAudioVbrPicker, Converter={StaticResource BoolToVis}}">
@@ -1488,81 +1640,119 @@
                     </StackPanel>
                 </Border>
 
-                <!-- Discreet Quick Access Bar (v2.1: Convert / Compress / Resize) -->
-                <Border Style="{StaticResource SurfacePanel}" Padding="14,11" Margin="0,20,0,0"
-                        Visibility="{Binding HasAnalysisResult, Converter={StaticResource InverseBoolToVis}}">
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,16,0">
-                            <TextBlock Text="&#xE945;" Style="{StaticResource GlyphIcon}" FontSize="13"
-                                       Foreground="{DynamicResource AccentBrush}" Margin="0,0,8,0" />
-                            <TextBlock Text="{DynamicResource Home_QuickAccess}" FontSize="12.5" FontWeight="SemiBold"
-                                       Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                <!-- Discreet Collapsible Quick Access & Quick Automation Drawer (collapsed by default to keep Home uncluttered) -->
+                <StackPanel Margin="0,12,0,0"
+                            Visibility="{Binding ShowQuickToolsToggle, Converter={StaticResource BoolToVis}}">
+                    <!-- Ultra-subtle low-profile toggle pill (expands in-place into the drawer below) -->
+                    <Button HorizontalAlignment="Left" Padding="9,4" MinHeight="26"
+                            Visibility="{Binding IsQuickToolsDrawerOpen, Converter={StaticResource InverseBoolToVis}}"
+                            Command="{Binding ToggleQuickToolsDrawerCommand}"
+                            ToolTip="{DynamicResource Home_QuickToolsToggleTooltip}"
+                            AutomationProperties.Name="{DynamicResource Home_QuickAccess}">
+                        <Button.Style>
+                            <Style TargetType="Button" BasedOn="{StaticResource GhostButton}">
+                                <Setter Property="Opacity" Value="0.78" />
+                                <Setter Property="Foreground" Value="{DynamicResource TextTertiaryBrush}" />
+                                <Style.Triggers>
+                                    <Trigger Property="IsMouseOver" Value="True">
+                                        <Setter Property="Opacity" Value="1" />
+                                        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+                                    </Trigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Button.Style>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="&#xE945;" Style="{StaticResource GlyphIcon}" FontSize="11"
+                                       Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                       Margin="0,0,6,0" />
+                            <TextBlock Text="{DynamicResource Home_QuickAccess}" FontSize="11.5" FontWeight="Medium"
+                                       Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                       VerticalAlignment="Center" />
+                            <TextBlock Text="&#xE70D;" Style="{StaticResource GlyphIcon}" FontSize="9" Margin="6,1,0,0"
+                                       Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
                         </StackPanel>
-                        <WrapPanel Grid.Column="1" VerticalAlignment="Center">
-                            <Button Style="{StaticResource SecondaryButton}" Padding="11,5" MinHeight="28" Margin="0,0,8,0" FontSize="12"
-                                    Command="{Binding OpenQuickToolCommand}" CommandParameter="Convert">
-                                <StackPanel Orientation="Horizontal">
-                                    <TextBlock Text="&#xE8AB;" Style="{StaticResource GlyphIcon}" FontSize="11.5" Margin="0,0,6,0" />
-                                    <TextBlock Text="{DynamicResource QuickAccess_Convert}" VerticalAlignment="Center" />
-                                </StackPanel>
-                            </Button>
-                            <Button Style="{StaticResource SecondaryButton}" Padding="11,5" MinHeight="28" Margin="0,0,8,0" FontSize="12"
-                                    Command="{Binding OpenQuickToolCommand}" CommandParameter="Compress">
-                                <StackPanel Orientation="Horizontal">
-                                    <TextBlock Text="&#xE73F;" Style="{StaticResource GlyphIcon}" FontSize="11.5" Margin="0,0,6,0" />
-                                    <TextBlock Text="{DynamicResource QuickAccess_Compress}" VerticalAlignment="Center" />
-                                </StackPanel>
-                            </Button>
-                            <Button Style="{StaticResource SecondaryButton}" Padding="11,5" MinHeight="28" Margin="0,0,8,0" FontSize="12"
-                                    Command="{Binding OpenQuickToolCommand}" CommandParameter="Resize">
-                                <StackPanel Orientation="Horizontal">
-                                    <TextBlock Text="&#xE740;" Style="{StaticResource GlyphIcon}" FontSize="11.5" Margin="0,0,6,0" />
-                                    <TextBlock Text="{DynamicResource QuickAccess_Resize}" VerticalAlignment="Center" />
-                                </StackPanel>
-                            </Button>
-                            <Button Style="{StaticResource SecondaryButton}" Padding="11,5" MinHeight="28" FontSize="12"
-                                    Command="{Binding OpenQuickToolCommand}" CommandParameter="Subtitles">
-                                <StackPanel Orientation="Horizontal">
-                                    <TextBlock Text="&#xED1E;" Style="{StaticResource GlyphIcon}" FontSize="11.5" Margin="0,0,6,0" />
-                                    <TextBlock Text="{DynamicResource QuickAccess_Subtitles}" VerticalAlignment="Center" />
-                                </StackPanel>
-                            </Button>
-                        </WrapPanel>
-                    </Grid>
-                </Border>
+                    </Button>
 
-                <!-- 1-Click Saved Automation Pipelines Strip (v3.0) -->
-                <Border Style="{StaticResource SurfacePanel}" Padding="14,10" Margin="0,10,0,0"
-                        Visibility="{Binding HasQuickUrlPipelines, Converter={StaticResource BoolToVis}}">
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
-                            <TextBlock Text="&#xE950;" Style="{StaticResource GlyphIcon}" FontSize="13"
-                                       Foreground="{DynamicResource AccentBrush}" Margin="0,0,7,0" />
-                            <TextBlock Text="{DynamicResource Home_QuickAutomationLabel}" FontSize="12.5" FontWeight="SemiBold"
-                                       Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                    <!-- Expanded Compact Unified Drawer (Quick Tools + Quick Automation + Close Button) -->
+                    <Border Style="{StaticResource SurfacePanel}" Padding="14,11" Margin="0,2,0,0"
+                            Visibility="{Binding IsQuickToolsDrawerOpen, Converter={StaticResource BoolToVis}}">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,9">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock Text="&#xE945;" Style="{StaticResource GlyphIcon}" FontSize="12.5"
+                                               Foreground="{DynamicResource AccentBrush}" Margin="0,0,7,0" />
+                                    <TextBlock Text="{DynamicResource Home_QuickAccess}" FontSize="12.5" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                                </StackPanel>
+                                <Button Style="{StaticResource SubmenuCloseButton}" HorizontalAlignment="Right"
+                                        Command="{Binding CloseQuickToolsDrawerCommand}" />
+                            </Grid>
+
+                            <!-- Quick Tools Row -->
+                            <WrapPanel VerticalAlignment="Center"
+                                       Visibility="{Binding HasAnalysisResult, Converter={StaticResource InverseBoolToVis}}">
+                                <Button Style="{StaticResource SecondaryButton}" Padding="11,5" MinHeight="28" Margin="0,0,8,4" FontSize="12"
+                                        Command="{Binding OpenQuickToolCommand}" CommandParameter="Convert">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="&#xE8AB;" Style="{StaticResource GlyphIcon}" FontSize="11.5" Margin="0,0,6,0" />
+                                        <TextBlock Text="{DynamicResource QuickAccess_Convert}" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Style="{StaticResource SecondaryButton}" Padding="11,5" MinHeight="28" Margin="0,0,8,4" FontSize="12"
+                                        Command="{Binding OpenQuickToolCommand}" CommandParameter="Compress">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="&#xE73F;" Style="{StaticResource GlyphIcon}" FontSize="11.5" Margin="0,0,6,0" />
+                                        <TextBlock Text="{DynamicResource QuickAccess_Compress}" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Style="{StaticResource SecondaryButton}" Padding="11,5" MinHeight="28" Margin="0,0,8,4" FontSize="12"
+                                        Command="{Binding OpenQuickToolCommand}" CommandParameter="Resize">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="&#xE740;" Style="{StaticResource GlyphIcon}" FontSize="11.5" Margin="0,0,6,0" />
+                                        <TextBlock Text="{DynamicResource QuickAccess_Resize}" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Style="{StaticResource SecondaryButton}" Padding="11,5" MinHeight="28" Margin="0,0,0,4" FontSize="12"
+                                        Command="{Binding OpenQuickToolCommand}" CommandParameter="Subtitles">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="&#xED1E;" Style="{StaticResource GlyphIcon}" FontSize="11.5" Margin="0,0,6,0" />
+                                        <TextBlock Text="{DynamicResource QuickAccess_Subtitles}" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                            </WrapPanel>
+
+                            <!-- Divider between Quick Tools & Quick Automation -->
+                            <Border Height="1" Background="{DynamicResource HairlineBorderBrush}" Margin="0,8,0,10"
+                                    Visibility="{Binding ShowQuickToolsDivider, Converter={StaticResource BoolToVis}}" />
+
+                            <!-- 1-Click Saved Automation Pipelines Row -->
+                            <Grid Visibility="{Binding HasQuickUrlPipelines, Converter={StaticResource BoolToVis}}">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
+                                    <TextBlock Text="&#xE950;" Style="{StaticResource GlyphIcon}" FontSize="12.5"
+                                               Foreground="{DynamicResource AccentBrush}" Margin="0,0,7,0" />
+                                    <TextBlock Text="{DynamicResource Home_QuickAutomationLabel}" FontSize="12" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                                </StackPanel>
+                                <ComboBox Grid.Column="1" MinHeight="30" Margin="0,0,8,0"
+                                          ItemsSource="{Binding QuickUrlPipelines}"
+                                          SelectedItem="{Binding SelectedQuickPipeline}"
+                                          DisplayMemberPath="Name" />
+                                <Button Grid.Column="2" Style="{StaticResource SecondaryButton}" Padding="11,5" MinHeight="30" FontSize="12"
+                                        Command="{Binding RunQuickAutomationCommand}"
+                                        IsEnabled="{Binding CanRunQuickAutomation}"
+                                        Content="{DynamicResource Home_QuickAutomationRun}" />
+                            </Grid>
                         </StackPanel>
-                        <ComboBox Grid.Column="1" MinHeight="30" Margin="0,0,8,0"
-                                  ItemsSource="{Binding QuickUrlPipelines}"
-                                  SelectedItem="{Binding SelectedQuickPipeline}"
-                                  DisplayMemberPath="Name" />
-                        <Button Grid.Column="2" Style="{StaticResource SecondaryButton}" Padding="11,5" MinHeight="30" FontSize="12"
-                                Command="{Binding RunQuickAutomationCommand}"
-                                IsEnabled="{Binding CanRunQuickAutomation}"
-                                Content="{DynamicResource Home_QuickAutomationRun}" />
-                    </Grid>
-                </Border>
+                    </Border>
+                </StackPanel>
 
                 <!-- Recent Downloads Section (Sleek Reference Layout) -->
-                <StackPanel Margin="0,34,0,0" Visibility="{Binding HasAnalysisResult, Converter={StaticResource InverseBoolToVis}}">
+                <StackPanel Margin="0,24,0,0" Visibility="{Binding HasAnalysisResult, Converter={StaticResource InverseBoolToVis}}">
                     <Grid Margin="0,0,0,14">
                         <TextBlock Text="{DynamicResource Home_RecentDownloads}" FontSize="15.5" FontWeight="SemiBold" VerticalAlignment="Center" />
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
@@ -1737,10 +1927,18 @@
                         <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
 
-                    <StackPanel Grid.Row="0" Margin="0,0,0,12">
-                        <TextBlock Text="{DynamicResource Home_PlatformsDialogTitle}" FontSize="16" FontWeight="SemiBold" />
-                        <TextBlock Text="{DynamicResource Home_PlatformsDialogSubtitle}" Style="{StaticResource SecondaryText}" Margin="0,3,0,0" TextWrapping="Wrap" />
-                    </StackPanel>
+                    <Grid Grid.Row="0" Margin="0,0,0,12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Margin="0,0,12,0">
+                            <TextBlock Text="{DynamicResource Home_PlatformsDialogTitle}" FontSize="16" FontWeight="SemiBold" />
+                            <TextBlock Text="{DynamicResource Home_PlatformsDialogSubtitle}" Style="{StaticResource SecondaryText}" Margin="0,3,0,0" TextWrapping="Wrap" />
+                        </StackPanel>
+                        <Button Grid.Column="1" Style="{StaticResource SubmenuCloseIconButton}" VerticalAlignment="Top"
+                                Command="{Binding ClosePlatformsDialogCommand}" />
+                    </Grid>
 
                     <ScrollViewer x:Name="PlatformsDialogScrollViewer" Grid.Row="1" VerticalScrollBarVisibility="Auto">
                         <ItemsControl ItemsSource="{Binding PriorityPlatforms}">

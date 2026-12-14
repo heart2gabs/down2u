@@ -211,7 +211,10 @@ public sealed partial class HomeViewModel : ObservableObject
 
     public ObservableCollection<AutomationPipelineCardViewModel> QuickUrlPipelines { get; } = [];
     [ObservableProperty] private AutomationPipelineCardViewModel? _selectedQuickPipeline;
+    [ObservableProperty] private bool _isQuickToolsDrawerOpen;
     public bool HasQuickUrlPipelines => QuickUrlPipelines.Count > 0;
+    public bool ShowQuickToolsToggle => !HasAnalysisResult || HasQuickUrlPipelines;
+    public bool ShowQuickToolsDivider => !HasAnalysisResult && HasQuickUrlPipelines;
     public bool CanRunQuickAutomation => !IsEnqueuing && SelectedQuickPipeline is not null && !string.IsNullOrWhiteSpace(UrlInput);
     public bool CanSaveBookmark => !string.IsNullOrWhiteSpace(UrlInput) || AnalysisResult is not null;
 
@@ -870,6 +873,8 @@ public sealed partial class HomeViewModel : ObservableObject
                     QuickUrlPipelines.Add(c);
                 SelectedQuickPipeline = QuickUrlPipelines.FirstOrDefault(c => c.Id == prevId) ?? QuickUrlPipelines.FirstOrDefault();
                 OnPropertyChanged(nameof(HasQuickUrlPipelines));
+                OnPropertyChanged(nameof(ShowQuickToolsToggle));
+                OnPropertyChanged(nameof(ShowQuickToolsDivider));
                 OnPropertyChanged(nameof(CanRunQuickAutomation));
             }
             if (disp is null || disp.CheckAccess()) Apply();
@@ -902,6 +907,7 @@ public sealed partial class HomeViewModel : ObservableObject
         try
         {
             await _automationEngine.StartRunAsync(target.Id, check.NormalizedUri.AbsoluteUri);
+            IsQuickToolsDrawerOpen = false;
             TransientNoticeRequested?.Invoke(this, (loc.Format("Automation_RunStarted", target.Name), false));
             NavigateToDownloadsRequested?.Invoke(this, EventArgs.Empty);
         }
@@ -980,6 +986,9 @@ public sealed partial class HomeViewModel : ObservableObject
 
     [RelayCommand]
     private void ToggleRefererPanel() => IsRefererPanelOpen = !IsRefererPanelOpen;
+
+    [RelayCommand]
+    private void CloseRefererPanel() => IsRefererPanelOpen = false;
 
     public async Task RefreshProfilesAsync()
     {
@@ -1264,6 +1273,8 @@ public sealed partial class HomeViewModel : ObservableObject
         OnPropertyChanged(nameof(CanSaveBookmark));
         OnPropertyChanged(nameof(DownloadButtonText));
         OnPropertyChanged(nameof(IsCurrentUrlAnalyzed));
+        OnPropertyChanged(nameof(ShowQuickToolsToggle));
+        OnPropertyChanged(nameof(ShowQuickToolsDivider));
     }
 
     partial void OnIsCollectionResultChanged(bool value)
@@ -1315,7 +1326,16 @@ public sealed partial class HomeViewModel : ObservableObject
     partial void OnPreferWatermarkFreeChanged(bool value) => RecalculateAssessment();
 
     [RelayCommand]
+    private void CloseDownloadProfileEditor() => IsDownloadProfileEditorOpen = false;
+
+    [RelayCommand]
     private void ToggleAdvancedAudioParams() => ShowAdvancedAudioParams = !ShowAdvancedAudioParams;
+
+    [RelayCommand]
+    private void CloseAdvancedAudioParams() => ShowAdvancedAudioParams = false;
+
+    [RelayCommand]
+    private void ClosePodcastsPanel() => IsPodcastsPanelOpen = false;
 
     [RelayCommand]
     private async Task TogglePodcastsPanelAsync()
@@ -1706,8 +1726,16 @@ public sealed partial class HomeViewModel : ObservableObject
     }
 
     [RelayCommand]
+    private void ToggleQuickToolsDrawer() => IsQuickToolsDrawerOpen = !IsQuickToolsDrawerOpen;
+
+    [RelayCommand]
+    private void CloseQuickToolsDrawer() => IsQuickToolsDrawerOpen = false;
+
+    [RelayCommand]
     private void OpenQuickTool(string operationName)
     {
+        IsQuickToolsDrawerOpen = false;
+
         if (string.Equals(operationName, "Subtitles", StringComparison.OrdinalIgnoreCase))
         {
             OpenToolRequested?.Invoke(this, "ai_subtitles");
@@ -1807,6 +1835,9 @@ public sealed partial class HomeViewModel : ObservableObject
     private void ToggleBatchPanel() => IsBatchPanelOpen = !IsBatchPanelOpen;
 
     [RelayCommand]
+    private void CloseBatchPanel() => IsBatchPanelOpen = false;
+
+    [RelayCommand]
     private void TogglePlatformsDialog()
     {
         var now = DateTime.UtcNow;
@@ -1828,6 +1859,9 @@ public sealed partial class HomeViewModel : ObservableObject
 
     [RelayCommand]
     private void ToggleTechnicalDetails() => ShowTechnicalDetails = !ShowTechnicalDetails;
+
+    [RelayCommand]
+    private void CloseTechnicalDetails() => ShowTechnicalDetails = false;
 
     [RelayCommand]
     private void BrowseOutputDirectory()
@@ -2507,6 +2541,9 @@ public sealed partial class HomeViewModel : ObservableObject
 
     [RelayCommand]
     private void ToggleClipPanel() => IsClipPanelOpen = !IsClipPanelOpen;
+
+    [RelayCommand]
+    private void CloseClipPanel() => IsClipPanelOpen = false;
 
     [RelayCommand]
     private void SelectChapter(ChapterChipViewModel? chapter)

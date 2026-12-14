@@ -14,7 +14,7 @@ public partial class SettingsView : UserControl
     {
         InitializeComponent();
         DataContextChanged += OnDataContextChanged;
-        IsVisibleChanged += (_, _) => ResetAllScrolls();
+        IsVisibleChanged += (_, e) => { if (e.NewValue is true) ResetAllScrolls(); };
     }
 
     private void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
@@ -40,7 +40,6 @@ public partial class SettingsView : UserControl
         ScrollResetHelper.ResetScrollViewer(ComponentsScrollViewer);
         ScrollResetHelper.ResetScrollViewer(AdvancedScrollViewer);
         ScrollResetHelper.ResetScrollViewer(CaptureScrollViewer);
-        ScrollResetHelper.ResetAllScrollViewers(this);
     }
 
     private void NumericInput_OnLostFocus(object sender, RoutedEventArgs e)

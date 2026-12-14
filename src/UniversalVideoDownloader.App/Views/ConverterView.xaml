@@ -78,13 +78,40 @@
                               Visibility="{Binding HasSavedProfiles, Converter={StaticResource BoolToVis}}"
                               ToolTip="{DynamicResource Profile_SelectTooltip}"
                               IsEnabled="{Binding IsConverting, Converter={StaticResource InverseBool}}" />
-                    <Button Style="{StaticResource SecondaryButton}" Padding="10,5" MinHeight="32"
+                    <Button Padding="10,5" MinHeight="32"
                             Command="{Binding ToggleProfileEditorCommand}"
                             IsEnabled="{Binding IsConverting, Converter={StaticResource InverseBool}}"
                             ToolTip="{DynamicResource Profile_ManageTooltip}">
-                        <StackPanel Orientation="Horizontal">
-                            <TextBlock Text="&#xE74E;" Style="{StaticResource GlyphIcon}" FontSize="12" Margin="0,0,6,0" />
-                            <TextBlock Text="{DynamicResource Profile_Button}" FontSize="12" VerticalAlignment="Center" />
+                        <Button.Style>
+                            <Style TargetType="Button" BasedOn="{StaticResource SecondaryButton}">
+                                <Setter Property="FontSize" Value="12" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsProfileEditorOpen}" Value="True">
+                                        <Setter Property="Background" Value="{DynamicResource AccentSubtleBrush}" />
+                                        <Setter Property="BorderBrush" Value="{DynamicResource AccentSubtleBorderBrush}" />
+                                        <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Button.Style>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="&#xE74E;" Style="{StaticResource GlyphIcon}" FontSize="12" Margin="0,0,6,0"
+                                       Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                            <TextBlock Text="{DynamicResource Profile_Button}" FontSize="12" VerticalAlignment="Center"
+                                       Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                            <TextBlock FontSize="9" Margin="5,1,0,0"
+                                       Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock" BasedOn="{StaticResource GlyphIcon}">
+                                        <Setter Property="Text" Value="&#xE70D;" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsProfileEditorOpen}" Value="True">
+                                                <Setter Property="Text" Value="&#xE70E;" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
                         </StackPanel>
                     </Button>
                 </WrapPanel>
@@ -93,22 +120,33 @@
             <!-- Collapsible Inline Custom Profile Editor (v2.3) -->
             <Border Style="{StaticResource SurfacePanel}" Padding="14,12" Margin="0,0,0,14"
                     Visibility="{Binding IsProfileEditorOpen, Converter={StaticResource BoolToVis}}">
-                <WrapPanel VerticalAlignment="Center">
-                    <TextBox Width="220" MinHeight="32" Padding="10,4" Margin="0,0,8,4"
-                             Text="{Binding ProfileNameInput, UpdateSourceTrigger=PropertyChanged}"
-                             Tag="{DynamicResource Profile_NamePlaceholder}" />
-                    <Button Style="{StaticResource PrimaryButton}" Padding="12,5" MinHeight="32" Margin="0,0,6,4"
-                            Command="{Binding SaveNewProfileCommand}"
-                            Content="{DynamicResource Profile_SaveNew}" />
-                    <Button Style="{StaticResource SecondaryButton}" Padding="10,5" MinHeight="32" Margin="0,0,6,4"
-                            Visibility="{Binding HasSelectedProfile, Converter={StaticResource BoolToVis}}"
-                            Command="{Binding UpdateSelectedProfileCommand}"
-                            Content="{DynamicResource Profile_UpdateSelected}" />
-                    <Button Style="{StaticResource DangerGhostButton}" Padding="10,5" MinHeight="32" Margin="0,0,0,4"
-                            Visibility="{Binding HasSelectedProfile, Converter={StaticResource BoolToVis}}"
-                            Command="{Binding DeleteSelectedProfileCommand}"
-                            Content="{DynamicResource Action_Delete}" />
-                </WrapPanel>
+                <StackPanel>
+                    <Grid Margin="0,0,0,8">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="&#xE74E;" Style="{StaticResource GlyphIcon}" FontSize="12"
+                                       Foreground="{DynamicResource AccentBrush}" Margin="0,0,7,0" />
+                            <TextBlock Text="{DynamicResource Profile_Button}" Style="{StaticResource SectionHeadingText}" FontSize="12.5" VerticalAlignment="Center" />
+                        </StackPanel>
+                        <Button Style="{StaticResource SubmenuCloseButton}" HorizontalAlignment="Right"
+                                Command="{Binding CloseProfileEditorCommand}" />
+                    </Grid>
+                    <WrapPanel VerticalAlignment="Center">
+                        <TextBox Width="220" MinHeight="32" Padding="10,4" Margin="0,0,8,4"
+                                 Text="{Binding ProfileNameInput, UpdateSourceTrigger=PropertyChanged}"
+                                 Tag="{DynamicResource Profile_NamePlaceholder}" />
+                        <Button Style="{StaticResource PrimaryButton}" Padding="12,5" MinHeight="32" Margin="0,0,6,4"
+                                Command="{Binding SaveNewProfileCommand}"
+                                Content="{DynamicResource Profile_SaveNew}" />
+                        <Button Style="{StaticResource SecondaryButton}" Padding="10,5" MinHeight="32" Margin="0,0,6,4"
+                                Visibility="{Binding HasSelectedProfile, Converter={StaticResource BoolToVis}}"
+                                Command="{Binding UpdateSelectedProfileCommand}"
+                                Content="{DynamicResource Profile_UpdateSelected}" />
+                        <Button Style="{StaticResource DangerGhostButton}" Padding="10,5" MinHeight="32" Margin="0,0,0,4"
+                                Visibility="{Binding HasSelectedProfile, Converter={StaticResource BoolToVis}}"
+                                Command="{Binding DeleteSelectedProfileCommand}"
+                                Content="{DynamicResource Action_Delete}" />
+                    </WrapPanel>
+                </StackPanel>
             </Border>
 
             <!-- Sleek Local Drop Zone Card -->
@@ -363,6 +401,19 @@
                                     <TextBlock Text="{Binding TrimRangeBadgeText}" FontSize="10.5" FontWeight="SemiBold"
                                                Foreground="{DynamicResource AccentBrush}" />
                                 </Border>
+                                <TextBlock FontSize="9" Margin="6,1,0,0"
+                                           Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock" BasedOn="{StaticResource GlyphIcon}">
+                                            <Setter Property="Text" Value="&#xE70D;" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsTrimPreviewOpen}" Value="True">
+                                                    <Setter Property="Text" Value="&#xE70E;" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
                             </StackPanel>
                         </Button>
                     </WrapPanel>
@@ -588,8 +639,8 @@
                             <TextBlock Text="{Binding SelectedItem.FileName}" Style="{StaticResource CaptionText}" VerticalAlignment="Center"
                                        MaxWidth="360" TextTrimming="CharacterEllipsis" />
                         </StackPanel>
-                        <Button Style="{StaticResource GhostButton}" HorizontalAlignment="Right" Padding="8,3" MinHeight="24"
-                                Command="{Binding ToggleTrimPreviewCommand}" Content="{DynamicResource Action_Close}" />
+                        <Button Style="{StaticResource SubmenuCloseButton}" HorizontalAlignment="Right"
+                                Command="{Binding CloseTrimPreviewCommand}" />
                     </Grid>
 
                     <!-- Native WPF MediaElement (100% offline, zero WebView; stays active for audio-only playback) -->
