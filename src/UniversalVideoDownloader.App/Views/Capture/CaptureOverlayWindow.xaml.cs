@@ -241,10 +241,10 @@ public partial class CaptureOverlayWindow : Window
             {
                 var wa = SystemParameters.WorkArea;
                 WindowState = WindowState.Normal;
-                Width = Math.Min(wa.Width * 0.92, Math.Max(860, _desktopBuffer.Width + 120));
-                Height = Math.Min(wa.Height * 0.92, Math.Max(580, _desktopBuffer.Height + 210));
-                Left = wa.Left + (wa.Width - Width) / 2;
-                Top = wa.Top + (wa.Height - Height) / 2;
+                Width = Math.Round(Math.Min(wa.Width * 0.92, Math.Max(860, _desktopBuffer.Width + 120)));
+                Height = Math.Round(Math.Min(wa.Height * 0.92, Math.Max(580, _desktopBuffer.Height + 250)));
+                Left = Math.Round(wa.Left + (wa.Width - Width) / 2);
+                Top = Math.Round(wa.Top + (wa.Height - Height) / 2);
             }
             else
             {
@@ -263,6 +263,9 @@ public partial class CaptureOverlayWindow : Window
 
             if (_mode == CaptureOverlayMode.EditExistingBuffer)
             {
+                EditModeTopBar.Visibility = Visibility.Visible;
+                EditWindowChromeBorder.Visibility = Visibility.Visible;
+                EditHeaderDimensionsText.Text = $"{_desktopBuffer.Width} × {_desktopBuffer.Height} px";
                 EditZoomControls.Visibility = Visibility.Visible;
                 InstructionBanner.Visibility = Visibility.Collapsed;
                 _hasSelection = true;
@@ -451,7 +454,7 @@ public partial class CaptureOverlayWindow : Window
 
         _isEditFitZoom = fitToWindow;
         var availW = Math.Max(160, ActualWidth - 64);
-        var availH = Math.Max(160, ActualHeight - 190);
+        var availH = Math.Max(160, ActualHeight - 236);
 
         if (fitToWindow)
         {
@@ -463,8 +466,8 @@ public partial class CaptureOverlayWindow : Window
         }
 
         _editZoom = Math.Clamp(_editZoom, 0.15, 4.0);
-        var displayW = Math.Max(32, _desktopBuffer.Width * _editZoom);
-        var displayH = Math.Max(32, _desktopBuffer.Height * _editZoom);
+        var displayW = Math.Max(32, Math.Round(_desktopBuffer.Width * _editZoom));
+        var displayH = Math.Max(32, Math.Round(_desktopBuffer.Height * _editZoom));
         EditViewportHost.Width = displayW;
         EditViewportHost.Height = displayH;
         EditDesktopImage.Width = displayW;
@@ -1333,6 +1336,32 @@ public partial class CaptureOverlayWindow : Window
         return GetMonitorDipBounds(mon);
     }
 
+    private void EditModeTopBar_OnMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.OriginalSource is DependencyObject src && IsDescendantOf(src, EditCloseBtn))
+            return;
+
+        if (e.ChangedButton == MouseButton.Left)
+        {
+            try { DragMove(); } catch { }
+            e.Handled = true;
+        }
+    }
+
+    private double SnapDipToDevicePixelX(double dip)
+    {
+        var dpi = VisualTreeHelper.GetDpi(this);
+        var scale = dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1.0;
+        return Math.Round(dip * scale) / scale;
+    }
+
+    private double SnapDipToDevicePixelY(double dip)
+    {
+        var dpi = VisualTreeHelper.GetDpi(this);
+        var scale = dpi.DpiScaleY > 0 ? dpi.DpiScaleY : 1.0;
+        return Math.Round(dip * scale) / scale;
+    }
+
     private void PositionInstructionBanner(Point? dipPos = null)
     {
         if (ActualWidth <= 0 || ActualHeight <= 0)
@@ -1367,8 +1396,8 @@ public partial class CaptureOverlayWindow : Window
         var minLeft = monRect.Left + 12;
         var maxLeft = Math.Max(minLeft, monRect.Right - bw - 12);
 
-        Canvas.SetLeft(InstructionBanner, Math.Clamp(left, minLeft, maxLeft));
-        Canvas.SetTop(InstructionBanner, monRect.Top + 24);
+        Canvas.SetLeft(InstructionBanner, SnapDipToDevicePixelX(Math.Clamp(left, minLeft, maxLeft)));
+        Canvas.SetTop(InstructionBanner, SnapDipToDevicePixelY(monRect.Top + 24));
     }
 
     private void UpdateMagnifier(Point dipPos)
@@ -1403,8 +1432,8 @@ public partial class CaptureOverlayWindow : Window
         var maxLeft = Math.Max(minLeft, monRect.Right - 164);
         var minTop = monRect.Top + 8;
         var maxTop = Math.Max(minTop, monRect.Bottom - 135);
-        Canvas.SetLeft(MagnifierCard, Math.Clamp(left, minLeft, maxLeft));
-        Canvas.SetTop(MagnifierCard, Math.Clamp(top, minTop, maxTop));
+        Canvas.SetLeft(MagnifierCard, SnapDipToDevicePixelX(Math.Clamp(left, minLeft, maxLeft)));
+        Canvas.SetTop(MagnifierCard, SnapDipToDevicePixelY(Math.Clamp(top, minTop, maxTop)));
     }
 
     private void UpdateSelectionVisuals()
@@ -1427,23 +1456,32 @@ public partial class CaptureOverlayWindow : Window
         SelectionBorder.Height = Math.Max(1, _selectionDip.Height);
 
         var phys = DipSelectionToPhysicalRegion();
-        DimensionsText.Text = $"{phys.Width} × {phys.Height} px";
-        DimensionsBadge.Visibility = Visibility.Visible;
-        DimensionsBadge.Measure(new Size(260, 48));
-        var badgeW = DimensionsBadge.DesiredSize.Width > 0 ? DimensionsBadge.DesiredSize.Width : 120;
-        var badgeH = DimensionsBadge.DesiredSize.Height > 0 ? DimensionsBadge.DesiredSize.Height : 26;
-        var (monRect, _) = GetActiveMonitorDipBoundsForSelection();
-        var (badgeLeft, badgeTop) = CaptureCoordinateHelper.ComputeDimensionsBadgePlacement(
-            _selectionDip.X,
-            _selectionDip.Y,
-            badgeW,
-            badgeH,
-            monRect.Left,
-            monRect.Top,
-            monRect.Width,
-            monRect.Height);
-        Canvas.SetLeft(DimensionsBadge, badgeLeft);
-        Canvas.SetTop(DimensionsBadge, badgeTop);
+        var dimLabel = $"{phys.Width} × {phys.Height} px";
+        if (_mode == CaptureOverlayMode.EditExistingBuffer)
+        {
+            EditHeaderDimensionsText.Text = dimLabel;
+            DimensionsBadge.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            DimensionsText.Text = dimLabel;
+            DimensionsBadge.Visibility = Visibility.Visible;
+            DimensionsBadge.Measure(new Size(260, 48));
+            var badgeW = DimensionsBadge.DesiredSize.Width > 0 ? DimensionsBadge.DesiredSize.Width : 120;
+            var badgeH = DimensionsBadge.DesiredSize.Height > 0 ? DimensionsBadge.DesiredSize.Height : 26;
+            var (monRect, _) = GetActiveMonitorDipBoundsForSelection();
+            var (badgeLeft, badgeTop) = CaptureCoordinateHelper.ComputeDimensionsBadgePlacement(
+                _selectionDip.X,
+                _selectionDip.Y,
+                badgeW,
+                badgeH,
+                monRect.Left,
+                monRect.Top,
+                monRect.Width,
+                monRect.Height);
+            Canvas.SetLeft(DimensionsBadge, SnapDipToDevicePixelX(badgeLeft));
+            Canvas.SetTop(DimensionsBadge, SnapDipToDevicePixelY(badgeTop));
+        }
 
         RenderAnnotationsOverlay();
     }
@@ -1519,9 +1557,9 @@ public partial class CaptureOverlayWindow : Window
 
         if (_mode == CaptureOverlayMode.EditExistingBuffer)
         {
-            // Pin comfortably to bottom center of edit window
-            Canvas.SetLeft(bar, Math.Max(12, (ActualWidth - barW) / 2.0));
-            Canvas.SetTop(bar, Math.Max(12, ActualHeight - barH - 14));
+            // Pin comfortably to bottom center of edit window snapped to physical device pixels
+            Canvas.SetLeft(bar, SnapDipToDevicePixelX(Math.Max(12, (ActualWidth - barW) / 2.0)));
+            Canvas.SetTop(bar, SnapDipToDevicePixelY(Math.Max(52, ActualHeight - barH - 14)));
             return;
         }
 
@@ -1538,8 +1576,8 @@ public partial class CaptureOverlayWindow : Window
             monRect.Height,
             workAreaBottom);
 
-        Canvas.SetLeft(bar, left);
-        Canvas.SetTop(bar, top);
+        Canvas.SetLeft(bar, SnapDipToDevicePixelX(left));
+        Canvas.SetTop(bar, SnapDipToDevicePixelY(top));
     }
 
     private int HitTestSelectionEdges(Point pt)
@@ -2189,8 +2227,9 @@ public partial class CaptureOverlayWindow : Window
                     BeautifulLivePreviewImage.Source = bmp;
                     BeautifulLivePreviewCard.Visibility = Visibility.Visible;
                     var (monRect, _) = GetActiveMonitorDipBoundsForSelection();
-                    Canvas.SetLeft(BeautifulLivePreviewCard, Math.Max(monRect.Left + 16, monRect.Right - 392));
-                    Canvas.SetTop(BeautifulLivePreviewCard, monRect.Top + 16);
+                    var previewTop = _mode == CaptureOverlayMode.EditExistingBuffer ? monRect.Top + 56 : monRect.Top + 16;
+                    Canvas.SetLeft(BeautifulLivePreviewCard, SnapDipToDevicePixelX(Math.Max(monRect.Left + 16, monRect.Right - 392)));
+                    Canvas.SetTop(BeautifulLivePreviewCard, SnapDipToDevicePixelY(previewTop));
                 });
             }
             catch { }
@@ -2240,8 +2279,8 @@ public partial class CaptureOverlayWindow : Window
         var maxLeft = Math.Max(minLeft, monRect.Right - 180);
         var minTop = monRect.Top + 8;
         var maxTop = Math.Max(minTop, monRect.Bottom - 48);
-        Canvas.SetLeft(InlineTextBoxHost, Math.Clamp(dipPos.X, minLeft, maxLeft));
-        Canvas.SetTop(InlineTextBoxHost, Math.Clamp(dipPos.Y, minTop, maxTop));
+        Canvas.SetLeft(InlineTextBoxHost, SnapDipToDevicePixelX(Math.Clamp(dipPos.X, minLeft, maxLeft)));
+        Canvas.SetTop(InlineTextBoxHost, SnapDipToDevicePixelY(Math.Clamp(dipPos.Y, minTop, maxTop)));
         InlineTextBoxHost.Visibility = Visibility.Visible;
         InlineTextBox.Focus();
     }

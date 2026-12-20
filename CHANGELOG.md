@@ -4,6 +4,18 @@ All notable changes to **down2u** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.1.2] - 2026-12-20
+
+### Fixed — CI FFmpeg Resolution, Capture Editor Close Button & Razor-Sharp Floating HUDs
+- **Deterministic FFmpeg Pair Resolution in Screen Recorder (`ScreenRecorderService`, `DependencyManager`)**:
+  - Updated `ScreenRecorderService.StartAsync` and `Is120FpsSupportedAsync` to resolve the SHA-256 verified `ffmpeg.exe`/`ffprobe.exe` pair directly via `DependencyManager.TryResolveVerifiedFfmpegPair` instead of spawning parallel `ffmpeg -version` / `ffprobe -version` child processes via `GetStatusAsync()`, fixing the flaky CI `Error_MissingFfmpeg` failure in `Bug013` under Windows Defender cold-start scanning and making recording startup faster.
+  - Increased `DependencyManager.QueryFfmpegVersionAsync` timeout to 20s with a single transient retry and added rich failure diagnostics to `Bug013`.
+- **Native Draggable Header Bar & Close Button in Edit Clipboard / Capture Editor (`CaptureOverlayWindow`)**:
+  - Added a clean draggable top bar (`EditModeTopBar`) with title, live image dimensions pill, crisp 1px outer frame border, and a top-right Close (`✕`) button in `EditExistingBuffer` mode (Edit Clipboard, Fullscreen/Window review, Scrolling review, and Gallery Edit).
+- **Eliminated Blurry Floating Capture Toolbars & HUDs (`CaptureOverlayWindow`, `FloatingPreviewWindow`, `RecordingHudWindow`, `PinnedCaptureWindow`, `ColorPickerOverlay`, `KeystrokeOverlayWindow`)**:
+  - Isolated `DropShadowEffect` onto empty sibling backdrop `Border` elements across all floating capture windows so WPF no longer rasterizes text, buttons, and icons into off-screen non-ClearType bitmaps.
+  - Enabled `UseLayoutRounding="True"`, `SnapsToDevicePixels="True"`, `TextOptions.TextFormattingMode="Display"`, `TextOptions.TextRenderingMode="ClearType"`, `RenderOptions.ClearTypeHint="Enabled"`, opaque card backdrops, and DPI-aware device-pixel snapping (`SnapDipToDevicePixelX`/`Y`) for floating toolbars.
+
 ## [3.1.1] - 2026-12-20
 
 ### Improved & Fixed — Capture Hub Grid Polish, Zero-Freeze Async Gallery & Drag-to-Reorder Sidebar

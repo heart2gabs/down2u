@@ -11,15 +11,24 @@
         ShowActivated="False"
         SizeToContent="Height"
         Width="324"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
+        TextOptions.TextFormattingMode="Display"
+        TextOptions.TextRenderingMode="ClearType"
+        RenderOptions.ClearTypeHint="Enabled"
         MouseEnter="Window_OnMouseEnter"
         MouseLeave="Window_OnMouseLeave">
-    <Border Margin="10" Padding="12" CornerRadius="12"
-            Background="{DynamicResource SurfaceElevatedBrush}"
-            BorderBrush="{DynamicResource ControlBorderBrush}"
-            BorderThickness="1">
-        <Border.Effect>
-            <DropShadowEffect BlurRadius="22" ShadowDepth="6" Opacity="0.45" Color="#000000" />
-        </Border.Effect>
+    <Grid Margin="10" UseLayoutRounding="True" SnapsToDevicePixels="True">
+        <Border CornerRadius="12" Background="{DynamicResource SurfaceElevatedBrush}" IsHitTestVisible="False">
+            <Border.Effect>
+                <DropShadowEffect BlurRadius="22" ShadowDepth="6" Opacity="0.45" Color="#000000" />
+            </Border.Effect>
+        </Border>
+        <Border Padding="12" CornerRadius="12"
+                Background="{DynamicResource SurfaceElevatedBrush}"
+                BorderBrush="{DynamicResource ControlBorderBrush}"
+                BorderThickness="1"
+                RenderOptions.ClearTypeHint="Enabled">
         <StackPanel>
             <!-- Click to Open in Default Photo/Media Viewer · Drag Out to Discord / WhatsApp / Explorer -->
             <Border x:Name="PreviewContainer" Height="156" CornerRadius="8" ClipToBounds="True"
@@ -89,5 +98,6 @@
                 </Button>
             </WrapPanel>
         </StackPanel>
-    </Border>
+        </Border>
+    </Grid>
 </Window>

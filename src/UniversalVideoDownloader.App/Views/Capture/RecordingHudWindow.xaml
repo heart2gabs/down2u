@@ -9,15 +9,24 @@
         ShowInTaskbar="False"
         ShowActivated="False"
         SizeToContent="WidthAndHeight"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
+        TextOptions.TextFormattingMode="Display"
+        TextOptions.TextRenderingMode="ClearType"
+        RenderOptions.ClearTypeHint="Enabled"
         PreviewKeyDown="Window_OnPreviewKeyDown">
-    <Border Margin="8" Padding="12,8" CornerRadius="14"
-            Background="#EE14161D"
-            BorderBrush="#36CBD8F5"
-            BorderThickness="1"
-            MouseLeftButtonDown="DragBar_OnMouseLeftButtonDown">
-        <Border.Effect>
-            <DropShadowEffect BlurRadius="20" ShadowDepth="4" Opacity="0.52" Color="#000000" />
-        </Border.Effect>
+    <Grid Margin="8" UseLayoutRounding="True" SnapsToDevicePixels="True">
+        <Border CornerRadius="14" Background="#FF14161D" IsHitTestVisible="False">
+            <Border.Effect>
+                <DropShadowEffect BlurRadius="20" ShadowDepth="4" Opacity="0.52" Color="#000000" />
+            </Border.Effect>
+        </Border>
+        <Border Padding="12,8" CornerRadius="14"
+                Background="#FF14161D"
+                BorderBrush="#36CBD8F5"
+                BorderThickness="1"
+                RenderOptions.ClearTypeHint="Enabled"
+                MouseLeftButtonDown="DragBar_OnMouseLeftButtonDown">
 
         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
             <!-- Mandatory Privacy Recording Indicator (never silent) -->
@@ -78,5 +87,6 @@
             <Button x:Name="CancelBtn" Style="{StaticResource GhostButton}" Padding="8,5" MinHeight="28"
                     Foreground="#FCA5A5" FontSize="11.5" Click="Cancel_OnClick" Content="{DynamicResource Action_Cancel}" />
         </StackPanel>
-    </Border>
+        </Border>
+    </Grid>
 </Window>

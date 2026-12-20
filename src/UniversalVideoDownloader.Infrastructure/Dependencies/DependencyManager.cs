@@ -1181,18 +1181,31 @@ public sealed class DependencyManager : IDependencyManager
     private async Task<string?> QueryFfmpegVersionAsync(string path, CancellationToken cancellationToken)
     {
         if (!File.Exists(path)) return null;
-        try
+        for (var attempt = 0; attempt < 2; attempt++)
         {
-            var res = await _runner.RunBufferedAsync(path, ["-version"], timeout: TimeSpan.FromSeconds(8), cancellationToken: cancellationToken).ConfigureAwait(false);
-            if (res.ExitCode != 0) return null;
-            var firstLine = res.StandardOutput.Split('\n').FirstOrDefault()?.Trim() ?? string.Empty;
-            var tokens = firstLine.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-            return tokens.Length >= 3 ? tokens[2] : firstLine;
+            try
+            {
+                var res = await _runner.RunBufferedAsync(path, ["-version"], timeout: TimeSpan.FromSeconds(20), cancellationToken: cancellationToken).ConfigureAwait(false);
+                if (res.ExitCode == 0)
+                {
+                    var firstLine = res.StandardOutput.Split('\n').FirstOrDefault()?.Trim() ?? string.Empty;
+                    if (!string.IsNullOrWhiteSpace(firstLine))
+                    {
+                        var tokens = firstLine.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                        return tokens.Length >= 3 ? tokens[2] : firstLine;
+                    }
+                }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                return null;
+            }
+            catch
+            {
+                // Transient cold-start timeout (e.g. antivirus first-launch scan on newly written binaries); retry once
+            }
         }
-        catch
-        {
-            return null;
-        }
+        return null;
     }
 
     private async Task<JsonDocument> FetchReleaseJsonAsync(string url, CancellationToken cancellationToken)

@@ -1054,7 +1054,17 @@ public sealed class Stage2P1RegressionTests : IDisposable
                 HardwareAcceleration = HardwareAccelerationMode.CpuOnly,
                 DuplicatePolicy = DuplicateFilePolicy.AutoRename
             });
-            Assert.True(started, $"Failed to start scenario {scenarioName}: {recorder.LastStartErrorResourceKey}");
+            if (!started)
+            {
+                var pairOk = deps.TryResolveVerifiedFfmpegPair(out var diagFf, out var diagFp, out var diagDir);
+                var files = Directory.Exists(recPaths.ManagedToolsDirectory)
+                    ? string.Join(", ", Directory.GetFiles(recPaths.ManagedToolsDirectory).Select(Path.GetFileName))
+                    : "<missing dir>";
+                Assert.Fail(
+                    $"Failed to start scenario {scenarioName}: {recorder.LastStartErrorResourceKey} | " +
+                    $"TryResolveVerifiedFfmpegPair={pairOk} (dir='{diagDir}', ff='{diagFf}', fp='{diagFp}') | " +
+                    $"ManagedToolsDir='{recPaths.ManagedToolsDirectory}' files=[{files}]");
+            }
             await enoughFrames.Task.WaitAsync(TimeSpan.FromSeconds(5));
             var result = await recorder.StopAsync();
             Assert.Empty(Directory.GetFiles(outDir, ".d2u_rec_*"));

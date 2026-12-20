@@ -200,23 +200,17 @@ public partial class PinnedCaptureWindow : Window
         _borderlessMode = !_borderlessMode;
         if (_borderlessMode)
         {
-            OuterFrame.Margin = new Thickness(0);
+            OuterFrameRoot.Margin = new Thickness(0);
             OuterFrame.CornerRadius = new CornerRadius(0);
             OuterFrame.BorderThickness = new Thickness(0);
-            OuterFrame.Effect = null;
+            OuterFrameShadow.Visibility = Visibility.Collapsed;
         }
         else
         {
-            OuterFrame.Margin = new Thickness(8);
+            OuterFrameRoot.Margin = new Thickness(8);
             OuterFrame.CornerRadius = new CornerRadius(10);
             OuterFrame.BorderThickness = new Thickness(1.5);
-            OuterFrame.Effect = new DropShadowEffect
-            {
-                BlurRadius = 20,
-                ShadowDepth = 5,
-                Opacity = 0.45,
-                Color = Colors.Black
-            };
+            OuterFrameShadow.Visibility = Visibility.Visible;
         }
     }
 

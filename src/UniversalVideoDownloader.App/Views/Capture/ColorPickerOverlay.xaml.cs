@@ -177,8 +177,8 @@ public partial class ColorPickerOverlay : Window
         var maxLeft = Math.Max(minLeft, monRect.Right - 214);
         var minTop = monRect.Top + 8;
         var maxTop = Math.Max(minTop, monRect.Bottom - 230);
-        Canvas.SetLeft(LoupeCard, Math.Clamp(left, minLeft, maxLeft));
-        Canvas.SetTop(LoupeCard, Math.Clamp(top, minTop, maxTop));
+        Canvas.SetLeft(LoupeCard, Math.Round(Math.Clamp(left, minLeft, maxLeft)));
+        Canvas.SetTop(LoupeCard, Math.Round(Math.Clamp(top, minTop, maxTop)));
 
         PositionHintBar(monRect);
     }
@@ -213,8 +213,8 @@ public partial class ColorPickerOverlay : Window
         var maxLeft = Math.Max(minLeft, monRect.Right - bw - 12);
         var minTop = monRect.Top + 12;
         var maxTop = Math.Max(minTop, monRect.Bottom - bh - 28);
-        Canvas.SetLeft(HintHistoryBar, Math.Clamp(monRect.Left + (monRect.Width - bw) / 2.0, minLeft, maxLeft));
-        Canvas.SetTop(HintHistoryBar, maxTop);
+        Canvas.SetLeft(HintHistoryBar, Math.Round(Math.Clamp(monRect.Left + (monRect.Width - bw) / 2.0, minLeft, maxLeft)));
+        Canvas.SetTop(HintHistoryBar, Math.Round(maxTop));
     }
 
     private void Window_OnMouseLeftButtonDown(object sender, MouseButtonEventArgs e)

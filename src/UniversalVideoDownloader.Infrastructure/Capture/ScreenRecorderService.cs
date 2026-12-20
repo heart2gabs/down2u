@@ -126,15 +126,44 @@ public sealed class ScreenRecorderService : IScreenRecorderService
         _logger = logger;
     }
 
+    private async Task<(bool IsReady, string FfmpegPath, string? FfprobePath)> ResolveFfmpegPathsAsync(CancellationToken cancellationToken)
+    {
+        if (_dependencyManager is Dependencies.DependencyManager concreteDeps)
+        {
+            if (concreteDeps.TryResolveVerifiedFfmpegPair(out var ffmpegPath, out var ffprobePath, out _) &&
+                !string.IsNullOrWhiteSpace(ffmpegPath) &&
+                File.Exists(ffmpegPath))
+            {
+                var probe = !string.IsNullOrWhiteSpace(ffprobePath) && File.Exists(ffprobePath)
+                    ? ffprobePath
+                    : null;
+                return (true, ffmpegPath, probe);
+            }
+
+            return (false, string.Empty, null);
+        }
+
+        var dep = await _dependencyManager.GetStatusAsync(cancellationToken).ConfigureAwait(false);
+        if (dep.IsFfmpegReady && !string.IsNullOrWhiteSpace(dep.FfmpegPath) && File.Exists(dep.FfmpegPath))
+        {
+            var probe = !string.IsNullOrWhiteSpace(dep.FfprobePath) && File.Exists(dep.FfprobePath)
+                ? dep.FfprobePath
+                : null;
+            return (true, dep.FfmpegPath, probe);
+        }
+
+        return (false, string.Empty, null);
+    }
+
     public async Task<bool> Is120FpsSupportedAsync(MonitorInfo? targetMonitor, CancellationToken cancellationToken = default)
     {
         try
         {
-            var dep = await _dependencyManager.GetStatusAsync(cancellationToken).ConfigureAwait(false);
-            if (!dep.IsFfmpegReady || string.IsNullOrWhiteSpace(dep.FfmpegPath))
+            var (isReady, ffmpegPath, _) = await ResolveFfmpegPathsAsync(cancellationToken).ConfigureAwait(false);
+            if (!isReady)
                 return false;
 
-            var hw = await _hwDetector.DetectAsync(dep.FfmpegPath, cancellationToken).ConfigureAwait(false);
+            var hw = await _hwDetector.DetectAsync(ffmpegPath, cancellationToken).ConfigureAwait(false);
             var monitor = targetMonitor ?? _screenCapture.GetMonitors().FirstOrDefault(m => m.IsPrimary);
             return ScreenRecordingArgumentBuilder.CanEnable120Fps(monitor, hw, RecordingOutputFormat.Mp4);
         }
@@ -156,8 +185,8 @@ public sealed class ScreenRecorderService : IScreenRecorderService
 
             LastStartErrorResourceKey = null;
 
-            var dep = await _dependencyManager.GetStatusAsync(cancellationToken).ConfigureAwait(false);
-            if (!dep.IsFfmpegReady || string.IsNullOrWhiteSpace(dep.FfmpegPath) || !File.Exists(dep.FfmpegPath))
+            var (isFfmpegReady, resolvedFfmpegPath, resolvedFfprobePath) = await ResolveFfmpegPathsAsync(cancellationToken).ConfigureAwait(false);
+            if (!isFfmpegReady)
             {
                 LastStartErrorResourceKey = "Error_MissingFfmpeg";
                 _logger.Warn("Capture.Recorder", "FFmpeg is not ready for screen recording.");
@@ -199,7 +228,7 @@ public sealed class ScreenRecorderService : IScreenRecorderService
                 return false;
             }
 
-            var hwCaps = await _hwDetector.DetectAsync(dep.FfmpegPath, cancellationToken).ConfigureAwait(false);
+            var hwCaps = await _hwDetector.DetectAsync(resolvedFfmpegPath, cancellationToken).ConfigureAwait(false);
             var monitors = _screenCapture.GetMonitors();
             var targetMonitor = CaptureCoordinateHelper.FindMonitorAtPhysicalPoint(
                 monitors,
@@ -228,13 +257,8 @@ public sealed class ScreenRecorderService : IScreenRecorderService
             _activeRequest = request;
             _activeRegion = region;
             _activeFps = effectiveFps;
-            _ffmpegPath = dep.FfmpegPath;
-            _ffprobePath = !string.IsNullOrWhiteSpace(dep.FfprobePath) && File.Exists(dep.FfprobePath)
-                ? dep.FfprobePath
-                : (_dependencyManager is Dependencies.DependencyManager concreteDeps &&
-                   concreteDeps.TryResolveVerifiedFfmpegPair(out _, out var verifiedProbe, out _)
-                    ? verifiedProbe
-                    : null);
+            _ffmpegPath = resolvedFfmpegPath;
+            _ffprobePath = resolvedFfprobePath;
             _requestedAudio = needsAudioMux;
             _tempVideoPath = videoTargetPath;
             _tempAudioPath = audioPcmPath;
@@ -260,7 +284,7 @@ public sealed class ScreenRecorderService : IScreenRecorderService
                 forceCpuFallback: false);
 
             var startedProcess = StartFfmpegPipeProcess(
-                dep.FfmpegPath,
+                resolvedFfmpegPath,
                 region.Width,
                 region.Height,
                 effectiveFps,
@@ -278,7 +302,7 @@ public sealed class ScreenRecorderService : IScreenRecorderService
                 // Transparent GPU -> CPU fallback
                 _logger.Warn("Capture.Recorder", "Hardware video encoder failed to start; falling back to CPU libx264.");
                 startedProcess = StartFfmpegPipeProcess(
-                    dep.FfmpegPath,
+                    resolvedFfmpegPath,
                     region.Width,
                     region.Height,
                     effectiveFps,
@@ -331,7 +355,7 @@ public sealed class ScreenRecorderService : IScreenRecorderService
                 try { startedProcess.Dispose(); } catch { }
                 _ffmpegStderr.Clear();
                 var cpuProc = StartFfmpegPipeProcess(
-                    dep.FfmpegPath,
+                    resolvedFfmpegPath,
                     region.Width,
                     region.Height,
                     effectiveFps,

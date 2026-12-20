@@ -1,9 +1,15 @@
 using System.IO;
+using System.Security.Cryptography;
+using System.Xml.Linq;
 using UniversalVideoDownloader.Core.Enums;
+using UniversalVideoDownloader.Core.Interfaces;
 using UniversalVideoDownloader.Core.Models;
 using UniversalVideoDownloader.Core.Services;
 using UniversalVideoDownloader.Infrastructure.Capture;
+using UniversalVideoDownloader.Infrastructure.Dependencies;
 using UniversalVideoDownloader.Infrastructure.Logging;
+using UniversalVideoDownloader.Infrastructure.Media;
+using UniversalVideoDownloader.Infrastructure.ProcessManagement;
 using UniversalVideoDownloader.Infrastructure.Storage;
 using Xunit;
 
@@ -381,5 +387,163 @@ public sealed class V31CaptureProTests
         Assert.Contains("x:Name=\"PrimaryNavPanel\"", mainXaml, StringComparison.Ordinal);
         Assert.Contains("x:Name=\"NavDropIndicator\"", mainXaml, StringComparison.Ordinal);
         Assert.Contains("PrimaryNav_OnDrop", mainXaml, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void CaptureOverlayAndFloatingHuds_HaveEditCloseButtonAndCrispNonBlurredEffects()
+    {
+        var repoRoot = FindRepositoryRoot();
+        var captureViewsDir = Path.Combine(repoRoot, "src", "UniversalVideoDownloader.App", "Views", "Capture");
+
+        var overlayXamlPath = Path.Combine(captureViewsDir, "CaptureOverlayWindow.xaml");
+        var overlayXaml = File.ReadAllText(overlayXamlPath);
+        Assert.Contains("UseLayoutRounding=\"True\"", overlayXaml, StringComparison.Ordinal);
+        Assert.Contains("SnapsToDevicePixels=\"True\"", overlayXaml, StringComparison.Ordinal);
+        Assert.Contains("TextOptions.TextFormattingMode=\"Display\"", overlayXaml, StringComparison.Ordinal);
+        Assert.Contains("TextOptions.TextRenderingMode=\"ClearType\"", overlayXaml, StringComparison.Ordinal);
+        Assert.Contains("RenderOptions.ClearTypeHint=\"Enabled\"", overlayXaml, StringComparison.Ordinal);
+        Assert.Contains("x:Name=\"EditModeTopBar\"", overlayXaml, StringComparison.Ordinal);
+        Assert.Contains("x:Name=\"EditCloseBtn\"", overlayXaml, StringComparison.Ordinal);
+        Assert.Contains("Click=\"DiscardAction_OnClick\"", overlayXaml, StringComparison.Ordinal);
+
+        var overlayCs = File.ReadAllText(Path.Combine(captureViewsDir, "CaptureOverlayWindow.xaml.cs"));
+        Assert.Contains("SnapDipToDevicePixelX", overlayCs, StringComparison.Ordinal);
+        Assert.Contains("SnapDipToDevicePixelY", overlayCs, StringComparison.Ordinal);
+        Assert.Contains("EditModeTopBar.Visibility = Visibility.Visible", overlayCs, StringComparison.Ordinal);
+
+        // Every DropShadowEffect across floating capture HUD windows must live on an empty sibling shadow Border
+        // (never on a Border that wraps interactive/text children, which causes WPF effect rasterization blur).
+        string[] hudXamlFiles =
+        [
+            "CaptureOverlayWindow.xaml",
+            "FloatingPreviewWindow.xaml",
+            "RecordingHudWindow.xaml",
+            "PinnedCaptureWindow.xaml",
+            "ColorPickerOverlay.xaml",
+            "KeystrokeOverlayWindow.xaml"
+        ];
+
+        foreach (var file in hudXamlFiles)
+        {
+            var doc = XDocument.Load(Path.Combine(captureViewsDir, file));
+            var shadowElements = doc.Descendants().Where(e => e.Name.LocalName == "DropShadowEffect").ToList();
+            Assert.NotEmpty(shadowElements);
+            foreach (var shadow in shadowElements)
+            {
+                var effectProp = shadow.Parent;
+                Assert.NotNull(effectProp);
+                var hostBorder = effectProp!.Parent;
+                Assert.NotNull(hostBorder);
+                Assert.Equal("Border", hostBorder!.Name.LocalName);
+
+                var nonEffectChildren = hostBorder.Elements()
+                    .Where(c => c.Name.LocalName != "Border.Effect")
+                    .ToList();
+                Assert.True(
+                    nonEffectChildren.Count == 0,
+                    $"{file}: DropShadowEffect must not be applied directly to a content-bearing Border (found {nonEffectChildren.Count} child elements).");
+            }
+        }
+    }
+
+    [Fact]
+    public async Task ScreenRecorderService_ResolvesVerifiedFfmpegPairDirectlyWithoutSpawningVersionChecks()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"d2u_v31_rec_resolve_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempRoot);
+        try
+        {
+            var paths = new AppPaths(Path.Combine(tempRoot, "appdata"));
+            var logger = new DiagnosticsLogger(paths);
+            var settings = new SettingsService(paths);
+            await settings.LoadAsync();
+
+            using var runner = new ProcessRunner();
+            using var http = new HttpClient();
+            var deps = new DependencyManager(paths, settings, runner, http, logger);
+            var hw = new HardwareAccelerationDetector(runner, logger);
+            var capture = new SimpleDesktopBoundsStub();
+            using var wasapi = new WasapiAudioCaptureService(logger);
+
+            // 1. Without verified pair, StartAsync must report Error_MissingFfmpeg
+            var outDir = Path.Combine(tempRoot, "out");
+            Directory.CreateDirectory(outDir);
+            var sentinel = Path.Combine(outDir, "Clip.mp4");
+            File.WriteAllText(sentinel, "existing");
+
+            using (var recorder = new ScreenRecorderService(deps, hw, capture, wasapi, runner, logger))
+            {
+                var startedMissing = await recorder.StartAsync(new ScreenRecordingRequest
+                {
+                    Mode = CaptureMode.Region,
+                    Region = new CaptureRegion(0, 0, 160, 120),
+                    OutputDirectory = outDir,
+                    FileNameTemplate = "Clip",
+                    Format = RecordingOutputFormat.Mp4,
+                    Fps = 24,
+                    DuplicatePolicy = DuplicateFilePolicy.Skip
+                });
+                Assert.False(startedMissing);
+                Assert.Equal("Error_MissingFfmpeg", recorder.LastStartErrorResourceKey);
+            }
+
+            // 2. With SHA-256 verified pair (non-executable dummy files), StartAsync resolves the pair directly
+            // via TryResolveVerifiedFfmpegPair WITHOUT spawning ffmpeg -version / ffprobe -version, advancing
+            // straight to duplicate policy check (Error_DuplicateFile).
+            static void WriteVerifiedDummy(string path, string content)
+            {
+                File.WriteAllText(path, content);
+                var hash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path))).ToLowerInvariant();
+                File.WriteAllText(path + ".sha256", hash);
+            }
+
+            WriteVerifiedDummy(Path.Combine(paths.ManagedToolsDirectory, "ffmpeg.exe"), "verified-dummy-ffmpeg");
+            WriteVerifiedDummy(Path.Combine(paths.ManagedToolsDirectory, "ffprobe.exe"), "verified-dummy-ffprobe");
+
+            using (var recorder = new ScreenRecorderService(deps, hw, capture, wasapi, runner, logger))
+            {
+                var startedVerified = await recorder.StartAsync(new ScreenRecordingRequest
+                {
+                    Mode = CaptureMode.Region,
+                    Region = new CaptureRegion(0, 0, 160, 120),
+                    OutputDirectory = outDir,
+                    FileNameTemplate = "Clip",
+                    Format = RecordingOutputFormat.Mp4,
+                    Fps = 24,
+                    DuplicatePolicy = DuplicateFilePolicy.Skip
+                });
+                Assert.False(startedVerified);
+                Assert.Equal("Error_DuplicateFile", recorder.LastStartErrorResourceKey);
+            }
+        }
+        finally
+        {
+            try { Directory.Delete(tempRoot, recursive: true); } catch { }
+        }
+    }
+
+    private sealed class SimpleDesktopBoundsStub : IScreenCaptureService
+    {
+        public IReadOnlyList<MonitorInfo> GetMonitors() =>
+            [new MonitorInfo
+            {
+                DeviceName = "DISPLAY1",
+                FriendlyName = "Primary",
+                PhysicalBounds = new CaptureRegion(0, 0, 1920, 1080),
+                WorkArea = new CaptureRegion(0, 0, 1920, 1040),
+                DpiX = 96.0,
+                DpiY = 96.0,
+                RefreshRateHz = 60,
+                IsPrimary = true
+            }];
+
+        public CaptureRegion GetVirtualDesktopBounds() => new(0, 0, 1920, 1080);
+        public IReadOnlyList<WindowCaptureTarget> EnumerateVisibleWindows(int? excludeProcessId = null) => [];
+        public WindowCaptureTarget? GetForegroundWindowTarget(int? excludeProcessId = null) => null;
+        public Task<CaptureOperationResult> CaptureVirtualDesktopAsync(CancellationToken cancellationToken = default) => Task.FromResult(new CaptureOperationResult(false));
+        public Task<CaptureOperationResult> CaptureMonitorAsync(MonitorInfo monitor, CancellationToken cancellationToken = default) => Task.FromResult(new CaptureOperationResult(false));
+        public Task<CaptureOperationResult> CaptureRegionAsync(CaptureRegion region, CancellationToken cancellationToken = default) => Task.FromResult(new CaptureOperationResult(false));
+        public Task<CaptureOperationResult> CaptureWindowAsync(long windowHandle, CancellationToken cancellationToken = default) => Task.FromResult(new CaptureOperationResult(false));
+        public ColorSample? SamplePixelColor(int physicalX, int physicalY) => null;
     }
 }

@@ -1252,4 +1252,5 @@
     <sys:String x:Key="Capture_BeautifulWindowTitle">Window title</sys:String>
     <sys:String x:Key="Capture_BeautifulWatermark">Watermark</sys:String>
     <sys:String x:Key="Capture_BeautifulBgImagePick">Background image</sys:String>
+    <sys:String x:Key="Capture_EditorTitle">Capture Editor</sys:String>
 </ResourceDictionary>
