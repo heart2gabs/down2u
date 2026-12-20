@@ -8,6 +8,7 @@ public sealed class AppSettings
     public string Language { get; set; } = "pt-BR";
     public AppThemeMode Theme { get; set; } = AppThemeMode.System;
     public string AccentColorHex { get; set; } = "#A7CCF7";
+    public List<string> SidebarNavOrder { get; set; } = UniversalVideoDownloader.Core.Services.SidebarNavOrderHelper.CreateDefaultOrder();
     public bool StartWithWindows { get; set; }
     public bool MinimizeToTray { get; set; } = true;
     public bool EnableNotifications { get; set; } = true;

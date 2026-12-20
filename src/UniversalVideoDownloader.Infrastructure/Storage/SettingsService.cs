@@ -438,6 +438,8 @@ public sealed class SettingsService : ISettingsService
             s.Language = "pt-BR";
         }
 
+        s.SidebarNavOrder = SidebarNavOrderHelper.NormalizeOrder(s.SidebarNavOrder);
+
         if (string.IsNullOrWhiteSpace(s.OutputDirectory) || !IsValidDirectorySyntax(s.OutputDirectory))
             s.OutputDirectory = AppSettings.GetDefaultDownloadsFolder();
 

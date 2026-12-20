@@ -16,6 +16,7 @@ using UniversalVideoDownloader.App.ViewModels;
 using UniversalVideoDownloader.App.Views;
 using UniversalVideoDownloader.Core.Enums;
 using UniversalVideoDownloader.Core.Interfaces;
+using UniversalVideoDownloader.Core.Models;
 using UniversalVideoDownloader.Core.Services;
 using UniversalVideoDownloader.Infrastructure.Media;
 using Forms = System.Windows.Forms;
@@ -106,6 +107,12 @@ public partial class MainWindow : Window
     [DllImport("user32.dll")]
     private static extern int GetSystemMetricsForDpi(int nIndex, uint dpi);
 
+    private const string SidebarNavDragFormat = "down2u.SidebarNavId";
+    private readonly Dictionary<string, RadioButton> _primaryNavButtonsById = new(StringComparer.OrdinalIgnoreCase);
+    private Point? _navDragStartPoint;
+    private RadioButton? _navDragButton;
+    private bool _isReorderingSidebarNav;
+
     public bool AllowTrueClose { get; set; }
     public bool StartHiddenInTray { get; set; }
 
@@ -132,6 +139,7 @@ public partial class MainWindow : Window
         _notifications = notifications;
 
         DataContext = viewModel;
+        InitializeSidebarNavReordering();
         _viewModel.PropertyChanged += OnMainViewModelPropertyChanged;
         EnsureTabViewCreated(_viewModel.SelectedTabIndex);
         RestoreWindowPlacement();
@@ -139,6 +147,212 @@ public partial class MainWindow : Window
         Loaded += OnLoaded;
         Closed += OnClosed;
         SystemEvents.UserPreferenceChanged += OnSystemPreferenceChanged;
+        _settingsService.SettingsChanged += OnSettingsChangedForSidebar;
+    }
+
+    private void InitializeSidebarNavReordering()
+    {
+        _primaryNavButtonsById["home"] = NavHomeBtn;
+        _primaryNavButtonsById["downloads"] = NavDownloadsBtn;
+        _primaryNavButtonsById["history"] = NavHistoryBtn;
+        _primaryNavButtonsById["converter"] = NavConverterBtn;
+        _primaryNavButtonsById["tools"] = NavToolsBtn;
+        _primaryNavButtonsById["capture"] = NavCaptureHubBtn;
+
+        ApplySidebarNavOrder(_settingsService.Current.SidebarNavOrder);
+    }
+
+    private void OnSettingsChangedForSidebar(object? sender, AppSettings settings)
+    {
+        Dispatcher.BeginInvoke(() => ApplySidebarNavOrder(settings.SidebarNavOrder));
+    }
+
+    private void ApplySidebarNavOrder(IEnumerable<string>? rawOrder)
+    {
+        if (PrimaryNavPanel is null || _primaryNavButtonsById.Count == 0)
+            return;
+
+        var normalized = SidebarNavOrderHelper.NormalizeOrder(rawOrder);
+        var currentIds = PrimaryNavPanel.Children
+            .OfType<RadioButton>()
+            .Select(b => b.Tag as string ?? string.Empty)
+            .ToList();
+        if (currentIds.SequenceEqual(normalized, StringComparer.OrdinalIgnoreCase))
+            return;
+
+        PrimaryNavPanel.Children.Clear();
+        for (var i = 0; i < normalized.Count; i++)
+        {
+            if (i == 3 && NavSectionSeparator is not null)
+                PrimaryNavPanel.Children.Add(NavSectionSeparator);
+            if (_primaryNavButtonsById.TryGetValue(normalized[i], out var btn))
+                PrimaryNavPanel.Children.Add(btn);
+        }
+    }
+
+    private void PrimaryNav_OnPreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        var btn = FindNavRadioButton(e.OriginalSource as DependencyObject);
+        if (btn is not null && btn.Tag is string)
+        {
+            _navDragStartPoint = e.GetPosition(PrimaryNavPanel);
+            _navDragButton = btn;
+        }
+        else
+        {
+            _navDragStartPoint = null;
+            _navDragButton = null;
+        }
+    }
+
+    private void PrimaryNav_OnPreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        _navDragStartPoint = null;
+        _navDragButton = null;
+    }
+
+    private void PrimaryNav_OnPreviewMouseMove(object sender, MouseEventArgs e)
+    {
+        if (e.LeftButton != MouseButtonState.Pressed || _navDragButton is null || _navDragStartPoint is null)
+            return;
+
+        var pos = e.GetPosition(PrimaryNavPanel);
+        var dy = Math.Abs(pos.Y - _navDragStartPoint.Value.Y);
+        var dx = Math.Abs(pos.X - _navDragStartPoint.Value.X);
+        if (dy < SystemParameters.MinimumVerticalDragDistance && dx < SystemParameters.MinimumHorizontalDragDistance)
+            return;
+
+        var draggedBtn = _navDragButton;
+        var navId = draggedBtn.Tag as string;
+        _navDragStartPoint = null;
+        _navDragButton = null;
+
+        if (string.IsNullOrWhiteSpace(navId))
+            return;
+
+        _isReorderingSidebarNav = true;
+        draggedBtn.Opacity = 0.42;
+        try
+        {
+            var data = new DataObject(SidebarNavDragFormat, navId);
+            DragDrop.DoDragDrop(draggedBtn, data, DragDropEffects.Move);
+        }
+        catch { }
+        finally
+        {
+            _isReorderingSidebarNav = false;
+            draggedBtn.Opacity = 1.0;
+            NavDropIndicator.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void PrimaryNav_OnDragOver(object sender, DragEventArgs e)
+    {
+        if (!e.Data.GetDataPresent(SidebarNavDragFormat))
+            return;
+
+        var pos = e.GetPosition(PrimaryNavPanel);
+        if (ResolveSidebarDropTarget(pos, out var targetBtn, out var insertAfter, out var indicatorY))
+        {
+            NavDropIndicator.Margin = new Thickness(12, Math.Max(0, indicatorY - 1.5), 12, 0);
+            NavDropIndicator.Visibility = Visibility.Visible;
+            e.Effects = DragDropEffects.Move;
+        }
+        else
+        {
+            NavDropIndicator.Visibility = Visibility.Collapsed;
+            e.Effects = DragDropEffects.None;
+        }
+
+        e.Handled = true;
+    }
+
+    private void PrimaryNav_OnDragLeave(object sender, DragEventArgs e)
+    {
+        if (!e.Data.GetDataPresent(SidebarNavDragFormat))
+            return;
+
+        var pos = e.GetPosition(PrimaryNavHost);
+        if (pos.X < 0 || pos.Y < 0 || pos.X > PrimaryNavHost.ActualWidth || pos.Y > PrimaryNavHost.ActualHeight)
+            NavDropIndicator.Visibility = Visibility.Collapsed;
+    }
+
+    private void PrimaryNav_OnDrop(object sender, DragEventArgs e)
+    {
+        if (!e.Data.GetDataPresent(SidebarNavDragFormat))
+            return;
+
+        NavDropIndicator.Visibility = Visibility.Collapsed;
+        e.Handled = true;
+
+        var sourceId = e.Data.GetData(SidebarNavDragFormat) as string;
+        if (string.IsNullOrWhiteSpace(sourceId))
+            return;
+
+        var pos = e.GetPosition(PrimaryNavPanel);
+        if (!ResolveSidebarDropTarget(pos, out var targetBtn, out var insertAfter, out _) ||
+            targetBtn?.Tag is not string targetId)
+        {
+            return;
+        }
+
+        var updated = SidebarNavOrderHelper.Reorder(_settingsService.Current.SidebarNavOrder, sourceId, targetId, insertAfter);
+        ApplySidebarNavOrder(updated);
+        _settingsService.Current.SidebarNavOrder = updated;
+        _ = _settingsService.SaveSilentAsync(_settingsService.Current);
+    }
+
+    private bool ResolveSidebarDropTarget(
+        Point panelPos,
+        out RadioButton? targetBtn,
+        out bool insertAfter,
+        out double indicatorY)
+    {
+        targetBtn = null;
+        insertAfter = false;
+        indicatorY = 0;
+
+        var buttons = PrimaryNavPanel.Children.OfType<RadioButton>().ToList();
+        if (buttons.Count == 0)
+            return false;
+
+        RadioButton? nearest = null;
+        var bestDist = double.MaxValue;
+        Rect nearestBounds = default;
+
+        foreach (var b in buttons)
+        {
+            var topLeft = b.TranslatePoint(new Point(0, 0), PrimaryNavPanel);
+            var rect = new Rect(topLeft, new Size(b.ActualWidth, b.ActualHeight));
+            var midY = rect.Top + rect.Height / 2.0;
+            var dist = Math.Abs(panelPos.Y - midY);
+            if (dist < bestDist)
+            {
+                bestDist = dist;
+                nearest = b;
+                nearestBounds = rect;
+            }
+        }
+
+        if (nearest is null)
+            return false;
+
+        targetBtn = nearest;
+        insertAfter = panelPos.Y >= nearestBounds.Top + nearestBounds.Height / 2.0;
+        indicatorY = insertAfter ? nearestBounds.Bottom : nearestBounds.Top;
+        return true;
+    }
+
+    private RadioButton? FindNavRadioButton(DependencyObject? origin)
+    {
+        var current = origin;
+        while (current is not null && !ReferenceEquals(current, PrimaryNavPanel))
+        {
+            if (current is RadioButton rb)
+                return rb;
+            current = VisualTreeHelper.GetParent(current);
+        }
+        return null;
     }
 
     private void OnSourceInitialized(object? sender, EventArgs e)
@@ -604,6 +818,7 @@ public partial class MainWindow : Window
     private void OnClosed(object? sender, EventArgs e)
     {
         _viewModel.PropertyChanged -= OnMainViewModelPropertyChanged;
+        _settingsService.SettingsChanged -= OnSettingsChangedForSidebar;
         _hwndSource?.RemoveHook(WndProc);
         _hwndSource = null;
     }
@@ -1024,6 +1239,13 @@ public partial class MainWindow : Window
 
     private void HandlePreviewDrag(DragEventArgs e, bool isDragEnter)
     {
+        if (_isReorderingSidebarNav || e.Data.GetDataPresent(SidebarNavDragFormat))
+        {
+            _cachedDragKind = null;
+            DropOverlay.Visibility = Visibility.Collapsed;
+            return;
+        }
+
         if (FileDragOutHelper.IsInternalDragActive || _viewModel.HasAnyModalOpen)
         {
             _cachedDragKind = null;
@@ -1078,6 +1300,13 @@ public partial class MainWindow : Window
 
     private async void MainWindow_OnPreviewDrop(object sender, DragEventArgs e)
     {
+        if (_isReorderingSidebarNav || e.Data.GetDataPresent(SidebarNavDragFormat))
+        {
+            _cachedDragKind = null;
+            DropOverlay.Visibility = Visibility.Collapsed;
+            return;
+        }
+
         _cachedDragKind = null;
         DropOverlay.Visibility = Visibility.Collapsed;
         if (FileDragOutHelper.IsInternalDragActive || _viewModel.HasAnyModalOpen)

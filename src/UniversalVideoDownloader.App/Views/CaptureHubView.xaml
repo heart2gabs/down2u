@@ -4,13 +4,15 @@
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:svc="clr-namespace:UniversalVideoDownloader.App.Services"
-             mc:Ignorable="d">
+             mc:Ignorable="d"
+             SizeChanged="CaptureHubView_OnSizeChanged">
     <ScrollViewer x:Name="CaptureHubScrollViewer"
                   VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                  ScrollChanged="CaptureHubScrollViewer_OnScrollChanged"
                   Padding="36,24,36,28">
         <StackPanel MaxWidth="1040" HorizontalAlignment="Stretch">
             <!-- Header -->
-            <Grid Margin="0,0,0,16">
+            <Grid Margin="0,0,0,18">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
@@ -56,142 +58,252 @@
                 </Grid>
             </Border>
 
-            <!-- Primary Quick Capture Action Grid -->
-            <Border Style="{StaticResource SurfacePanel}" Padding="18,16" Margin="0,0,0,18">
+            <!-- Balanced 4x2 Quick Capture Action Grid -->
+            <Border Style="{StaticResource SurfacePanel}" Padding="18,16" Margin="0,0,0,20">
                 <StackPanel>
-                    <TextBlock Text="{DynamicResource CaptureHub_QuickActionsTitle}" Style="{StaticResource SectionHeadingText}" Margin="0,0,0,12" />
-                    <WrapPanel Orientation="Horizontal">
-                        <!-- Region -->
-                        <Button Style="{StaticResource PrimaryButton}" Padding="14,10" MinHeight="52" MinWidth="172" Margin="0,0,10,10"
-                                HorizontalContentAlignment="Left" Command="{Binding CaptureRegionCommand}">
-                            <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="&#xE722;" Style="{StaticResource GlyphIcon}" FontSize="17" Margin="0,0,10,0" VerticalAlignment="Center"
-                                           Foreground="{DynamicResource PrimaryCtaFgBrush}" />
-                                <StackPanel>
-                                    <TextBlock Text="{DynamicResource Tray_CaptureRegion}" FontSize="13" FontWeight="SemiBold"
+                    <DockPanel Margin="0,0,0,12" LastChildFill="False">
+                        <TextBlock DockPanel.Dock="Left" Text="{DynamicResource CaptureHub_QuickActionsTitle}"
+                                   Style="{StaticResource SectionHeadingText}" VerticalAlignment="Center" />
+                    </DockPanel>
+
+                    <UniformGrid x:Name="QuickActionsGrid" Columns="4" Margin="-5,0,-5,0">
+                        <!-- 1. Capture Region (Primary Hero) -->
+                        <Button Style="{StaticResource PrimaryButton}" Padding="12,10" Height="62" Margin="5"
+                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                                Command="{Binding CaptureRegionCommand}">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Border Grid.Column="0" Width="34" Height="34" CornerRadius="8" Background="#24000000"
+                                        Margin="0,0,10,0" VerticalAlignment="Center">
+                                    <TextBlock Text="&#xE722;" Style="{StaticResource GlyphIcon}" FontSize="16"
+                                               Foreground="{DynamicResource PrimaryCtaFgBrush}"
+                                               HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Border>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <TextBlock Text="{DynamicResource Tray_CaptureRegion}" FontSize="12.5" FontWeight="SemiBold"
+                                               TextTrimming="CharacterEllipsis"
                                                Foreground="{DynamicResource PrimaryCtaFgBrush}" />
-                                    <TextBlock Text="{Binding RegionShortcutLabel}" FontSize="10.5" Opacity="0.82"
+                                    <TextBlock Text="{Binding RegionShortcutLabel}" FontSize="10.5" Opacity="0.78"
+                                               TextTrimming="CharacterEllipsis" Margin="0,1,0,0"
                                                Foreground="{DynamicResource PrimaryCtaFgBrush}" />
                                 </StackPanel>
-                            </StackPanel>
+                            </Grid>
                         </Button>
 
-                        <!-- Active Window -->
-                        <Button Style="{StaticResource SecondaryButton}" Padding="13,10" MinHeight="52" MinWidth="162" Margin="0,0,10,10"
-                                HorizontalContentAlignment="Left" Command="{Binding CaptureActiveWindowCommand}">
-                            <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="&#xE737;" Style="{StaticResource GlyphIcon}" FontSize="16" Margin="0,0,10,0" VerticalAlignment="Center" />
-                                <StackPanel>
-                                    <TextBlock Text="{DynamicResource Tray_CaptureWindow}" FontSize="12.5" FontWeight="SemiBold" />
-                                    <TextBlock Text="{Binding WindowShortcutLabel}" Style="{StaticResource CaptionText}" FontSize="10.5" />
+                        <!-- 2. Active Window -->
+                        <Button Style="{StaticResource SecondaryButton}" Padding="12,10" Height="62" Margin="5"
+                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                                Command="{Binding CaptureActiveWindowCommand}">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Border Grid.Column="0" Width="34" Height="34" CornerRadius="8" Background="{DynamicResource ControlPressedBrush}"
+                                        Margin="0,0,10,0" VerticalAlignment="Center">
+                                    <TextBlock Text="&#xE737;" Style="{StaticResource GlyphIcon}" FontSize="15"
+                                               Foreground="{DynamicResource AccentBrush}"
+                                               HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Border>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <TextBlock Text="{DynamicResource Tray_CaptureWindow}" FontSize="12.5" FontWeight="SemiBold"
+                                               TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{Binding WindowShortcutLabel}" Style="{StaticResource CaptionText}" FontSize="10.5"
+                                               TextTrimming="CharacterEllipsis" Margin="0,1,0,0" />
                                 </StackPanel>
-                            </StackPanel>
+                            </Grid>
                         </Button>
 
-                        <!-- Fullscreen -->
-                        <Button Style="{StaticResource SecondaryButton}" Padding="13,10" MinHeight="52" MinWidth="162" Margin="0,0,10,10"
-                                HorizontalContentAlignment="Left" Command="{Binding CaptureFullscreenCommand}">
-                            <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="&#xE7F4;" Style="{StaticResource GlyphIcon}" FontSize="16" Margin="0,0,10,0" VerticalAlignment="Center" />
-                                <StackPanel>
-                                    <TextBlock Text="{DynamicResource Tray_CaptureFullscreen}" FontSize="12.5" FontWeight="SemiBold" />
-                                    <TextBlock Text="{Binding FullscreenShortcutLabel}" Style="{StaticResource CaptionText}" FontSize="10.5" />
+                        <!-- 3. Fullscreen -->
+                        <Button Style="{StaticResource SecondaryButton}" Padding="12,10" Height="62" Margin="5"
+                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                                Command="{Binding CaptureFullscreenCommand}">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Border Grid.Column="0" Width="34" Height="34" CornerRadius="8" Background="{DynamicResource ControlPressedBrush}"
+                                        Margin="0,0,10,0" VerticalAlignment="Center">
+                                    <TextBlock Text="&#xE7F4;" Style="{StaticResource GlyphIcon}" FontSize="15"
+                                               Foreground="{DynamicResource AccentBrush}"
+                                               HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Border>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <TextBlock Text="{DynamicResource Tray_CaptureFullscreen}" FontSize="12.5" FontWeight="SemiBold"
+                                               TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{Binding FullscreenShortcutLabel}" Style="{StaticResource CaptionText}" FontSize="10.5"
+                                               TextTrimming="CharacterEllipsis" Margin="0,1,0,0" />
                                 </StackPanel>
-                            </StackPanel>
+                            </Grid>
                         </Button>
 
-                        <!-- Record Screen / GIF -->
-                        <Button Style="{StaticResource SecondaryButton}" Padding="13,10" MinHeight="52" MinWidth="172" Margin="0,0,10,10"
-                                HorizontalContentAlignment="Left" Command="{Binding RecordScreenCommand}">
-                            <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="&#xE7C8;" Style="{StaticResource GlyphIcon}" FontSize="16" Foreground="#EF4444" Margin="0,0,10,0" VerticalAlignment="Center" />
-                                <StackPanel>
-                                    <TextBlock Text="{DynamicResource Tray_RecordScreen}" FontSize="12.5" FontWeight="SemiBold" />
-                                    <TextBlock Text="{Binding RecordShortcutLabel}" Style="{StaticResource CaptionText}" FontSize="10.5" />
+                        <!-- 4. Repeat Last Region -->
+                        <Button Style="{StaticResource SecondaryButton}" Padding="12,10" Height="62" Margin="5"
+                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                                Command="{Binding CaptureRepeatLastCommand}">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Border Grid.Column="0" Width="34" Height="34" CornerRadius="8" Background="{DynamicResource ControlPressedBrush}"
+                                        Margin="0,0,10,0" VerticalAlignment="Center">
+                                    <TextBlock Text="&#xE72C;" Style="{StaticResource GlyphIcon}" FontSize="15"
+                                               Foreground="{DynamicResource AccentBrush}"
+                                               HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Border>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <TextBlock Text="{DynamicResource Capture_HotkeyRepeat}" FontSize="12.5" FontWeight="SemiBold"
+                                               TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{Binding RepeatShortcutLabel}" Style="{StaticResource CaptionText}" FontSize="10.5"
+                                               TextTrimming="CharacterEllipsis" Margin="0,1,0,0" />
                                 </StackPanel>
-                            </StackPanel>
+                            </Grid>
                         </Button>
 
-                        <!-- Scrolling Capture -->
-                        <Button Style="{StaticResource SecondaryButton}" Padding="13,10" MinHeight="52" MinWidth="162" Margin="0,0,10,10"
-                                HorizontalContentAlignment="Left" Command="{Binding CaptureScrollingCommand}">
-                            <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="&#xE8C8;" Style="{StaticResource GlyphIcon}" FontSize="16" Margin="0,0,10,0" VerticalAlignment="Center" />
-                                <StackPanel>
-                                    <TextBlock Text="{DynamicResource Tray_CaptureScrolling}" FontSize="12.5" FontWeight="SemiBold" />
-                                    <TextBlock Text="{DynamicResource CaptureHub_ScrollSub}" Style="{StaticResource CaptionText}" FontSize="10.5" />
+                        <!-- 5. Record Screen (Video / GIF) -->
+                        <Button Style="{StaticResource SecondaryButton}" Padding="12,10" Height="62" Margin="5"
+                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                                Command="{Binding RecordScreenCommand}">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Border Grid.Column="0" Width="34" Height="34" CornerRadius="8" Background="#24EF4444"
+                                        Margin="0,0,10,0" VerticalAlignment="Center">
+                                    <TextBlock Text="&#xE7C8;" Style="{StaticResource GlyphIcon}" FontSize="15"
+                                               Foreground="#EF4444"
+                                               HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Border>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <TextBlock Text="{DynamicResource Tray_RecordScreen}" FontSize="12.5" FontWeight="SemiBold"
+                                               TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{Binding RecordShortcutLabel}" Style="{StaticResource CaptionText}" FontSize="10.5"
+                                               TextTrimming="CharacterEllipsis" Margin="0,1,0,0" />
                                 </StackPanel>
-                            </StackPanel>
+                            </Grid>
                         </Button>
 
-                        <!-- Instant OCR -->
-                        <Button Style="{StaticResource SecondaryButton}" Padding="13,10" MinHeight="52" MinWidth="162" Margin="0,0,10,10"
-                                HorizontalContentAlignment="Left" Command="{Binding CaptureOcrCommand}">
-                            <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="&#xE8D2;" Style="{StaticResource GlyphIcon}" FontSize="16" Margin="0,0,10,0" VerticalAlignment="Center" />
-                                <StackPanel>
-                                    <TextBlock Text="{DynamicResource Tray_CaptureOcr}" FontSize="12.5" FontWeight="SemiBold" />
-                                    <TextBlock Text="{Binding OcrShortcutLabel}" Style="{StaticResource CaptionText}" FontSize="10.5" />
+                        <!-- 6. Scrolling Capture -->
+                        <Button Style="{StaticResource SecondaryButton}" Padding="12,10" Height="62" Margin="5"
+                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                                Command="{Binding CaptureScrollingCommand}">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Border Grid.Column="0" Width="34" Height="34" CornerRadius="8" Background="{DynamicResource ControlPressedBrush}"
+                                        Margin="0,0,10,0" VerticalAlignment="Center">
+                                    <TextBlock Text="&#xE8C8;" Style="{StaticResource GlyphIcon}" FontSize="15"
+                                               Foreground="{DynamicResource AccentBrush}"
+                                               HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Border>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <TextBlock Text="{DynamicResource Tray_CaptureScrolling}" FontSize="12.5" FontWeight="SemiBold"
+                                               TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{DynamicResource CaptureHub_ScrollSub}" Style="{StaticResource CaptionText}" FontSize="10.5"
+                                               TextTrimming="CharacterEllipsis" Margin="0,1,0,0" />
                                 </StackPanel>
-                            </StackPanel>
+                            </Grid>
                         </Button>
 
-                        <!-- Color Picker -->
-                        <Button Style="{StaticResource SecondaryButton}" Padding="13,10" MinHeight="52" MinWidth="162" Margin="0,0,10,10"
-                                HorizontalContentAlignment="Left" Command="{Binding ColorPickerCommand}">
-                            <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="&#xEF3C;" Style="{StaticResource GlyphIcon}" FontSize="16" Margin="0,0,10,0" VerticalAlignment="Center" />
-                                <StackPanel>
-                                    <TextBlock Text="{DynamicResource Tray_ColorPicker}" FontSize="12.5" FontWeight="SemiBold" />
-                                    <TextBlock Text="{Binding ColorShortcutLabel}" Style="{StaticResource CaptionText}" FontSize="10.5" />
+                        <!-- 7. Instant Screen OCR -->
+                        <Button Style="{StaticResource SecondaryButton}" Padding="12,10" Height="62" Margin="5"
+                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                                Command="{Binding CaptureOcrCommand}">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Border Grid.Column="0" Width="34" Height="34" CornerRadius="8" Background="{DynamicResource ControlPressedBrush}"
+                                        Margin="0,0,10,0" VerticalAlignment="Center">
+                                    <TextBlock Text="&#xE8D2;" Style="{StaticResource GlyphIcon}" FontSize="15"
+                                               Foreground="{DynamicResource AccentBrush}"
+                                               HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Border>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <TextBlock Text="{DynamicResource Tray_CaptureOcr}" FontSize="12.5" FontWeight="SemiBold"
+                                               TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{Binding OcrShortcutLabel}" Style="{StaticResource CaptionText}" FontSize="10.5"
+                                               TextTrimming="CharacterEllipsis" Margin="0,1,0,0" />
                                 </StackPanel>
-                            </StackPanel>
+                            </Grid>
                         </Button>
 
-                        <!-- Repeat Last Region -->
-                        <Button Style="{StaticResource SecondaryButton}" Padding="13,10" MinHeight="52" MinWidth="162" Margin="0,0,10,10"
-                                HorizontalContentAlignment="Left" Command="{Binding CaptureRepeatLastCommand}">
-                            <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="&#xE72C;" Style="{StaticResource GlyphIcon}" FontSize="16" Margin="0,0,10,0" VerticalAlignment="Center" />
-                                <StackPanel>
-                                    <TextBlock Text="{DynamicResource Capture_HotkeyRepeat}" FontSize="12.5" FontWeight="SemiBold" />
-                                    <TextBlock Text="{Binding RepeatShortcutLabel}" Style="{StaticResource CaptionText}" FontSize="10.5" />
+                        <!-- 8. Color Picker -->
+                        <Button Style="{StaticResource SecondaryButton}" Padding="12,10" Height="62" Margin="5"
+                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                                Command="{Binding ColorPickerCommand}">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Border Grid.Column="0" Width="34" Height="34" CornerRadius="8" Background="{DynamicResource ControlPressedBrush}"
+                                        Margin="0,0,10,0" VerticalAlignment="Center">
+                                    <TextBlock Text="&#xEF3C;" Style="{StaticResource GlyphIcon}" FontSize="15"
+                                               Foreground="{DynamicResource AccentBrush}"
+                                               HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Border>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <TextBlock Text="{DynamicResource Tray_ColorPicker}" FontSize="12.5" FontWeight="SemiBold"
+                                               TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{Binding ColorShortcutLabel}" Style="{StaticResource CaptionText}" FontSize="10.5"
+                                               TextTrimming="CharacterEllipsis" Margin="0,1,0,0" />
                                 </StackPanel>
-                            </StackPanel>
+                            </Grid>
                         </Button>
-                    </WrapPanel>
+                    </UniformGrid>
 
-                    <!-- Secondary Utilities Row: Delay & Clipboard Actions -->
-                    <Border Height="1" Background="{DynamicResource HairlineBorderBrush}" Margin="0,4,0,12" />
-                    <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <TextBlock Text="{DynamicResource Tray_CaptureDelay}" Style="{StaticResource CaptionText}"
-                                   FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,8,6" />
-                        <Button Style="{StaticResource GhostButton}" Padding="10,5" MinHeight="28" Margin="0,0,6,6" FontSize="12"
-                                Command="{Binding CaptureDelayCommand}" CommandParameter="3" Content="3s" />
-                        <Button Style="{StaticResource GhostButton}" Padding="10,5" MinHeight="28" Margin="0,0,6,6" FontSize="12"
-                                Command="{Binding CaptureDelayCommand}" CommandParameter="5" Content="5s" />
-                        <Button Style="{StaticResource GhostButton}" Padding="10,5" MinHeight="28" Margin="0,0,16,6" FontSize="12"
-                                Command="{Binding CaptureDelayCommand}" CommandParameter="10" Content="10s" />
+                    <!-- Clean Utility Footer Strip: Delay Pills (Left) & Clipboard Actions (Right) -->
+                    <Border Height="1" Background="{DynamicResource HairlineBorderBrush}" Margin="0,12,0,12" />
+                    <DockPanel LastChildFill="False">
+                        <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="&#xE916;" Style="{StaticResource GlyphIcon}" FontSize="13"
+                                       Foreground="{DynamicResource TextTertiaryBrush}" VerticalAlignment="Center" Margin="0,0,7,0" />
+                            <TextBlock Text="{DynamicResource Tray_CaptureDelay}" Style="{StaticResource CaptionText}"
+                                       FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,10,0" />
+                            <Border Background="{DynamicResource ControlPressedBrush}" CornerRadius="7" Padding="3">
+                                <StackPanel Orientation="Horizontal">
+                                    <Button Style="{StaticResource GhostButton}" Padding="10,4" MinHeight="26" FontSize="11.5"
+                                            Command="{Binding CaptureDelayCommand}" CommandParameter="3" Content="3s" />
+                                    <Button Style="{StaticResource GhostButton}" Padding="10,4" MinHeight="26" FontSize="11.5" Margin="2,0,0,0"
+                                            Command="{Binding CaptureDelayCommand}" CommandParameter="5" Content="5s" />
+                                    <Button Style="{StaticResource GhostButton}" Padding="10,4" MinHeight="26" FontSize="11.5" Margin="2,0,0,0"
+                                            Command="{Binding CaptureDelayCommand}" CommandParameter="10" Content="10s" />
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
 
-                        <Button Style="{StaticResource SecondaryButton}" Padding="11,5" MinHeight="28" Margin="0,0,8,6" FontSize="12"
-                                Command="{Binding EditFromClipboardCommand}">
-                            <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="&#xE70F;" Style="{StaticResource GlyphIcon}" FontSize="11.5" Margin="0,0,6,0" />
-                                <TextBlock Text="{DynamicResource CaptureHub_EditClipboard}" VerticalAlignment="Center" />
-                            </StackPanel>
-                        </Button>
-                        <Button Style="{StaticResource SecondaryButton}" Padding="11,5" MinHeight="28" Margin="0,0,0,6" FontSize="12"
-                                Command="{Binding PinFromClipboardCommand}">
-                            <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="&#xE718;" Style="{StaticResource GlyphIcon}" FontSize="11.5" Margin="0,0,6,0" />
-                                <TextBlock Text="{DynamicResource CaptureHub_PinClipboard}" VerticalAlignment="Center" />
-                            </StackPanel>
-                        </Button>
-                    </WrapPanel>
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button Style="{StaticResource SecondaryButton}" Padding="12,5" MinHeight="30" Margin="0,0,8,0" FontSize="12"
+                                    Command="{Binding EditFromClipboardCommand}">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="&#xE70F;" Style="{StaticResource GlyphIcon}" FontSize="11.5" Margin="0,0,6,0" />
+                                    <TextBlock Text="{DynamicResource CaptureHub_EditClipboard}" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                            <Button Style="{StaticResource SecondaryButton}" Padding="12,5" MinHeight="30" FontSize="12"
+                                    Command="{Binding PinFromClipboardCommand}"
+                                    ToolTip="{Binding PinClipboardShortcutLabel}">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="&#xE718;" Style="{StaticResource GlyphIcon}" FontSize="11.5" Margin="0,0,6,0" />
+                                    <TextBlock Text="{DynamicResource CaptureHub_PinClipboard}" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
+                    </DockPanel>
                 </StackPanel>
             </Border>
 
-            <!-- Recent Captures Gallery Header & Filters -->
+            <!-- Recent Captures Gallery Header & Instant In-Memory Filters -->
             <Grid Margin="0,0,0,12">
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <TextBlock Text="{DynamicResource CaptureHub_RecentGalleryTitle}" Style="{StaticResource SectionHeadingText}" VerticalAlignment="Center" />
@@ -201,7 +313,7 @@
                         Command="{Binding RefreshCommand}" Content="{DynamicResource Action_Refresh}" />
             </Grid>
 
-            <WrapPanel Margin="0,0,0,16" VerticalAlignment="Center">
+            <WrapPanel Margin="0,0,0,14" VerticalAlignment="Center">
                 <TextBox x:Name="SearchBox" Width="260" MinHeight="34" Margin="0,0,12,8"
                          Text="{Binding SearchQuery, UpdateSourceTrigger=PropertyChanged}"
                          Tag="{DynamicResource CaptureHub_SearchPlaceholder}"
@@ -246,23 +358,25 @@
                 </StackPanel>
             </Border>
 
-            <!-- Visual Captures Grid -->
-            <ItemsControl ItemsSource="{Binding Captures}"
+            <!-- Progressive Async-Thumbnail Responsive Captures Grid -->
+            <ItemsControl x:Name="GalleryItemsControl"
+                          ItemsSource="{Binding Captures}"
+                          Margin="-6,0,-6,0"
                           Visibility="{Binding HasCaptures, Converter={StaticResource BoolToVis}}">
                 <ItemsControl.ItemsPanel>
                     <ItemsPanelTemplate>
-                        <WrapPanel Orientation="Horizontal" />
+                        <UniformGrid Columns="3" Loaded="GalleryUniformGrid_OnLoaded" />
                     </ItemsPanelTemplate>
                 </ItemsControl.ItemsPanel>
                 <ItemsControl.ItemTemplate>
                     <DataTemplate>
-                        <Border Width="296" Margin="0,0,12,12" Padding="11"
+                        <Border Margin="6" Padding="11"
                                 Style="{StaticResource SurfacePanel}"
                                 svc:FileDragOutHelper.FilePath="{Binding FilePath}"
                                 ToolTipService.InitialShowDelay="650">
                             <StackPanel>
-                                <!-- Clickable Thumbnail (opens in OS default photo/media viewer) -->
-                                <Border Height="148" CornerRadius="7" ClipToBounds="True" Cursor="Hand"
+                                <!-- Clickable Thumbnail (async off-UI-thread decode; click opens in OS default viewer) -->
+                                <Border Height="154" CornerRadius="7" ClipToBounds="True" Cursor="Hand"
                                         Background="{DynamicResource InputFillBrush}"
                                         BorderBrush="{DynamicResource HairlineBorderBrush}" BorderThickness="1"
                                         MouseLeftButtonUp="GalleryThumbnail_OnMouseLeftButtonUp"
@@ -271,7 +385,7 @@
                                         <TextBlock Text="&#xE714;" Style="{StaticResource GlyphIcon}" FontSize="26"
                                                    Foreground="{DynamicResource TextTertiaryBrush}"
                                                    HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                        <Image Source="{Binding ThumbnailPath, Converter={StaticResource FilePathToImg}}"
+                                        <Image Source="{Binding ThumbnailBitmap}"
                                                Stretch="UniformToFill" />
                                         <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="6"
                                                 Padding="6,2" CornerRadius="4" Background="#CC111218">
@@ -348,6 +462,16 @@
                     </DataTemplate>
                 </ItemsControl.ItemTemplate>
             </ItemsControl>
+
+            <!-- Progressive Load More Button -->
+            <Button Style="{StaticResource SecondaryButton}"
+                    HorizontalAlignment="Center"
+                    Margin="0,14,0,4"
+                    Padding="20,7"
+                    MinHeight="34"
+                    Visibility="{Binding HasMoreCaptures, Converter={StaticResource BoolToVis}}"
+                    Command="{Binding LoadMoreCommand}"
+                    Content="{DynamicResource CaptureHub_LoadMore}" />
         </StackPanel>
     </ScrollViewer>
 </UserControl>

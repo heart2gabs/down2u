@@ -1176,6 +1176,7 @@
     <sys:String x:Key="CaptureHub_SearchPlaceholder">Buscar por nombre o texto OCR...</sys:String>
     <sys:String x:Key="CaptureHub_EmptyTitle">No se encontraron capturas</sys:String>
     <sys:String x:Key="CaptureHub_EmptySubtitle">Usa los botones de arriba o tus atajos globales para capturar pantalla, grabar video o extraer texto.</sys:String>
+    <sys:String x:Key="CaptureHub_LoadMore">Cargar más capturas</sys:String>
 
     <!-- Vista Flotante, Visor y Papelera -->
     <sys:String x:Key="Capture_ClickToOpenViewer">Clic para abrir</sys:String>

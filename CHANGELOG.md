@@ -4,6 +4,17 @@ All notable changes to **down2u** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.1.1] - 2026-12-20
+
+### Improved & Fixed — Capture Hub Grid Polish, Zero-Freeze Async Gallery & Drag-to-Reorder Sidebar
+- **Symmetric Quick Actions Grid (`CaptureHubView`)**: Replaced the uneven variable-width `WrapPanel` with a balanced responsive `4×2` (`2×4` on narrow windows) `UniformGrid` of equal-height cards with aligned icon tiles, clean ellipsis truncation, and a unified utility bar for delayed capture (`3s | 5s | 10s`) and clipboard actions.
+- **Eliminated Capture Hub Opening & Filter-Switch Freezes (`CaptureHubViewModel`, `CaptureHubView`)**:
+  - Replaced synchronous UI-thread image decoding (`FilePathToImageConverter`) on 120+ captures with a thread-safe bounded off-UI-thread LRU thumbnail decoder (`CaptureGalleryThumbnailCache`, max 3 concurrent workers, `DispatcherPriority.Background`, automatic cancellation on filter change) and removed all UI-thread `File.Exists` checks.
+  - Switched filter pills (`All`, `Screenshots`, `Recordings`, `GIFs`, `Favorites`) and debounced search to instant in-memory filtering that preserves already-decoded thumbnails with zero SQLite re-queries.
+  - Added progressive gallery paging (`24` cards initially + automatic scroll-to-load-more + explicit *Load more* button) in a responsive uniform `3/2/1`-column grid.
+- **Drag-and-Drop Sidebar Navigation Reordering (`MainWindow`, `SidebarNavOrderHelper`, `AppSettings`, `SettingsService`)**:
+  - Enabled direct drag-and-drop reordering across all 6 primary sidebar tabs (*Home*, *Downloads*, *History*, *Converter*, *Tools*, *Capture*) with a live insertion indicator bar, zero interference with click navigation or file drop overlays, and automatic persistence across restarts (`AppSettings.SidebarNavOrder`).
+
 ## [3.1.0] - 2026-12-20
 
 ### Added — Capture Hub Pro, Instant Editor Pro, WGC Hardware Recording & Native Windows OCR

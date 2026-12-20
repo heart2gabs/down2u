@@ -72,25 +72,35 @@
                     </StackPanel>
                 </Grid>
 
-                <!-- Primary Navigation -->
-                <StackPanel Grid.Row="1">
-                    <RadioButton Style="{StaticResource NavItemStyle}" GroupName="PrimaryNav"
-                                 IsChecked="{Binding IsHomeSelected, Mode=OneWay}"
-                                 Command="{Binding NavigateHomeCommand}"
-                                 ToolTip="{DynamicResource Nav_Home}"
-                                 AutomationProperties.Name="{DynamicResource Nav_Home}">
-                        <StackPanel Orientation="Horizontal">
-                            <TextBlock Text="&#xE80F;" Style="{StaticResource GlyphIcon}" FontSize="15" Width="22" />
-                            <TextBlock Text="{DynamicResource Nav_Home}" Margin="12,0,0,0" VerticalAlignment="Center"
-                                       Visibility="{Binding IsCompactSidebar, Converter={StaticResource InverseBoolToVis}}" />
-                        </StackPanel>
-                    </RadioButton>
+                <!-- Primary Navigation (drag-and-drop reorderable, persisted in AppSettings.SidebarNavOrder) -->
+                <Grid x:Name="PrimaryNavHost" Grid.Row="1">
+                    <StackPanel x:Name="PrimaryNavPanel"
+                                AllowDrop="True"
+                                PreviewMouseLeftButtonDown="PrimaryNav_OnPreviewMouseLeftButtonDown"
+                                PreviewMouseMove="PrimaryNav_OnPreviewMouseMove"
+                                PreviewMouseLeftButtonUp="PrimaryNav_OnPreviewMouseLeftButtonUp"
+                                DragOver="PrimaryNav_OnDragOver"
+                                DragLeave="PrimaryNav_OnDragLeave"
+                                Drop="PrimaryNav_OnDrop">
+                        <RadioButton x:Name="NavHomeBtn" Tag="home"
+                                     Style="{StaticResource NavItemStyle}" GroupName="PrimaryNav"
+                                     IsChecked="{Binding IsHomeSelected, Mode=OneWay}"
+                                     Command="{Binding NavigateHomeCommand}"
+                                     ToolTip="{DynamicResource Nav_Home}"
+                                     AutomationProperties.Name="{DynamicResource Nav_Home}">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="&#xE80F;" Style="{StaticResource GlyphIcon}" FontSize="15" Width="22" />
+                                <TextBlock Text="{DynamicResource Nav_Home}" Margin="12,0,0,0" VerticalAlignment="Center"
+                                           Visibility="{Binding IsCompactSidebar, Converter={StaticResource InverseBoolToVis}}" />
+                            </StackPanel>
+                        </RadioButton>
 
-                    <RadioButton Style="{StaticResource NavItemStyle}" GroupName="PrimaryNav"
-                                 IsChecked="{Binding IsDownloadsSelected, Mode=OneWay}"
-                                 Command="{Binding NavigateDownloadsCommand}"
-                                 ToolTip="{DynamicResource Nav_Downloads}"
-                                 AutomationProperties.Name="{DynamicResource Nav_Downloads}">
+                        <RadioButton x:Name="NavDownloadsBtn" Tag="downloads"
+                                     Style="{StaticResource NavItemStyle}" GroupName="PrimaryNav"
+                                     IsChecked="{Binding IsDownloadsSelected, Mode=OneWay}"
+                                     Command="{Binding NavigateDownloadsCommand}"
+                                     ToolTip="{DynamicResource Nav_Downloads}"
+                                     AutomationProperties.Name="{DynamicResource Nav_Downloads}">
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
@@ -138,28 +148,30 @@
                         </Grid>
                     </RadioButton>
 
-                    <RadioButton Style="{StaticResource NavItemStyle}" GroupName="PrimaryNav"
-                                 IsChecked="{Binding IsHistorySelected, Mode=OneWay}"
-                                 Command="{Binding NavigateHistoryCommand}"
-                                 ToolTip="{DynamicResource Nav_History}"
-                                 AutomationProperties.Name="{DynamicResource Nav_History}">
-                        <StackPanel Orientation="Horizontal">
-                            <TextBlock Text="&#xE81C;" Style="{StaticResource GlyphIcon}" FontSize="15" Width="22" />
-                            <TextBlock Text="{DynamicResource Nav_History}" Margin="12,0,0,0" VerticalAlignment="Center"
-                                       Visibility="{Binding IsCompactSidebar, Converter={StaticResource InverseBoolToVis}}" />
-                        </StackPanel>
-                    </RadioButton>
+                        <RadioButton x:Name="NavHistoryBtn" Tag="history"
+                                     Style="{StaticResource NavItemStyle}" GroupName="PrimaryNav"
+                                     IsChecked="{Binding IsHistorySelected, Mode=OneWay}"
+                                     Command="{Binding NavigateHistoryCommand}"
+                                     ToolTip="{DynamicResource Nav_History}"
+                                     AutomationProperties.Name="{DynamicResource Nav_History}">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="&#xE81C;" Style="{StaticResource GlyphIcon}" FontSize="15" Width="22" />
+                                <TextBlock Text="{DynamicResource Nav_History}" Margin="12,0,0,0" VerticalAlignment="Center"
+                                           Visibility="{Binding IsCompactSidebar, Converter={StaticResource InverseBoolToVis}}" />
+                            </StackPanel>
+                        </RadioButton>
 
-                    <!-- Clean Separator between Core Downloads Navigation & Local Tools / Future Features -->
-                    <Border Height="1" Margin="16,12,16,12" Opacity="0.85"
-                            Background="{DynamicResource ControlBorderBrush}"
-                            SnapsToDevicePixels="True" />
+                        <!-- Clean Separator between Top 3 & Next 3 Primary Navigation Items -->
+                        <Border x:Name="NavSectionSeparator" Height="1" Margin="16,12,16,12" Opacity="0.85"
+                                Background="{DynamicResource ControlBorderBrush}"
+                                SnapsToDevicePixels="True" />
 
-                    <RadioButton Style="{StaticResource NavItemStyle}" GroupName="PrimaryNav"
-                                 IsChecked="{Binding IsConverterSelected, Mode=OneWay}"
-                                 Command="{Binding NavigateConverterCommand}"
-                                 ToolTip="{DynamicResource Nav_Converter}"
-                                 AutomationProperties.Name="{DynamicResource Nav_Converter}">
+                        <RadioButton x:Name="NavConverterBtn" Tag="converter"
+                                     Style="{StaticResource NavItemStyle}" GroupName="PrimaryNav"
+                                     IsChecked="{Binding IsConverterSelected, Mode=OneWay}"
+                                     Command="{Binding NavigateConverterCommand}"
+                                     ToolTip="{DynamicResource Nav_Converter}"
+                                     AutomationProperties.Name="{DynamicResource Nav_Converter}">
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
@@ -206,47 +218,61 @@
                         </Grid>
                     </RadioButton>
 
-                    <!-- Unified Local Media Tools Catalog (v2.3) -->
-                    <RadioButton Style="{StaticResource NavItemStyle}" GroupName="PrimaryNav"
-                                 IsChecked="{Binding IsToolsSelected, Mode=OneWay}"
-                                 Command="{Binding NavigateToolsCommand}"
-                                 ToolTip="{DynamicResource Nav_Tools}"
-                                 AutomationProperties.Name="{DynamicResource Nav_Tools}">
-                        <StackPanel Orientation="Horizontal">
-                            <TextBlock Text="&#xE90F;" Style="{StaticResource GlyphIcon}" FontSize="15" Width="22" />
-                            <TextBlock Text="{DynamicResource Nav_Tools}" Margin="12,0,0,0" VerticalAlignment="Center"
-                                       Visibility="{Binding IsCompactSidebar, Converter={StaticResource InverseBoolToVis}}" />
-                        </StackPanel>
-                    </RadioButton>
+                        <!-- Unified Local Media Tools Catalog (v2.3) -->
+                        <RadioButton x:Name="NavToolsBtn" Tag="tools"
+                                     Style="{StaticResource NavItemStyle}" GroupName="PrimaryNav"
+                                     IsChecked="{Binding IsToolsSelected, Mode=OneWay}"
+                                     Command="{Binding NavigateToolsCommand}"
+                                     ToolTip="{DynamicResource Nav_Tools}"
+                                     AutomationProperties.Name="{DynamicResource Nav_Tools}">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="&#xE90F;" Style="{StaticResource GlyphIcon}" FontSize="15" Width="22" />
+                                <TextBlock Text="{DynamicResource Nav_Tools}" Margin="12,0,0,0" VerticalAlignment="Center"
+                                           Visibility="{Binding IsCompactSidebar, Converter={StaticResource InverseBoolToVis}}" />
+                            </StackPanel>
+                        </RadioButton>
 
-                    <!-- Dedicated Screen Capture & Recording Hub (Ctrl+U) -->
-                    <RadioButton Style="{StaticResource NavItemStyle}" GroupName="PrimaryNav"
-                                 IsChecked="{Binding IsCaptureHubSelected, Mode=OneWay}"
-                                 Command="{Binding NavigateCaptureHubCommand}"
-                                 ToolTip="{DynamicResource Nav_Capture}"
-                                 AutomationProperties.Name="{DynamicResource Nav_Capture}">
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <Grid Grid.Column="0" Width="22" Height="22">
-                                <TextBlock Text="&#xE722;" Style="{StaticResource GlyphIcon}" FontSize="15" />
-                                <Ellipse Width="7" Height="7" HorizontalAlignment="Right" VerticalAlignment="Top"
-                                         Margin="0,-1,-2,0" Fill="#EF4444"
-                                         Visibility="{Binding CaptureHub.IsRecordingActive, Converter={StaticResource BoolToVis}}" />
+                        <!-- Dedicated Screen Capture & Recording Hub (Ctrl+U) -->
+                        <RadioButton x:Name="NavCaptureHubBtn" Tag="capture"
+                                     Style="{StaticResource NavItemStyle}" GroupName="PrimaryNav"
+                                     IsChecked="{Binding IsCaptureHubSelected, Mode=OneWay}"
+                                     Command="{Binding NavigateCaptureHubCommand}"
+                                     ToolTip="{DynamicResource Nav_Capture}"
+                                     AutomationProperties.Name="{DynamicResource Nav_Capture}">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <Grid Grid.Column="0" Width="22" Height="22">
+                                    <TextBlock Text="&#xE722;" Style="{StaticResource GlyphIcon}" FontSize="15" />
+                                    <Ellipse Width="7" Height="7" HorizontalAlignment="Right" VerticalAlignment="Top"
+                                             Margin="0,-1,-2,0" Fill="#EF4444"
+                                             Visibility="{Binding CaptureHub.IsRecordingActive, Converter={StaticResource BoolToVis}}" />
+                                </Grid>
+                                <TextBlock Grid.Column="1" Text="{DynamicResource Nav_Capture}" Margin="12,0,0,0" VerticalAlignment="Center"
+                                           Visibility="{Binding IsCompactSidebar, Converter={StaticResource InverseBoolToVis}}" />
+                                <Border Grid.Column="2" Padding="6,1.5" CornerRadius="5" VerticalAlignment="Center"
+                                        Background="#33EF4444"
+                                        Visibility="{Binding CaptureHub.IsRecordingActive, Converter={StaticResource BoolToVis}}">
+                                    <TextBlock Text="REC" FontSize="10" FontWeight="Bold" Foreground="#FCA5A5" />
+                                </Border>
                             </Grid>
-                            <TextBlock Grid.Column="1" Text="{DynamicResource Nav_Capture}" Margin="12,0,0,0" VerticalAlignment="Center"
-                                       Visibility="{Binding IsCompactSidebar, Converter={StaticResource InverseBoolToVis}}" />
-                            <Border Grid.Column="2" Padding="6,1.5" CornerRadius="5" VerticalAlignment="Center"
-                                    Background="#33EF4444"
-                                    Visibility="{Binding CaptureHub.IsRecordingActive, Converter={StaticResource BoolToVis}}">
-                                <TextBlock Text="REC" FontSize="10" FontWeight="Bold" Foreground="#FCA5A5" />
-                            </Border>
-                        </Grid>
-                    </RadioButton>
-                </StackPanel>
+                        </RadioButton>
+                    </StackPanel>
+
+                    <!-- Crisp Drop Insertion Indicator Line during Sidebar Drag-Reorder -->
+                    <Border x:Name="NavDropIndicator"
+                            Height="2.5"
+                            CornerRadius="1.5"
+                            Margin="12,0"
+                            VerticalAlignment="Top"
+                            HorizontalAlignment="Stretch"
+                            Background="{DynamicResource AccentBrush}"
+                            IsHitTestVisible="False"
+                            Visibility="Collapsed" />
+                </Grid>
 
                 <!-- Settings + subtle dynamic version label anchored cleanly at bottom -->
                 <StackPanel Grid.Row="2">

@@ -1176,6 +1176,7 @@
     <sys:String x:Key="CaptureHub_SearchPlaceholder">Search by filename or OCR text...</sys:String>
     <sys:String x:Key="CaptureHub_EmptyTitle">No captures found</sys:String>
     <sys:String x:Key="CaptureHub_EmptySubtitle">Use the actions above or your global hotkeys to capture screenshots, record video, or extract text.</sys:String>
+    <sys:String x:Key="CaptureHub_LoadMore">Load more captures</sys:String>
 
     <!-- Floating Preview, Viewer & Trash -->
     <sys:String x:Key="Capture_ClickToOpenViewer">Click to open</sys:String>

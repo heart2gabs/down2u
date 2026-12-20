@@ -341,4 +341,45 @@ public sealed class V31CaptureProTests
         var coordinatorCs = File.ReadAllText(Path.Combine(appDir, "Services", "CaptureCoordinatorService.cs"));
         Assert.Contains("OpenScreenshotInDefaultViewer", coordinatorCs, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void SidebarNavOrderHelper_NormalizesAndReordersAllSixPrimaryTabs()
+    {
+        var defaults = SidebarNavOrderHelper.CreateDefaultOrder();
+        Assert.Equal(["home", "downloads", "history", "converter", "tools", "capture"], defaults);
+
+        // Move capture above converter
+        var movedAboveConverter = SidebarNavOrderHelper.Reorder(defaults, "capture", "converter", insertAfter: false);
+        Assert.Equal(["home", "downloads", "history", "capture", "converter", "tools"], movedAboveConverter);
+
+        // Move capture all the way above home
+        var movedToTop = SidebarNavOrderHelper.Reorder(movedAboveConverter, "capture", "home", insertAfter: false);
+        Assert.Equal(["capture", "home", "downloads", "history", "converter", "tools"], movedToTop);
+
+        // Move home after tools
+        var movedAfterTools = SidebarNavOrderHelper.Reorder(movedToTop, "home", "tools", insertAfter: true);
+        Assert.Equal(["capture", "downloads", "history", "converter", "tools", "home"], movedAfterTools);
+
+        // Normalize corrupted/partial/duplicate inputs safely
+        var normalized = SidebarNavOrderHelper.NormalizeOrder(["CAPTURE", "unknown_tab", "capture", "home"]);
+        Assert.Equal(["capture", "home", "downloads", "history", "converter", "tools"], normalized);
+    }
+
+    [Fact]
+    public void CaptureHub_UsesUniformQuickActionsAsyncThumbnailsAndSidebarDragReorder()
+    {
+        var repoRoot = FindRepositoryRoot();
+        var appDir = Path.Combine(repoRoot, "src", "UniversalVideoDownloader.App");
+
+        var hubXaml = File.ReadAllText(Path.Combine(appDir, "Views", "CaptureHubView.xaml"));
+        Assert.Contains("x:Name=\"QuickActionsGrid\" Columns=\"4\"", hubXaml, StringComparison.Ordinal);
+        Assert.Contains("Source=\"{Binding ThumbnailBitmap}\"", hubXaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("Converter={StaticResource FilePathToImg}", hubXaml, StringComparison.Ordinal);
+        Assert.Contains("LoadMoreCommand", hubXaml, StringComparison.Ordinal);
+
+        var mainXaml = File.ReadAllText(Path.Combine(appDir, "MainWindow.xaml"));
+        Assert.Contains("x:Name=\"PrimaryNavPanel\"", mainXaml, StringComparison.Ordinal);
+        Assert.Contains("x:Name=\"NavDropIndicator\"", mainXaml, StringComparison.Ordinal);
+        Assert.Contains("PrimaryNav_OnDrop", mainXaml, StringComparison.Ordinal);
+    }
 }
