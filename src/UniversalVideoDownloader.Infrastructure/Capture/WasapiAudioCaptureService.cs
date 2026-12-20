@@ -182,9 +182,13 @@ public sealed class WasapiAudioCaptureService : IWasapiAudioCaptureService
         private volatile bool _micMuted;
         private double _sysVolume;
         private double _micVolume;
+        private double _currentSystemLevel;
+        private double _currentMicLevel;
         private bool _disposed;
 
         public bool HasAnyActiveStream { get; }
+        public double CurrentSystemAudioLevel => Volatile.Read(ref _currentSystemLevel);
+        public double CurrentMicrophoneLevel => Volatile.Read(ref _currentMicLevel);
 
         public WasapiAudioRecordingSession(
             string outputPcmPath,
@@ -256,6 +260,8 @@ public sealed class WasapiAudioCaptureService : IWasapiAudioCaptureService
                 return;
 
             try { _cts.Cancel(); } catch { }
+            Volatile.Write(ref _currentSystemLevel, 0.0);
+            Volatile.Write(ref _currentMicLevel, 0.0);
             foreach (var t in _threads)
             {
                 try { t.Join(1200); } catch { }
@@ -482,6 +488,8 @@ public sealed class WasapiAudioCaptureService : IWasapiAudioCaptureService
                     // Drain any transient samples captured right as pause engaged
                     while (_sysQueue.TryDequeue(out _)) { }
                     while (_micQueue.TryDequeue(out _)) { }
+                    Volatile.Write(ref _currentSystemLevel, 0.0);
+                    Volatile.Write(ref _currentMicLevel, 0.0);
                     continue;
                 }
 
@@ -498,17 +506,34 @@ public sealed class WasapiAudioCaptureService : IWasapiAudioCaptureService
                 var byteChunk = new byte[totalSamples * 2];
                 var sysGain = _sysMuted ? 0.0 : _sysVolume;
                 var micGain = _micMuted ? 0.0 : _micVolume;
+                double sysPeak = 0.0;
+                double micPeak = 0.0;
 
                 for (var i = 0; i < totalSamples; i++)
                 {
                     var sSys = sysPending.Count > 0 ? sysPending.Dequeue() : (short)0;
                     var sMic = micPending.Count > 0 ? micPending.Dequeue() : (short)0;
 
-                    var mixed = (int)Math.Round((sSys * sysGain) + (sMic * micGain));
+                    var scaledSys = sSys * sysGain;
+                    var scaledMic = sMic * micGain;
+                    var absSys = Math.Abs(scaledSys);
+                    var absMic = Math.Abs(scaledMic);
+                    if (absSys > sysPeak) sysPeak = absSys;
+                    if (absMic > micPeak) micPeak = absMic;
+
+                    var mixed = (int)Math.Round(scaledSys + scaledMic);
                     var clamped = (short)Math.Clamp(mixed, short.MinValue, short.MaxValue);
                     byteChunk[i * 2] = (byte)(clamped & 0xFF);
                     byteChunk[i * 2 + 1] = (byte)((clamped >> 8) & 0xFF);
                 }
+
+                // Perceptual meter level [0..1] with fast attack and smooth exponential decay
+                var normSys = sysPeak > 1.0 ? Math.Clamp(Math.Pow(sysPeak / 32768.0, 0.55), 0.0, 1.0) : 0.0;
+                var normMic = micPeak > 1.0 ? Math.Clamp(Math.Pow(micPeak / 32768.0, 0.55), 0.0, 1.0) : 0.0;
+                var prevSys = Volatile.Read(ref _currentSystemLevel);
+                var prevMic = Volatile.Read(ref _currentMicLevel);
+                Volatile.Write(ref _currentSystemLevel, normSys >= prevSys ? normSys : prevSys * 0.65);
+                Volatile.Write(ref _currentMicLevel, normMic >= prevMic ? normMic : prevMic * 0.65);
 
                 try
                 {

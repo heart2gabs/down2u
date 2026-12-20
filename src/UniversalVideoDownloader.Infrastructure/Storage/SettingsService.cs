@@ -507,6 +507,28 @@ public sealed class SettingsService : ISettingsService
         c.RecordingCountdownSeconds = c.RecordingCountdownSeconds is 0 or 3 or 5 ? c.RecordingCountdownSeconds : 3;
         c.RecordingSystemAudioVolume = Math.Clamp(c.RecordingSystemAudioVolume, 0.0, 2.0);
         c.RecordingMicrophoneVolume = Math.Clamp(c.RecordingMicrophoneVolume, 0.0, 2.0);
+
+        if (string.IsNullOrWhiteSpace(c.LastAnnotationColorHex) || !IsValidHexColor(c.LastAnnotationColorHex))
+            c.LastAnnotationColorHex = "#FF4D4F";
+        c.LastAnnotationThickness = Math.Clamp(c.LastAnnotationThickness, 1.0, 32.0);
+        c.LastAnnotationFontSize = Math.Clamp(c.LastAnnotationFontSize, 10.0, 96.0);
+        c.LastAnnotationOpacity = Math.Clamp(c.LastAnnotationOpacity, 0.2, 1.0);
+        c.LastBlurRadius = Math.Clamp(c.LastBlurRadius, 6, 48);
+        c.LastPixelBlockSize = Math.Clamp(c.LastPixelBlockSize, 4, 64);
+        c.ScrollingMaxFrames = Math.Clamp(c.ScrollingMaxFrames, 4, 60);
+
+        c.OcrLanguages = (c.OcrLanguages ?? ["por", "eng"])
+            .Where(l => l is "por" or "eng" or "spa")
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (c.OcrLanguages.Count == 0)
+            c.OcrLanguages = ["por", "eng"];
+
+        c.RecentPickedColors = (c.RecentPickedColors ?? [])
+            .Where(h => !string.IsNullOrWhiteSpace(h) && IsValidHexColor(h))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(16)
+            .ToList();
     }
 
     private static bool IsValidHexColor(string value)

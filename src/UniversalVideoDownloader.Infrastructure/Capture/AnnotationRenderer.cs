@@ -9,9 +9,10 @@ using UniversalVideoDownloader.Infrastructure.Media;
 namespace UniversalVideoDownloader.Infrastructure.Capture;
 
 /// <summary>
-/// Renders vector annotations and irreversible raster privacy redactions (Blur, Pixelate, Solid Redact)
-/// onto a flattened output image (<c>PNG</c>, <c>JPG</c>, or <c>WebP</c>) via offline <c>Magick.NET-Q8</c>,
-/// guaranteeing zero surviving original pixels, layers, or metadata under redacted zones.
+/// Renders vector annotations (including Spotlight, Callout, filled shapes, text background pills)
+/// and irreversible raster privacy redactions (Blur, Pixelate, Solid Redact) onto a flattened output
+/// image (<c>PNG</c>, <c>JPG</c>, or <c>WebP</c>) via offline <c>Magick.NET-Q8</c>, guaranteeing zero
+/// surviving original pixels, layers, or metadata under redacted zones.
 /// </summary>
 public sealed class AnnotationRenderer : IAnnotationRenderer
 {
@@ -59,7 +60,7 @@ public sealed class AnnotationRenderer : IAnnotationRenderer
         {
             using var finalImage = RenderEditedMagickImage(source, request, includeBeautifulPreset: true, out _);
 
-            // 4. Flatten & strip metadata so exported file is strictly a single irreversible raster layer
+            // Flatten & strip metadata so exported file is strictly a single irreversible raster layer
             finalImage.Alpha(AlphaAction.Set);
             if (request.Format == CaptureOutputFormat.Jpg)
             {
@@ -130,16 +131,25 @@ public sealed class AnnotationRenderer : IAnnotationRenderer
         var image = CreateMagickImageFromBgra(workingBuffer);
         try
         {
-            // 2. Render all annotations in exact Z-order directly onto the raster image
+            // 2. Render combined Spotlight dim mask first (so multiple spotlights stay bright together and vector annotations stay crisp on top)
             if (request.Annotations is { Count: > 0 })
             {
+                var spotlights = request.Annotations.Where(a => a.Tool == AnnotationToolType.Spotlight).ToList();
+                if (spotlights.Count > 0)
+                {
+                    ApplyCombinedSpotlights(image, spotlights, offsetX, offsetY);
+                }
+
+                // 3. Render all remaining annotations in exact Z-order directly onto the raster image
                 foreach (var item in request.Annotations)
                 {
+                    if (item.Tool == AnnotationToolType.Spotlight)
+                        continue;
                     ApplyAnnotation(image, item, offsetX, offsetY);
                 }
             }
 
-            // 3. Optional Beautiful Screenshot framing (gradients, rounded corners, drop shadow, aspect ratio)
+            // 4. Optional Beautiful Screenshot framing
             if (includeBeautifulPreset && request.BeautifulPreset is not null)
             {
                 var annotatedBuffer = ExtractBgraBuffer(image, workingBuffer.ScreenRegion, workingBuffer.BackendUsed);
@@ -187,7 +197,6 @@ public sealed class AnnotationRenderer : IAnnotationRenderer
             if (skipped)
                 return rendered with { OutputFilePath = finalPath };
 
-            // Atomic write via temp file in destination directory
             var tempPath = finalPath + ".tmp";
             try
             {
@@ -315,6 +324,56 @@ public sealed class AnnotationRenderer : IAnnotationRenderer
         };
     }
 
+    private static void ApplyCombinedSpotlights(MagickImage image, IReadOnlyList<AnnotationItem> spotlights, double offsetX, double offsetY)
+    {
+        var w = (int)image.Width;
+        var h = (int)image.Height;
+        if (w <= 0 || h <= 0)
+            return;
+
+        var dimOpacity = Math.Clamp(spotlights.Max(s => s.SpotlightDimOpacity > 0 ? s.SpotlightDimOpacity : 0.62), 0.15, 0.90);
+        var dimAlpha = (byte)Math.Round(dimOpacity * 255.0);
+
+        using var dimLayer = new MagickImage(new MagickColor(9, 11, 16, dimAlpha), (uint)w, (uint)h);
+        dimLayer.Alpha(AlphaAction.Set);
+
+        // Punch transparent holes directly out of dimLayer for every spotlight rectangle
+        using var punchMask = new MagickImage(MagickColors.Transparent, (uint)w, (uint)h);
+        var boxes = new List<(CaptureRegion Box, AnnotationItem Item)>();
+        foreach (var item in spotlights)
+        {
+            var box = ClampBoxToImage(image, item.StartX - offsetX, item.StartY - offsetY, item.EndX - offsetX, item.EndY - offsetY);
+            if (box is null)
+                continue;
+            boxes.Add((box, item));
+            new Drawables()
+                .FillColor(MagickColors.White)
+                .StrokeColor(MagickColors.Transparent)
+                .EnableStrokeAntialias()
+                .RoundRectangle(box.X, box.Y, box.Right - 1, box.Bottom - 1, 6, 6)
+                .Draw(punchMask);
+        }
+
+        if (boxes.Count == 0)
+            return;
+
+        dimLayer.Composite(punchMask, CompositeOperator.DstOut);
+        image.Composite(dimLayer, CompositeOperator.Over);
+
+        // Subtle luminous rim around each spotlighted region
+        foreach (var (box, item) in boxes)
+        {
+            var stroke = ParseColor(item.ColorHex, Math.Clamp(item.Opacity, 0.35, 1.0));
+            new Drawables()
+                .StrokeColor(stroke)
+                .FillColor(MagickColors.Transparent)
+                .StrokeWidth(Math.Clamp(item.StrokeThickness, 1.5, 8))
+                .EnableStrokeAntialias()
+                .RoundRectangle(box.X, box.Y, box.Right - 1, box.Bottom - 1, 6, 6)
+                .Draw(image);
+        }
+    }
+
     private static void ApplyAnnotation(MagickImage image, AnnotationItem item, double offsetX, double offsetY)
     {
         var sx = item.StartX - offsetX;
@@ -357,6 +416,9 @@ public sealed class AnnotationRenderer : IAnnotationRenderer
             case AnnotationToolType.Text:
                 DrawText(image, sx, sy, item);
                 break;
+            case AnnotationToolType.Callout:
+                DrawCallout(image, sx, sy, ex, ey, item);
+                break;
         }
     }
 
@@ -385,7 +447,6 @@ public sealed class AnnotationRenderer : IAnnotationRenderer
         var radius = Math.Clamp(blurRadius, 6, 48);
         using var patch = (MagickImage)image.CloneArea(new MagickGeometry(box.X, box.Y, (uint)box.Width, (uint)box.Height));
 
-        // Destructive downscale quantization removes fine detail irreversibly before Gaussian smoothing
         var factor = Math.Max(4, radius / 2);
         var smallW = (uint)Math.Max(1, box.Width / factor);
         var smallH = (uint)Math.Max(1, box.Height / factor);
@@ -461,9 +522,6 @@ public sealed class AnnotationRenderer : IAnnotationRenderer
         image.Composite(mosaicPatch, box.X, box.Y, CompositeOperator.Copy);
     }
 
-    /// <summary>
-    /// Irreversible 100% opaque solid redaction bar overwriting all pixels in the region.
-    /// </summary>
     private static void ApplyIrreversibleSolidRedact(MagickImage image, double x1, double y1, double x2, double y2, string colorHex)
     {
         var box = ClampBoxToImage(image, x1, y1, x2, y2);
@@ -485,9 +543,13 @@ public sealed class AnnotationRenderer : IAnnotationRenderer
             return;
 
         var stroke = ParseColor(item.ColorHex, item.Opacity);
+        var fill = item.FillShape
+            ? ParseColor(item.ColorHex, item.Opacity * Math.Clamp(item.FillOpacity, 0.08, 0.85))
+            : MagickColors.Transparent;
+
         new Drawables()
             .StrokeColor(stroke)
-            .FillColor(MagickColors.Transparent)
+            .FillColor(fill)
             .StrokeWidth(Math.Clamp(item.StrokeThickness, 1, 32))
             .EnableStrokeAntialias()
             .RoundRectangle(left, top, right, bottom, 4, 4)
@@ -504,9 +566,13 @@ public sealed class AnnotationRenderer : IAnnotationRenderer
             return;
 
         var stroke = ParseColor(item.ColorHex, item.Opacity);
+        var fill = item.FillShape
+            ? ParseColor(item.ColorHex, item.Opacity * Math.Clamp(item.FillOpacity, 0.08, 0.85))
+            : MagickColors.Transparent;
+
         new Drawables()
             .StrokeColor(stroke)
-            .FillColor(MagickColors.Transparent)
+            .FillColor(fill)
             .StrokeWidth(Math.Clamp(item.StrokeThickness, 1, 32))
             .EnableStrokeAntialias()
             .Ellipse(cx, cy, rx, ry, 0, 360)
@@ -535,7 +601,6 @@ public sealed class AnnotationRenderer : IAnnotationRenderer
 
         var strokeWidth = Math.Clamp(item.StrokeThickness, 1.5, 32);
         var headLength = Math.Max(12.0, strokeWidth * 4.2);
-        var headWidth = Math.Max(9.0, strokeWidth * 3.1);
         var angle = Math.Atan2(dy, dx);
 
         var shaftEndX = x2 - Math.Cos(angle) * (headLength * 0.65);
@@ -560,8 +625,6 @@ public sealed class AnnotationRenderer : IAnnotationRenderer
                 new PointD(leftWingX, leftWingY),
                 new PointD(rightWingX, rightWingY))
             .Draw(image);
-
-        _ = headWidth;
     }
 
     private static void DrawPolyline(MagickImage image, AnnotationItem item, double offsetX, double offsetY, bool isHighlighter)
@@ -622,11 +685,48 @@ public sealed class AnnotationRenderer : IAnnotationRenderer
             return;
 
         var fontSize = Math.Clamp(item.FontSize, 10, 96);
-        var textColor = ParseColor(item.ColorHex, item.Opacity);
-        var shadowColor = new MagickColor(0, 0, 0, (byte)Math.Clamp((int)(160 * item.Opacity), 0, 255));
-
         var lines = item.Text.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
         var lineHeight = fontSize * 1.3;
+
+        if (item.TextBackgroundPill)
+        {
+            ColorConverterHelper.TryParseHex(item.ColorHex, out var r, out var g, out var b, out _);
+            var bgFill = ParseColor(item.ColorHex, Math.Clamp(item.Opacity * 0.92, 0.25, 0.96));
+            var fgText = ColorConverterHelper.IsLightColor(r, g, b)
+                ? new MagickColor(17, 18, 24, (byte)Math.Round(255 * Math.Clamp(item.Opacity, 0.2, 1.0)))
+                : new MagickColor(255, 255, 255, (byte)Math.Round(255 * Math.Clamp(item.Opacity, 0.2, 1.0)));
+
+            var longestChars = Math.Max(1, lines.Max(l => l.Length));
+            var padX = Math.Max(10.0, fontSize * 0.55);
+            var padY = Math.Max(6.0, fontSize * 0.35);
+            var boxW = Math.Max(36.0, longestChars * fontSize * 0.58 + padX * 2);
+            var boxH = lines.Length * lineHeight + padY * 2;
+
+            new Drawables()
+                .FillColor(bgFill)
+                .StrokeColor(new MagickColor(255, 255, 255, 85))
+                .StrokeWidth(1.2)
+                .EnableStrokeAntialias()
+                .RoundRectangle(x, y, x + boxW, y + boxH, 8, 8)
+                .Draw(image);
+
+            for (var i = 0; i < lines.Length; i++)
+            {
+                if (string.IsNullOrEmpty(lines[i])) continue;
+                var baselineY = y + padY + fontSize + (i * lineHeight);
+                new Drawables()
+                    .Font("Segoe UI")
+                    .FontPointSize(fontSize)
+                    .FillColor(fgText)
+                    .EnableTextAntialias()
+                    .Text(x + padX, baselineY, lines[i])
+                    .Draw(image);
+            }
+            return;
+        }
+
+        var textColor = ParseColor(item.ColorHex, item.Opacity);
+        var shadowColor = new MagickColor(0, 0, 0, (byte)Math.Clamp((int)(165 * item.Opacity), 0, 255));
 
         for (var i = 0; i < lines.Length; i++)
         {
@@ -642,6 +742,70 @@ public sealed class AnnotationRenderer : IAnnotationRenderer
                 .Text(x + 1.5, baselineY + 1.5, line)
                 .FillColor(textColor)
                 .Text(x, baselineY, line)
+                .Draw(image);
+        }
+    }
+
+    /// <summary>
+    /// Draws a speech-bubble callout box at (EndX, EndY) with a pointer tail aimed at (StartX, StartY).
+    /// </summary>
+    private static void DrawCallout(MagickImage image, double tipX, double tipY, double boxX, double boxY, AnnotationItem item)
+    {
+        var text = string.IsNullOrWhiteSpace(item.Text) ? "Note" : item.Text;
+        var fontSize = Math.Clamp(item.FontSize, 11, 72);
+        var lines = text.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+        var lineHeight = fontSize * 1.3;
+        var padX = Math.Max(12.0, fontSize * 0.65);
+        var padY = Math.Max(8.0, fontSize * 0.45);
+        var longestChars = Math.Max(2, lines.Max(l => l.Length));
+        var boxW = Math.Max(80.0, longestChars * fontSize * 0.60 + padX * 2);
+        var boxH = Math.Max(34.0, lines.Length * lineHeight + padY * 2);
+
+        ColorConverterHelper.TryParseHex(item.ColorHex, out var r, out var g, out var b, out _);
+        var bubbleFill = ParseColor(item.ColorHex, Math.Clamp(item.Opacity * 0.94, 0.3, 0.98));
+        var fgText = ColorConverterHelper.IsLightColor(r, g, b)
+            ? new MagickColor(17, 18, 24, 255)
+            : MagickColors.White;
+
+        var cx = boxX + boxW / 2.0;
+        var cy = boxY + boxH / 2.0;
+        var dx = tipX - cx;
+        var dy = tipY - cy;
+        var len = Math.Sqrt(dx * dx + dy * dy);
+        if (len > 14.0)
+        {
+            var nx = -dy / len;
+            var ny = dx / len;
+            var baseHalfW = Math.Min(12.0, Math.Min(boxW, boxH) * 0.25);
+            new Drawables()
+                .FillColor(bubbleFill)
+                .StrokeColor(MagickColors.Transparent)
+                .EnableStrokeAntialias()
+                .Polygon(
+                    new PointD(tipX, tipY),
+                    new PointD(cx + nx * baseHalfW, cy + ny * baseHalfW),
+                    new PointD(cx - nx * baseHalfW, cy - ny * baseHalfW))
+                .Draw(image);
+        }
+
+        new Drawables()
+            .FillColor(bubbleFill)
+            .StrokeColor(new MagickColor(255, 255, 255, 110))
+            .StrokeWidth(1.5)
+            .EnableStrokeAntialias()
+            .RoundRectangle(boxX, boxY, boxX + boxW, boxY + boxH, 10, 10)
+            .Draw(image);
+
+        for (var i = 0; i < lines.Length; i++)
+        {
+            if (string.IsNullOrEmpty(lines[i])) continue;
+            var baselineY = boxY + padY + fontSize + (i * lineHeight);
+            new Drawables()
+                .Font("Segoe UI")
+                .FontPointSize(fontSize)
+                .FillColor(fgText)
+                .EnableTextAntialias()
+                .Text(boxX + padX, baselineY, lines[i])
                 .Draw(image);
         }
     }

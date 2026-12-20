@@ -123,8 +123,27 @@ public sealed class CaptureSettings
     public int CaptureHistoryRetentionDays { get; set; } = 0; // 0 = unlimited
     public int DefaultDelaySeconds { get; set; } = 3; // 3, 5, 10
     public ColorFormatMode DefaultColorFormat { get; set; } = ColorFormatMode.Hex;
+    public List<string> RecentPickedColors { get; set; } = [];
     public List<HotkeyBinding> CaptureHotkeys { get; set; } = CreateDefaultHotkeys();
     public string? LastCaptureRegionJson { get; set; }
+
+    // Remembered Editor Tool & Style Preferences
+    public AnnotationToolType LastAnnotationTool { get; set; } = AnnotationToolType.Select;
+    public string LastAnnotationColorHex { get; set; } = "#FF4D4F";
+    public double LastAnnotationThickness { get; set; } = 3.0;
+    public double LastAnnotationFontSize { get; set; } = 18.0;
+    public double LastAnnotationOpacity { get; set; } = 1.0;
+    public int LastBlurRadius { get; set; } = 16;
+    public int LastPixelBlockSize { get; set; } = 14;
+    public bool LastShapeFilled { get; set; } = false;
+    public bool LastTextBackgroundPill { get; set; } = true;
+
+    // Instant OCR & Scrolling Preferences
+    public CaptureOcrEngineMode OcrEngineMode { get; set; } = CaptureOcrEngineMode.Auto;
+    public List<string> OcrLanguages { get; set; } = ["por", "eng"];
+    public bool ShowOcrReviewPopup { get; set; } = true;
+    public ScrollingCaptureMode DefaultScrollingMode { get; set; } = ScrollingCaptureMode.AutoScroll;
+    public int ScrollingMaxFrames { get; set; } = 36;
 
     // Screen Recording (Video & GIF)
     public RecordingOutputFormat RecordingFormat { get; set; } = RecordingOutputFormat.Mp4;
@@ -134,6 +153,7 @@ public sealed class CaptureSettings
     public int RecordingCountdownSeconds { get; set; } = 3;
     public bool RecordingIncludeCursor { get; set; } = true;
     public bool RecordingHighlightClicks { get; set; } = false;
+    public bool RecordingShowKeystrokes { get; set; } = false;
     public bool RecordingSystemAudioEnabled { get; set; } = false;
     public bool RecordingMicrophoneEnabled { get; set; } = false;
     public string? RecordingSystemAudioDeviceId { get; set; }
@@ -149,7 +169,9 @@ public sealed class CaptureSettings
         new() { Action = HotkeyAction.RepeatLastRegion, Modifiers = HotkeyModifiers.Shift, VirtualKey = 0x2C, Enabled = true },    // Shift + Print Screen
         new() { Action = HotkeyAction.CaptureOcr, Modifiers = HotkeyModifiers.Control | HotkeyModifiers.Shift, VirtualKey = 0x58, Enabled = true }, // Ctrl + Shift + X
         new() { Action = HotkeyAction.ColorPicker, Modifiers = HotkeyModifiers.Control | HotkeyModifiers.Shift, VirtualKey = 0x43, Enabled = true }, // Ctrl + Shift + C
-        new() { Action = HotkeyAction.RecordScreen, Modifiers = HotkeyModifiers.Control | HotkeyModifiers.Shift, VirtualKey = 0x52, Enabled = true } // Ctrl + Shift + R
+        new() { Action = HotkeyAction.RecordScreen, Modifiers = HotkeyModifiers.Control | HotkeyModifiers.Shift, VirtualKey = 0x52, Enabled = true }, // Ctrl + Shift + R
+        new() { Action = HotkeyAction.PauseResumeRecording, Modifiers = HotkeyModifiers.Control | HotkeyModifiers.Shift, VirtualKey = 0x50, Enabled = true }, // Ctrl + Shift + P
+        new() { Action = HotkeyAction.PinClipboard, Modifiers = HotkeyModifiers.Control | HotkeyModifiers.Alt, VirtualKey = 0x56, Enabled = true } // Ctrl + Alt + V
     ];
 
     public static CaptureSettings CreateDefault() => new();

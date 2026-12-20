@@ -7,8 +7,8 @@ using UniversalVideoDownloader.Core.Services;
 namespace UniversalVideoDownloader.Infrastructure.Storage;
 
 /// <summary>
-/// Unified v3.0 JSON Backup &amp; Restore service with granular section selection, strict schema validation,
-/// backward compatibility with v2.0.5 flat JSON &amp; v2.3/v2.5 SchemaVersion 1-2 envelopes, and zero credential export.
+/// Unified JSON Backup &amp; Restore service with granular section selection, strict schema validation,
+/// backward compatibility with v2.0.5 flat JSON &amp; v2.3/v2.5/v3.0 SchemaVersion 1-3 envelopes, and zero credential export.
 /// </summary>
 public sealed class BackupService : IBackupService
 {
@@ -35,35 +35,23 @@ public sealed class BackupService : IBackupService
         public AppSettings? Settings { get; set; }
         public List<MediaProfile>? Profiles { get; set; }
         public List<CapturePreset>? CapturePresets { get; set; }
-        public List<AutomationPipeline>? Automations { get; set; }
-        public List<WatchFolderRule>? WatchFolders { get; set; }
-        public List<BookmarkItem>? Bookmarks { get; set; }
         public List<RssFeedSubscription>? RssFeeds { get; set; }
     }
 
     private readonly ISettingsService _settingsService;
     private readonly IProfileService? _profileService;
     private readonly ICapturePresetRepository? _capturePresetRepo;
-    private readonly IAutomationRepository? _automationRepo;
-    private readonly IWatchFolderRepository? _watchFolderRepo;
-    private readonly IBookmarksRepository? _bookmarksRepo;
     private readonly IRssSubscriptionRepository? _rssRepo;
 
     public BackupService(
         ISettingsService settingsService,
         IProfileService? profileService = null,
         ICapturePresetRepository? capturePresetRepo = null,
-        IAutomationRepository? automationRepo = null,
-        IWatchFolderRepository? watchFolderRepo = null,
-        IBookmarksRepository? bookmarksRepo = null,
         IRssSubscriptionRepository? rssRepo = null)
     {
         _settingsService = settingsService;
         _profileService = profileService;
         _capturePresetRepo = capturePresetRepo;
-        _automationRepo = automationRepo;
-        _watchFolderRepo = watchFolderRepo;
-        _bookmarksRepo = bookmarksRepo;
         _rssRepo = rssRepo;
     }
 
@@ -101,26 +89,6 @@ public sealed class BackupService : IBackupService
                 .ToList();
         }
 
-        if (opts.IncludeAutomations && _automationRepo is not null)
-        {
-            await _automationRepo.InitializeAsync(cancellationToken).ConfigureAwait(false);
-            envelope.Automations = (await _automationRepo.GetPipelinesAsync(cancellationToken).ConfigureAwait(false))
-                .Where(p => !p.IsBuiltIn)
-                .ToList();
-        }
-
-        if (opts.IncludeWatchFolders && _watchFolderRepo is not null)
-        {
-            await _watchFolderRepo.InitializeAsync(cancellationToken).ConfigureAwait(false);
-            envelope.WatchFolders = (await _watchFolderRepo.GetAllAsync(cancellationToken).ConfigureAwait(false)).ToList();
-        }
-
-        if (opts.IncludeBookmarks && _bookmarksRepo is not null)
-        {
-            await _bookmarksRepo.InitializeAsync(cancellationToken).ConfigureAwait(false);
-            envelope.Bookmarks = (await _bookmarksRepo.QueryAsync(limit: 2000, cancellationToken: cancellationToken).ConfigureAwait(false)).ToList();
-        }
-
         if (opts.IncludeRssFeeds && _rssRepo is not null)
         {
             await _rssRepo.InitializeAsync(cancellationToken).ConfigureAwait(false);
@@ -144,9 +112,6 @@ public sealed class BackupService : IBackupService
             HasSettings: parsed.Settings is not null,
             ProfilesCount: parsed.Profiles?.Count ?? 0,
             CapturePresetsCount: parsed.CapturePresets?.Count ?? 0,
-            AutomationsCount: parsed.Automations?.Count ?? 0,
-            WatchFoldersCount: parsed.WatchFolders?.Count ?? 0,
-            BookmarksCount: parsed.Bookmarks?.Count ?? 0,
             RssFeedsCount: parsed.RssFeeds?.Count ?? 0);
     }
 
@@ -162,9 +127,6 @@ public sealed class BackupService : IBackupService
         var settingsRestored = false;
         var profilesRestored = 0;
         var capturePresetsRestored = 0;
-        var automationsRestored = 0;
-        var watchFoldersRestored = 0;
-        var bookmarksRestored = 0;
         var rssFeedsRestored = 0;
 
         if (opts.IncludeProfiles && envelope.Profiles is { Count: > 0 } && _profileService is not null)
@@ -180,55 +142,6 @@ public sealed class BackupService : IBackupService
                 preset.IsBuiltIn = false;
                 await _capturePresetRepo.UpsertAsync(preset, cancellationToken).ConfigureAwait(false);
                 capturePresetsRestored++;
-            }
-        }
-
-        if (opts.IncludeAutomations && envelope.Automations is { Count: > 0 } && _automationRepo is not null)
-        {
-            await _automationRepo.InitializeAsync(cancellationToken).ConfigureAwait(false);
-            foreach (var pipeline in envelope.Automations)
-            {
-                pipeline.IsBuiltIn = false;
-                pipeline.UpdatedAtUtc = DateTime.UtcNow;
-                await _automationRepo.UpsertPipelineAsync(pipeline, cancellationToken).ConfigureAwait(false);
-                automationsRestored++;
-            }
-        }
-
-        if (opts.IncludeWatchFolders && envelope.WatchFolders is { Count: > 0 } && _watchFolderRepo is not null)
-        {
-            await _watchFolderRepo.InitializeAsync(cancellationToken).ConfigureAwait(false);
-            foreach (var rule in envelope.WatchFolders)
-            {
-                await _watchFolderRepo.UpsertAsync(rule, cancellationToken).ConfigureAwait(false);
-                watchFoldersRestored++;
-            }
-        }
-
-        if (opts.IncludeBookmarks && envelope.Bookmarks is { Count: > 0 } && _bookmarksRepo is not null)
-        {
-            await _bookmarksRepo.InitializeAsync(cancellationToken).ConfigureAwait(false);
-            foreach (var bm in envelope.Bookmarks)
-            {
-                var urlCheck = UrlValidator.Validate(bm.Url);
-                if (!urlCheck.IsValid || urlCheck.NormalizedUri is null)
-                    continue;
-
-                var existing = await _bookmarksRepo.FindByUrlAsync(urlCheck.NormalizedUri.AbsoluteUri, cancellationToken).ConfigureAwait(false);
-                if (existing is not null)
-                {
-                    existing.Title = string.IsNullOrWhiteSpace(bm.Title) ? existing.Title : bm.Title;
-                    existing.FolderTag = string.IsNullOrWhiteSpace(bm.FolderTag) ? existing.FolderTag : bm.FolderTag;
-                    existing.Notes = string.IsNullOrWhiteSpace(bm.Notes) ? existing.Notes : bm.Notes;
-                    await _bookmarksRepo.UpsertAsync(existing, cancellationToken).ConfigureAwait(false);
-                }
-                else
-                {
-                    bm.Url = urlCheck.NormalizedUri.AbsoluteUri;
-                    bm.NormalizedUrl = UrlValidator.CanonicalizeUrlKey(urlCheck.NormalizedUri);
-                    await _bookmarksRepo.UpsertAsync(bm, cancellationToken).ConfigureAwait(false);
-                }
-                bookmarksRestored++;
             }
         }
 
@@ -257,9 +170,6 @@ public sealed class BackupService : IBackupService
             SettingsRestored: settingsRestored,
             ProfilesRestored: profilesRestored,
             CapturePresetsRestored: capturePresetsRestored,
-            AutomationsRestored: automationsRestored,
-            WatchFoldersRestored: watchFoldersRestored,
-            BookmarksRestored: bookmarksRestored,
             RssFeedsRestored: rssFeedsRestored,
             RestoredSettings: restoredSettings);
     }
@@ -284,10 +194,10 @@ public sealed class BackupService : IBackupService
                               root.TryGetProperty("Settings", out _) ||
                               root.TryGetProperty("Profiles", out _) ||
                               root.TryGetProperty("CapturePresets", out _) ||
+                              root.TryGetProperty("RssFeeds", out _) ||
                               root.TryGetProperty("Automations", out _) ||
                               root.TryGetProperty("WatchFolders", out _) ||
-                              root.TryGetProperty("Bookmarks", out _) ||
-                              root.TryGetProperty("RssFeeds", out _);
+                              root.TryGetProperty("Bookmarks", out _);
 
         if (!hasEnvelopeKeys)
         {
@@ -333,17 +243,11 @@ public sealed class BackupService : IBackupService
 
         result.Profiles = DeserializeValidatedArray<MediaProfile>(root, "Profiles", p => !string.IsNullOrWhiteSpace(p.Name));
         result.CapturePresets = DeserializeValidatedArray<CapturePreset>(root, "CapturePresets", p => !string.IsNullOrWhiteSpace(p.Name));
-        result.Automations = DeserializeValidatedArray<AutomationPipeline>(root, "Automations", p => !string.IsNullOrWhiteSpace(p.Name));
-        result.WatchFolders = DeserializeValidatedArray<WatchFolderRule>(root, "WatchFolders", r => !string.IsNullOrWhiteSpace(r.FolderPath) && !string.IsNullOrWhiteSpace(r.PipelineId));
-        result.Bookmarks = DeserializeValidatedArray<BookmarkItem>(root, "Bookmarks", b => !string.IsNullOrWhiteSpace(b.Url) && UrlValidator.Validate(b.Url).IsValid);
         result.RssFeeds = DeserializeValidatedArray<RssFeedSubscription>(root, "RssFeeds", f => !string.IsNullOrWhiteSpace(f.FeedUrl) && UrlValidator.Validate(f.FeedUrl).IsValid);
 
         if (result.Settings is null &&
             result.Profiles is null &&
             result.CapturePresets is null &&
-            result.Automations is null &&
-            result.WatchFolders is null &&
-            result.Bookmarks is null &&
             result.RssFeeds is null)
         {
             throw new InvalidDataException("Backup JSON does not contain any valid down2u data sections.");

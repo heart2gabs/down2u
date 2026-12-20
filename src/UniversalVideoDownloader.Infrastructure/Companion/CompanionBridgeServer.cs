@@ -42,7 +42,6 @@ public sealed class CompanionBridgeServer : IDisposable
     private readonly ISettingsService _settingsService;
     private readonly IAppUpdateService _updateService;
     private readonly IDiagnosticsLogger _logger;
-    private readonly IBookmarksRepository? _bookmarksRepo;
     private readonly string? _sessionsFilePath;
     private readonly object _authLock = new();
     private readonly Dictionary<string, PairedSessionRecord> _sessions = new(StringComparer.OrdinalIgnoreCase);
@@ -86,7 +85,6 @@ public sealed class CompanionBridgeServer : IDisposable
     public event EventHandler<DownloadJob>? DownloadEnqueuedFromBrowser;
     public event EventHandler<string>? OpenAnalyzeRequested;
     public event EventHandler<string>? OpenJobFolderRequested;
-    public event EventHandler<BookmarkItem>? BookmarkAddedFromBrowser;
     public event EventHandler? PairedSessionsChanged;
 
     public CompanionBridgeServer(
@@ -96,8 +94,7 @@ public sealed class CompanionBridgeServer : IDisposable
         ISettingsService settingsService,
         IAppUpdateService updateService,
         IDiagnosticsLogger logger,
-        AppPaths? paths = null,
-        IBookmarksRepository? bookmarksRepo = null)
+        AppPaths? paths = null)
     {
         _analysisService = analysisService;
         _downloadManager = downloadManager;
@@ -105,7 +102,6 @@ public sealed class CompanionBridgeServer : IDisposable
         _settingsService = settingsService;
         _updateService = updateService;
         _logger = logger;
-        _bookmarksRepo = bookmarksRepo;
         _sessionsFilePath = paths is not null
             ? Path.Combine(paths.DataDirectory, "companion-sessions.json")
             : null;
@@ -852,101 +848,6 @@ public sealed class CompanionBridgeServer : IDisposable
                 return;
             }
 
-            if (isGet && path == "/api/bookmarks")
-            {
-                if (_bookmarksRepo is null)
-                {
-                    await WriteJsonAsync(resp, 200, new { ok = true, items = Array.Empty<object>() }).ConfigureAwait(false);
-                    return;
-                }
-
-                var list = await _bookmarksRepo.QueryAsync(limit: 50, cancellationToken: ct).ConfigureAwait(false);
-                await WriteJsonAsync(resp, 200, new
-                {
-                    ok = true,
-                    items = list.Select(b => new
-                    {
-                        id = b.Id,
-                        url = b.Url,
-                        title = b.Title,
-                        platform = b.PlatformName,
-                        folderTag = b.FolderTag,
-                        createdAtUtc = b.CreatedAtUtc
-                    }).ToList()
-                }).ConfigureAwait(false);
-                return;
-            }
-
-            if (req.HttpMethod.Equals("POST", StringComparison.OrdinalIgnoreCase) && path == "/api/bookmarks")
-            {
-                var body = await ReadBodyJsonAsync<CompanionBookmarkRequest>(req, ct).ConfigureAwait(false);
-                if (body is null || string.IsNullOrWhiteSpace(body.Url))
-                {
-                    await WriteJsonAsync(resp, 400, new { error = "Missing url." }).ConfigureAwait(false);
-                    return;
-                }
-
-                var validation = UrlValidator.Validate(body.Url);
-                if (!validation.IsValid || validation.NormalizedUri is null)
-                {
-                    await WriteJsonAsync(resp, 400, new { error = "Invalid or blocked URL." }).ConfigureAwait(false);
-                    return;
-                }
-
-                if (_bookmarksRepo is null)
-                {
-                    await WriteJsonAsync(resp, 503, new { error = "Bookmarks service unavailable." }).ConfigureAwait(false);
-                    return;
-                }
-
-                var uri = validation.NormalizedUri;
-                var platform = PlatformRegistry.Detect(uri);
-                var cleanTitle = MediaRequestContextValidator.ResolveReadableTitle(body.Title, body.Title, uri.AbsoluteUri);
-                var existing = await _bookmarksRepo.FindByUrlAsync(uri.AbsoluteUri, ct).ConfigureAwait(false);
-                if (existing is not null)
-                {
-                    if (!string.IsNullOrWhiteSpace(body.FolderTag))
-                        existing.FolderTag = body.FolderTag.Trim()[..Math.Min(64, body.FolderTag.Trim().Length)];
-                    if (!string.IsNullOrWhiteSpace(body.Notes))
-                        existing.Notes = body.Notes.Trim()[..Math.Min(500, body.Notes.Trim().Length)];
-                    await _bookmarksRepo.UpsertAsync(existing, ct).ConfigureAwait(false);
-                    BookmarkAddedFromBrowser?.Invoke(this, existing);
-                    await WriteJsonAsync(resp, 200, new
-                    {
-                        ok = true,
-                        id = existing.Id,
-                        alreadyExists = true,
-                        title = existing.Title,
-                        platform = existing.PlatformName
-                    }).ConfigureAwait(false);
-                    return;
-                }
-
-                var bookmark = new BookmarkItem
-                {
-                    Url = uri.AbsoluteUri,
-                    NormalizedUrl = UrlValidator.CanonicalizeUrlKey(uri),
-                    Title = cleanTitle,
-                    PlatformId = platform.Id,
-                    PlatformName = platform.DisplayName,
-                    FolderTag = string.IsNullOrWhiteSpace(body.FolderTag) ? string.Empty : body.FolderTag.Trim()[..Math.Min(64, body.FolderTag.Trim().Length)],
-                    Notes = string.IsNullOrWhiteSpace(body.Notes) ? string.Empty : body.Notes.Trim()[..Math.Min(500, body.Notes.Trim().Length)]
-                };
-
-                await _bookmarksRepo.UpsertAsync(bookmark, ct).ConfigureAwait(false);
-                BookmarkAddedFromBrowser?.Invoke(this, bookmark);
-
-                await WriteJsonAsync(resp, 200, new
-                {
-                    ok = true,
-                    id = bookmark.Id,
-                    alreadyExists = false,
-                    title = bookmark.Title,
-                    platform = bookmark.PlatformName
-                }).ConfigureAwait(false);
-                return;
-            }
-
             await WriteJsonAsync(resp, 404, new { error = "Not found." }).ConfigureAwait(false);
         }
         catch (JsonException)
@@ -1632,10 +1533,4 @@ public sealed class CompanionBridgeServer : IDisposable
         bool? StripMetadata = null,
         string? Title = null,
         CompanionMediaContextDto? Context = null);
-
-    private sealed record CompanionBookmarkRequest(
-        string? Url,
-        string? Title = null,
-        string? FolderTag = null,
-        string? Notes = null);
 }

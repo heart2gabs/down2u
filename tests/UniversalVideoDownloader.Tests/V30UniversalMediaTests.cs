@@ -10,7 +10,6 @@ using UniversalVideoDownloader.Core.Enums;
 using UniversalVideoDownloader.Core.Interfaces;
 using UniversalVideoDownloader.Core.Models;
 using UniversalVideoDownloader.Core.Services;
-using UniversalVideoDownloader.Infrastructure.Automation;
 using UniversalVideoDownloader.Infrastructure.Companion;
 using UniversalVideoDownloader.Infrastructure.Dependencies;
 using UniversalVideoDownloader.Infrastructure.Downloads;
@@ -77,412 +76,7 @@ public sealed class V30UniversalMediaTests : IDisposable
         throw new InvalidOperationException("Repository root not found.");
     }
 
-    // ==================== 1. AUTOMATION ENGINE (PILLAR 1) ====================
-
-    [Fact]
-    public async Task AutomationEngine_MultiStepPipeline_FailsAtStepN_RetriesIsolatedWithoutRerunningStep0_PreservesOriginal()
-    {
-        var (paths, logger, dbFactory, settings) = CreateTestInfra("auto_retry");
-        var repo = new SqliteAutomationRepository(dbFactory);
-        var downloadStub = new FakeDownloadManager();
-        var convStub = new FakeConverterService();
-        var imageStub = new FlakyImageProcessingService(failCountOnSecondCall: 0, failFirstCall: false);
-        var audioMetaStub = new FakeAudioMetadataService();
-
-        var inputDir = Path.Combine(_tempDir, "auto_input");
-        var outputDir = Path.Combine(_tempDir, "auto_output");
-        Directory.CreateDirectory(inputDir);
-        Directory.CreateDirectory(outputDir);
-        var originalFile = Path.Combine(inputDir, "photo.png");
-        await File.WriteAllBytesAsync(originalFile, "ORIGINAL_IMAGE_BYTES"u8.ToArray());
-
-        // Step 0: LocalFile, Step 1: CompressImage (succeeds once), Step 2: StripImageMetadata (fails first time, succeeds on retry), Step 3: CompressToZip, Step 4: SaveToFolder
-        var flakyImg = new FlakyImageProcessingService(failOnCallNumber: 2);
-        using var engine = new AutomationEngine(
-            repo,
-            settings,
-            downloadStub,
-            convStub,
-            flakyImg,
-            audioMetaStub,
-            logger,
-            paths);
-
-        await engine.InitializeAsync();
-        var builtIns = await engine.GetPipelinesAsync();
-        Assert.Contains(builtIns, p => p.Id == AutomationEngine.BuiltInDownloadForEditingId);
-        Assert.Contains(builtIns, p => p.Id == AutomationEngine.BuiltInOptimizeImagesWebId);
-
-        var custom = new AutomationPipeline
-        {
-            Id = "pipe_retry_test",
-            Name = "Optimize & Strip & Zip",
-            TriggerType = AutomationTriggerType.Manual,
-            OutputDirectory = outputDir,
-            IsEnabled = true
-        };
-        custom.SetSteps(
-        [
-            new AutomationStepDefinition { Order = 0, Kind = AutomationStepKind.LocalFile, Name = "Source" },
-            new AutomationStepDefinition { Order = 1, Kind = AutomationStepKind.CompressImage, Name = "Compress" },
-            new AutomationStepDefinition { Order = 2, Kind = AutomationStepKind.StripImageMetadata, Name = "Strip EXIF" },
-            new AutomationStepDefinition { Order = 3, Kind = AutomationStepKind.CompressToZip, Name = "Zip" },
-            new AutomationStepDefinition { Order = 4, Kind = AutomationStepKind.SaveToFolder, Name = "Save" }
-        ]);
-        await engine.SavePipelineAsync(custom);
-
-        var firstTerminal = new TaskCompletionSource<AutomationRun>(TaskCreationOptions.RunContinuationsAsynchronously);
-        engine.RunFailed += (_, r) => { if (r.PipelineId == custom.Id) firstTerminal.TrySetResult(r); };
-
-        var started = await engine.StartRunAsync(custom.Id, originalFile);
-        var failedRun = await firstTerminal.Task.WaitAsync(TimeSpan.FromSeconds(10));
-
-        Assert.Equal(AutomationRunStatus.Failed, failedRun.Status);
-        var failedSteps = failedRun.GetStepStates();
-        Assert.Equal(AutomationStepStatus.Completed, failedSteps[0].Status);
-        Assert.Equal(AutomationStepStatus.Completed, failedSteps[1].Status);
-        Assert.Equal(AutomationStepStatus.Failed, failedSteps[2].Status);
-        Assert.Equal(1, flakyImg.CompressCalls); // Step 1 executed once
-        Assert.Equal(1, flakyImg.StripCalls);    // Step 2 attempted once and failed
-
-        // Now retry ONLY the failed step N=2
-        var secondTerminal = new TaskCompletionSource<AutomationRun>(TaskCreationOptions.RunContinuationsAsynchronously);
-        engine.RunCompleted += (_, r) => { if (r.Id == started.Id) secondTerminal.TrySetResult(r); };
-
-        await engine.RetryFailedStepAsync(started.Id);
-        var completedRun = await secondTerminal.Task.WaitAsync(TimeSpan.FromSeconds(10));
-
-        Assert.Equal(AutomationRunStatus.Completed, completedRun.Status);
-        Assert.Equal(1, flakyImg.CompressCalls); // MUST STILL BE 1 — Step 1 was NOT re-executed!
-        Assert.Equal(2, flakyImg.StripCalls);    // Step 2 ran a second time and succeeded
-        Assert.NotNull(completedRun.FinalOutputPath);
-        Assert.True(File.Exists(completedRun.FinalOutputPath));
-        Assert.EndsWith(".zip", completedRun.FinalOutputPath, StringComparison.OrdinalIgnoreCase);
-
-        // Original file MUST remain completely untouched
-        Assert.Equal("ORIGINAL_IMAGE_BYTES", await File.ReadAllTextAsync(originalFile));
-
-        // Resulting zip is a valid archive containing a processed file
-        using var zip = ZipFile.OpenRead(completedRun.FinalOutputPath!);
-        Assert.NotEmpty(zip.Entries);
-    }
-
-    [Fact]
-    public async Task AutomationEngine_MissingOptionalAiComponent_PreflightReportsAndFailsCleanly()
-    {
-        var (paths, logger, dbFactory, settings) = CreateTestInfra("auto_preflight");
-        var repo = new SqliteAutomationRepository(dbFactory);
-        var optMgr = new FakeOptionalComponentManager(installedIds: []);
-        using var engine = new AutomationEngine(
-            repo,
-            settings,
-            new FakeDownloadManager(),
-            new FakeConverterService(),
-            new FlakyImageProcessingService(),
-            new FakeAudioMetadataService(),
-            logger,
-            paths,
-            optionalComponentManager: optMgr);
-
-        await engine.InitializeAsync();
-
-        var aiPipe = new AutomationPipeline
-        {
-            Id = "pipe_whisper_missing",
-            Name = "Transcribe with Whisper",
-            TriggerType = AutomationTriggerType.Manual,
-            OutputDirectory = _tempDir
-        };
-        aiPipe.SetSteps(
-        [
-            new AutomationStepDefinition { Order = 0, Kind = AutomationStepKind.LocalFile, Name = "Source" },
-            new AutomationStepDefinition { Order = 1, Kind = AutomationStepKind.GenerateSubtitlesWhisper, Name = "Whisper" }
-        ]);
-        await engine.SavePipelineAsync(aiPipe);
-
-        var missing = engine.GetMissingOptionalComponents(aiPipe);
-        Assert.NotEmpty(missing);
-
-        var inputFile = Path.Combine(_tempDir, "clip.mp4");
-        await File.WriteAllBytesAsync(inputFile, "FAKE_MP4"u8.ToArray());
-
-        var failedTcs = new TaskCompletionSource<AutomationRun>(TaskCreationOptions.RunContinuationsAsynchronously);
-        engine.RunFailed += (_, r) => { if (r.PipelineId == aiPipe.Id) failedTcs.TrySetResult(r); };
-
-        await engine.StartRunAsync(aiPipe.Id, inputFile);
-        var run = await failedTcs.Task.WaitAsync(TimeSpan.FromSeconds(10));
-
-        Assert.Equal(AutomationRunStatus.Failed, run.Status);
-        var steps = run.GetStepStates();
-        Assert.Equal(AutomationStepStatus.Failed, steps[1].Status);
-        Assert.Equal("Automation_MissingOptionalComponent", steps[1].ErrorResourceKey);
-    }
-
-    [Fact]
-    public async Task AutomationEngine_CancelRun_CleansUpStagingDirectory()
-    {
-        var (paths, logger, dbFactory, settings) = CreateTestInfra("auto_cancel");
-        var repo = new SqliteAutomationRepository(dbFactory);
-        var slowImage = new SlowCancellableImageService();
-        using var engine = new AutomationEngine(
-            repo,
-            settings,
-            new FakeDownloadManager(),
-            new FakeConverterService(),
-            slowImage,
-            new FakeAudioMetadataService(),
-            logger,
-            paths);
-
-        await engine.InitializeAsync();
-        var pipe = new AutomationPipeline
-        {
-            Id = "pipe_cancel",
-            Name = "Slow Cancel Test",
-            OutputDirectory = _tempDir
-        };
-        pipe.SetSteps(
-        [
-            new AutomationStepDefinition { Order = 0, Kind = AutomationStepKind.LocalFile, Name = "Source" },
-            new AutomationStepDefinition { Order = 1, Kind = AutomationStepKind.CompressImage, Name = "Slow Compress" }
-        ]);
-        await engine.SavePipelineAsync(pipe);
-
-        var inputFile = Path.Combine(_tempDir, "big.png");
-        await File.WriteAllBytesAsync(inputFile, "IMG"u8.ToArray());
-
-        var run = await engine.StartRunAsync(pipe.Id, inputFile);
-        await slowImage.EnteredStep.Task.WaitAsync(TimeSpan.FromSeconds(5));
-
-        await engine.CancelRunAsync(run.Id);
-        await Task.Delay(250);
-
-        var snap = engine.GetRunsSnapshot().Single(r => r.Id == run.Id);
-        Assert.Equal(AutomationRunStatus.Cancelled, snap.Status);
-        var stagingDir = Path.Combine(paths.DataDirectory, "cache", "automations", run.Id);
-        Assert.False(Directory.Exists(stagingDir));
-    }
-
-    // ==================== 2. WATCH FOLDER SERVICE (PILLAR 2) ====================
-
-    [Fact]
-    public async Task WatchFolderService_AntiLoopValidation_And_DebouncedUnlockTrigger()
-    {
-        var (paths, logger, dbFactory, settings) = CreateTestInfra("watch_folder");
-        var autoRepo = new SqliteAutomationRepository(dbFactory);
-        var watchRepo = new SqliteWatchFolderRepository(dbFactory);
-
-        var watchDir = Path.Combine(_tempDir, "watched_in");
-        var subOutDir = Path.Combine(watchDir, "nested_out");
-        var safeOutDir = Path.Combine(_tempDir, "watched_out");
-        Directory.CreateDirectory(watchDir);
-        Directory.CreateDirectory(subOutDir);
-        Directory.CreateDirectory(safeOutDir);
-
-        WatchFolderService? watchSvc = null;
-        using var engine = new AutomationEngine(
-            autoRepo,
-            settings,
-            new FakeDownloadManager(),
-            new FakeConverterService(),
-            new FlakyImageProcessingService(),
-            new FakeAudioMetadataService(),
-            logger,
-            paths,
-            onGeneratedOutput: p => watchSvc?.RegisterGeneratedOutputPath(p));
-        await engine.InitializeAsync();
-
-        var safePipe = new AutomationPipeline
-        {
-            Id = "pipe_watch_safe",
-            Name = "Watch Image Safe",
-            TriggerType = AutomationTriggerType.WatchFolder,
-            OutputDirectory = safeOutDir
-        };
-        safePipe.SetSteps(
-        [
-            new AutomationStepDefinition { Order = 0, Kind = AutomationStepKind.LocalFile, Name = "Source" },
-            new AutomationStepDefinition { Order = 1, Kind = AutomationStepKind.CompressImage, Name = "Compress" },
-            new AutomationStepDefinition { Order = 2, Kind = AutomationStepKind.SaveToFolder, Name = "Save" }
-        ]);
-        await engine.SavePipelineAsync(safePipe);
-
-        var loopPipeSame = new AutomationPipeline { Id = "pipe_loop_same", Name = "Same", OutputDirectory = watchDir };
-        var loopPipeSub = new AutomationPipeline { Id = "pipe_loop_sub", Name = "Sub", OutputDirectory = subOutDir };
-
-        watchSvc = new WatchFolderService(
-            watchRepo,
-            autoRepo,
-            engine,
-            settings,
-            logger,
-            debounceDelay: TimeSpan.FromMilliseconds(120),
-            unlockPollInterval: TimeSpan.FromMilliseconds(50),
-            maxUnlockAttempts: 40);
-        using var _ = watchSvc;
-        await watchSvc.InitializeAsync();
-
-        // Anti-loop validations
-        var (okSame, errSame) = watchSvc.ValidateRule(new WatchFolderRule { FolderPath = watchDir, PipelineId = loopPipeSame.Id }, loopPipeSame);
-        Assert.False(okSame);
-        Assert.Equal("WatchFolder_ErrorSameDirectoryLoop", errSame);
-
-        var (okSub, errSub) = watchSvc.ValidateRule(new WatchFolderRule { FolderPath = watchDir, PipelineId = loopPipeSub.Id, IncludeSubfolders = true }, loopPipeSub);
-        Assert.False(okSub);
-        Assert.Equal("WatchFolder_ErrorSubfolderLoop", errSub);
-
-        // Generated output guard prevents recursive trigger
-        var selfFile = Path.Combine(watchDir, "self_generated.png");
-        watchSvc.RegisterGeneratedOutputPath(selfFile);
-        Assert.True(watchSvc.IsGeneratedOutputPath(selfFile));
-
-        // Real FileSystemWatcher + exclusive lock release test
-        var triggeredTcs = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-        watchSvc.FileTriggered += (_, args) => triggeredTcs.TrySetResult(args.FilePath);
-
-        await watchSvc.SaveRuleAsync(new WatchFolderRule
-        {
-            FolderPath = watchDir,
-            PipelineId = safePipe.Id,
-            FilePattern = "*.png",
-            IsEnabled = true
-        });
-
-        var droppedFile = Path.Combine(watchDir, "new_capture.png");
-        using (var fs = new FileStream(droppedFile, FileMode.Create, FileAccess.Write, FileShare.None))
-        {
-            await fs.WriteAsync("LOCKED_PAYLOAD"u8.ToArray());
-            await fs.FlushAsync();
-            await Task.Delay(250);
-            Assert.False(triggeredTcs.Task.IsCompleted); // Must NOT trigger while exclusively locked!
-        }
-
-        var triggeredPath = await triggeredTcs.Task.WaitAsync(TimeSpan.FromSeconds(8));
-        Assert.Equal(Path.GetFullPath(droppedFile), Path.GetFullPath(triggeredPath));
-    }
-
-    // ==================== 3. DOWNLOAD SCHEDULER SERVICE (PILLAR 2) ====================
-
-    [Fact]
-    public async Task DownloadSchedulerService_PersistsRecoversRecurrenceSpeedLimitPostAction_AndZeroCookies()
-    {
-        var (_, logger, dbFactory, settings) = CreateTestInfra("scheduler");
-        var schedRepo = new SqliteScheduledDownloadsRepository(dbFactory);
-        var dlStub = new FakeDownloadManager();
-
-        var dueTimeUtc = DateTime.UtcNow.AddMinutes(-2);
-        string createdId;
-
-        using (var sched1 = new DownloadSchedulerService(schedRepo, dlStub, settings, logger, pollInterval: TimeSpan.Zero))
-        {
-            await sched1.InitializeAsync();
-            var req = new DownloadRequest
-            {
-                Url = "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
-                Title = "Nightly Lecture",
-                Mode = DownloadMode.QuickMp4,
-                OutputDirectory = _tempDir,
-                RequestContext = new MediaRequestContext
-                {
-                    Referer = "https://www.youtube.com/",
-                    Cookie = "SECRET_SCHEDULER_COOKIE=must_never_be_persisted"
-                }
-            };
-            var item = await sched1.ScheduleAsync(
-                req,
-                dueTimeUtc,
-                ScheduleRecurrence.Daily,
-                PostQueueAction.SleepPc,
-                speedLimitKbps: 2048);
-            createdId = item.Id;
-
-            // Verify zero cookies persisted in SQLite RequestJson
-            var rawStored = await schedRepo.GetByIdAsync(createdId);
-            Assert.NotNull(rawStored);
-            Assert.DoesNotContain("SECRET_SCHEDULER_COOKIE", rawStored!.RequestJson, StringComparison.OrdinalIgnoreCase);
-            Assert.DoesNotContain("must_never_be_persisted", rawStored.RequestJson, StringComparison.OrdinalIgnoreCase);
-        }
-
-        // Simulate app restart with a brand new scheduler instance
-        PostQueueAction? firedPostAction = null;
-        using (var sched2 = new DownloadSchedulerService(schedRepo, dlStub, settings, logger, pollInterval: TimeSpan.Zero))
-        {
-            sched2.PostScheduleActionRequested += (_, act) => firedPostAction = act;
-            await sched2.InitializeAsync(); // Automatically processes due pending schedules on startup!
-
-            Assert.Single(dlStub.EnqueuedRequests);
-            Assert.Equal(2048, dlStub.EnqueuedRequests[0].SpeedLimitKbps);
-
-            // Daily recurrence should re-arm Pending for next day
-            var updated = await schedRepo.GetByIdAsync(createdId);
-            Assert.NotNull(updated);
-            Assert.Equal(ScheduledDownloadStatus.Pending, updated!.Status);
-            Assert.True(updated.ScheduledForUtc > DateTime.UtcNow);
-
-            // Simulate the enqueued job completing -> fires PostScheduleActionRequested
-            dlStub.CompleteJob(dlStub.CreatedJobs[0]);
-            Assert.Equal(PostQueueAction.SleepPc, firedPostAction);
-        }
-    }
-
-    // ==================== 4. BOOKMARKS REPOSITORY (PILLAR 2) ====================
-
-    [Fact]
-    public async Task BookmarksRepository_CrudSearchTagsAndHistoryDuplicateDetection()
-    {
-        var (_, _, dbFactory, _) = CreateTestInfra("bookmarks");
-        var bookmarksRepo = new SqliteBookmarksRepository(dbFactory);
-        var historyRepo = new SqliteHistoryRepository(dbFactory);
-        await bookmarksRepo.InitializeAsync();
-        await historyRepo.InitializeAsync();
-
-        const string url = "https://www.youtube.com/watch?v=abc12345678";
-        var item = new BookmarkItem
-        {
-            Url = url,
-            NormalizedUrl = UrlValidator.CanonicalizeUrlKey(url),
-            Title = "Rust Systems Course",
-            PlatformId = "youtube",
-            PlatformName = "YouTube",
-            FolderTag = "Courses",
-            Notes = "Watch later"
-        };
-        await bookmarksRepo.UpsertAsync(item);
-        await bookmarksRepo.UpsertAsync(new BookmarkItem
-        {
-            Url = "https://vimeo.com/123456",
-            NormalizedUrl = UrlValidator.CanonicalizeUrlKey("https://vimeo.com/123456"),
-            Title = "Color Grading Demo",
-            PlatformId = "vimeo",
-            PlatformName = "Vimeo",
-            FolderTag = "Design"
-        });
-
-        var tags = await bookmarksRepo.GetFolderTagsAsync();
-        Assert.Contains("Courses", tags);
-        Assert.Contains("Design", tags);
-
-        var filtered = await bookmarksRepo.QueryAsync(search: "Rust", folderTag: "Courses");
-        Assert.Single(filtered);
-        Assert.Equal(item.Id, filtered[0].Id);
-
-        // History duplicate match
-        await historyRepo.AddAsync(new HistoryEntry
-        {
-            Title = "Rust Systems Course",
-            Url = url,
-            PlatformId = "youtube",
-            PlatformName = "YouTube",
-            FilePath = Path.Combine(_tempDir, "rust.mp4")
-        });
-        var dups = await historyRepo.FindDuplicatesBatchAsync([(item.Id, (string?)item.Url, (string?)null, (string?)item.PlatformId)]);
-        Assert.True(dups.ContainsKey(item.Id));
-
-        await bookmarksRepo.DeleteBatchAsync([item.Id]);
-        Assert.Null(await bookmarksRepo.GetByIdAsync(item.Id));
-    }
-
-    // ==================== 5. UNIFIED BACKUP SERVICE (SCHEMA v3 & LEGACY) ====================
+    // ==================== 1. UNIFIED BACKUP SERVICE (SCHEMA v3 & LEGACY) ====================
 
     [Fact]
     public async Task BackupService_FullV3RoundTrip_GranularRestore_LegacyCompat_AndValidation()
@@ -491,15 +85,9 @@ public sealed class V30UniversalMediaTests : IDisposable
         var profileRepo1 = new SqliteMediaProfileRepository(dbFactory1);
         var profileSvc1 = new ProfileService(profileRepo1, logger1);
         var capRepo1 = new SqliteCapturePresetRepository(dbFactory1);
-        var autoRepo1 = new SqliteAutomationRepository(dbFactory1);
-        var watchRepo1 = new SqliteWatchFolderRepository(dbFactory1);
-        var bmRepo1 = new SqliteBookmarksRepository(dbFactory1);
         var rssRepo1 = new SqliteRssRepository(dbFactory1);
         await profileSvc1.InitializeAsync();
         await capRepo1.InitializeAsync();
-        await autoRepo1.InitializeAsync();
-        await watchRepo1.InitializeAsync();
-        await bmRepo1.InitializeAsync();
         await rssRepo1.InitializeAsync();
 
         // Populate every section
@@ -509,12 +97,9 @@ public sealed class V30UniversalMediaTests : IDisposable
 
         await profileSvc1.SaveProfileAsync(new MediaProfile { Id = "prof_1", Name = "Cinema 4K", Scope = MediaProfileScope.Download, IsBuiltIn = false, ConfigJson = "{}" });
         await capRepo1.UpsertAsync(new CapturePreset { Id = "cap_1", Name = "Docs Clean", PresetType = CapturePresetType.BeautifulScreenshot, ConfigJson = "{}" });
-        await autoRepo1.UpsertPipelineAsync(new AutomationPipeline { Id = "pipe_custom_1", Name = "My Pipe", OutputDirectory = _tempDir, IsBuiltIn = false });
-        await watchRepo1.UpsertAsync(new WatchFolderRule { Id = "wf_1", FolderPath = _tempDir, PipelineId = "pipe_custom_1", FilePattern = "*.mp4" });
-        await bmRepo1.UpsertAsync(new BookmarkItem { Id = "bm_1", Url = "https://example.org/v1", NormalizedUrl = "example.org/v1", Title = "Saved Link", FolderTag = "Docs" });
         await rssRepo1.UpsertFeedAsync(new RssFeedSubscription { Id = "rss_1", FeedUrl = "https://example.org/feed.xml", Title = "Tech Pod" });
 
-        var backup1 = new BackupService(settings1, profileSvc1, capRepo1, autoRepo1, watchRepo1, bmRepo1, rssRepo1);
+        var backup1 = new BackupService(settings1, profileSvc1, capRepo1, rssRepo1);
         var backupFile = Path.Combine(_tempDir, "full-v3-backup.json");
         await backup1.ExportBackupAsync(backupFile);
 
@@ -523,41 +108,29 @@ public sealed class V30UniversalMediaTests : IDisposable
         Assert.True(inspect.HasSettings);
         Assert.Equal(1, inspect.ProfilesCount);
         Assert.Equal(1, inspect.CapturePresetsCount);
-        Assert.Equal(1, inspect.AutomationsCount);
-        Assert.Equal(1, inspect.WatchFoldersCount);
-        Assert.Equal(1, inspect.BookmarksCount);
         Assert.Equal(1, inspect.RssFeedsCount);
 
-        // Restore into a completely fresh target database (only Bookmarks + Automations first to verify granularity)
+        // Restore into a completely fresh target database (only CapturePresets + RssFeeds first to verify granularity)
         var (_, logger2, dbFactory2, settings2) = CreateTestInfra("backup_dst");
         var profileSvc2 = new ProfileService(new SqliteMediaProfileRepository(dbFactory2), logger2);
         var capRepo2 = new SqliteCapturePresetRepository(dbFactory2);
-        var autoRepo2 = new SqliteAutomationRepository(dbFactory2);
-        var watchRepo2 = new SqliteWatchFolderRepository(dbFactory2);
-        var bmRepo2 = new SqliteBookmarksRepository(dbFactory2);
         var rssRepo2 = new SqliteRssRepository(dbFactory2);
         await profileSvc2.InitializeAsync();
         await capRepo2.InitializeAsync();
-        await autoRepo2.InitializeAsync();
-        await watchRepo2.InitializeAsync();
-        await bmRepo2.InitializeAsync();
         await rssRepo2.InitializeAsync();
 
-        var backup2 = new BackupService(settings2, profileSvc2, capRepo2, autoRepo2, watchRepo2, bmRepo2, rssRepo2);
+        var backup2 = new BackupService(settings2, profileSvc2, capRepo2, rssRepo2);
         var partial = await backup2.ImportBackupAsync(backupFile, new BackupSelectionOptions
         {
             IncludeSettings = false,
             IncludeProfiles = false,
-            IncludeCapturePresets = false,
-            IncludeAutomations = true,
-            IncludeWatchFolders = false,
-            IncludeBookmarks = true,
-            IncludeRssFeeds = false
+            IncludeCapturePresets = true,
+            IncludeRssFeeds = true
         });
         Assert.False(partial.SettingsRestored);
-        Assert.Equal(1, partial.AutomationsRestored);
-        Assert.Equal(1, partial.BookmarksRestored);
-        Assert.Equal(0, partial.WatchFoldersRestored);
+        Assert.Equal(1, partial.CapturePresetsRestored);
+        Assert.Equal(1, partial.RssFeedsRestored);
+        Assert.Equal(0, partial.ProfilesRestored);
         Assert.Equal("pt-BR", settings2.Current.Language); // Unchanged
 
         // Now full restore
@@ -567,8 +140,14 @@ public sealed class V30UniversalMediaTests : IDisposable
         Assert.Equal(5, settings2.Current.MaxConcurrentDownloads);
         Assert.Equal(1, full.ProfilesRestored);
         Assert.Equal(1, full.CapturePresetsRestored);
-        Assert.Equal(1, full.WatchFoldersRestored);
         Assert.Equal(1, full.RssFeedsRestored);
+
+        // Legacy v3.0 backup containing removed Automations/WatchFolders/Bookmarks sections still restores cleanly
+        var legacyV30 = Path.Combine(_tempDir, "legacy-v30-with-automations.json");
+        await File.WriteAllTextAsync(legacyV30, """{"SchemaVersion":3,"Settings":{"Language":"pt-BR","MaxConcurrentDownloads":3},"Automations":[{"Name":"Old"}],"Bookmarks":[{"Url":"https://example.com"}]}""");
+        var legacyV30Summary = await backup2.ImportBackupAsync(legacyV30);
+        Assert.True(legacyV30Summary.SettingsRestored);
+        Assert.Equal(3, settings2.Current.MaxConcurrentDownloads);
 
         // Legacy v2.0.5 flat JSON import compatibility
         var legacyFlat = Path.Combine(_tempDir, "legacy-v205.json");
@@ -583,17 +162,15 @@ public sealed class V30UniversalMediaTests : IDisposable
         await Assert.ThrowsAsync<InvalidDataException>(() => backup2.ImportBackupAsync(futureFile));
     }
 
-    // ==================== 6. COMPANION BRIDGE v3 & HTTP CONTEXT HARDENING (PILLAR 3) ====================
+    // ==================== 2. COMPANION BRIDGE v3 & HTTP CONTEXT HARDENING (PILLAR 3) ====================
 
     [Fact]
     public async Task CompanionBridgeV3_EndpointsSecurityAndZeroDiskCookiesInvariant()
     {
         var (paths, logger, dbFactory, settings) = CreateTestInfra("bridge_v3");
         var historyRepo = new SqliteHistoryRepository(dbFactory);
-        var bookmarksRepo = new SqliteBookmarksRepository(dbFactory);
         var queueRepo = new SqliteDownloadQueueRepository(dbFactory);
         await historyRepo.InitializeAsync();
-        await bookmarksRepo.InitializeAsync();
         await queueRepo.InitializeAsync();
 
         using var http = new HttpClient();
@@ -608,11 +185,7 @@ public sealed class V30UniversalMediaTests : IDisposable
             settings,
             updateSvc,
             logger,
-            paths,
-            bookmarksRepo);
-
-        BookmarkItem? browserBookmarkEvent = null;
-        bridge.BookmarkAddedFromBrowser += (_, b) => browserBookmarkEvent = b;
+            paths);
 
         var port = GetFreeLoopbackPort();
         Assert.True(bridge.Start(port));
@@ -689,27 +262,7 @@ public sealed class V30UniversalMediaTests : IDisposable
             Assert.Equal(ImageFormat.Png, imgReq.TargetImageFormat);
         }
 
-        // 4. POST & GET /api/bookmarks
-        using (var bmPost = await http.SendAsync(BuildReq(HttpMethod.Post, "/api/bookmarks", new
-        {
-            url = "https://www.youtube.com/watch?v=v3bookmark99",
-            title = "Saved From Extension",
-            folderTag = "Browser"
-        })))
-        {
-            Assert.Equal(HttpStatusCode.OK, bmPost.StatusCode);
-            Assert.NotNull(browserBookmarkEvent);
-            Assert.Equal("Saved From Extension", browserBookmarkEvent!.Title);
-        }
-
-        using (var bmGet = await http.SendAsync(BuildReq(HttpMethod.Get, "/api/bookmarks")))
-        {
-            Assert.Equal(HttpStatusCode.OK, bmGet.StatusCode);
-            var body = await bmGet.Content.ReadAsStringAsync();
-            Assert.Contains("Saved From Extension", body);
-        }
-
-        // 5. Reject private Referer / Origin / CRLF header injection with 400
+        // 4. Reject private Referer / Origin / CRLF header injection with 400
         using (var badRef = await http.SendAsync(BuildReq(HttpMethod.Post, "/api/download", new
         {
             url = "https://cdn.example.com/video.mp4",
@@ -1063,9 +616,7 @@ public sealed class V30UniversalMediaTests : IDisposable
     {
         var (paths, logger, dbFactory, settings) = CreateTestInfra("bridge_post_ping");
         var historyRepo = new SqliteHistoryRepository(dbFactory);
-        var bookmarksRepo = new SqliteBookmarksRepository(dbFactory);
         await historyRepo.InitializeAsync();
-        await bookmarksRepo.InitializeAsync();
 
         using var http = new HttpClient();
         var updateSvc = new AppUpdateService(paths, http, logger, "3.0.2");
@@ -1079,8 +630,7 @@ public sealed class V30UniversalMediaTests : IDisposable
             settings,
             updateSvc,
             logger,
-            paths,
-            bookmarksRepo);
+            paths);
 
         var port = GetFreeLoopbackPort();
         Assert.True(bridge.Start(port));
@@ -1380,38 +930,6 @@ public sealed class V30UniversalMediaTests : IDisposable
             "pt-BR vs en-US diff: " + string.Join(", ", keySets["pt-BR"].SymmetricExceptWithCopy(keySets["en-US"])));
         Assert.True(keySets["pt-BR"].SetEquals(keySets["es-ES"]),
             "pt-BR vs es-ES diff: " + string.Join(", ", keySets["pt-BR"].SymmetricExceptWithCopy(keySets["es-ES"])));
-
-        foreach (var requiredKey in new[]
-        {
-            "Nav_Automations", "Automations_Title", "Automation_RetryFailedStep",
-            "WatchFolder_ErrorSameDirectoryLoop", "Schedule_AddTitle", "Bookmarks_SaveAction",
-            "Settings_BackupIncludeAutomations", "Home_QuickAutomationLabel", "Downloads_AutomationsQueue"
-        })
-        {
-            Assert.Contains(requiredKey, keySets["pt-BR"]);
-        }
-    }
-
-    [Fact]
-    public void AutomationsAndBookmarksViewModels_PreventDispatcherDeadlockAndFilterReentrancy()
-    {
-        var repoRoot = FindRepositoryRoot();
-        var vmDir = Path.Combine(repoRoot, "src", "UniversalVideoDownloader.App", "ViewModels");
-        var automationsVm = File.ReadAllText(Path.Combine(vmDir, "AutomationsViewModel.cs"));
-        var bookmarksVm = File.ReadAllText(Path.Combine(vmDir, "BookmarksViewModel.cs"));
-
-        // Never use synchronous Dispatcher.Invoke in async ViewModel refresh paths
-        Assert.DoesNotContain("Dispatcher.Invoke(", automationsVm, StringComparison.Ordinal);
-        Assert.DoesNotContain("Dispatcher.Invoke(", bookmarksVm, StringComparison.Ordinal);
-
-        // BookmarksViewModel must suppress TwoWay ComboBox SelectedItem reset reentrancy while mutating FolderTags
-        Assert.Contains("_suppressFilterRefresh", bookmarksVm, StringComparison.Ordinal);
-        Assert.Contains("if (_suppressFilterRefresh || string.IsNullOrWhiteSpace(value)) return;", bookmarksVm, StringComparison.Ordinal);
-        Assert.Contains("_refreshVersion", bookmarksVm, StringComparison.Ordinal);
-
-        // AutomationsViewModel must coalesce overlapping RefreshAllAsync calls without dropping trailing refreshes
-        Assert.Contains("_refreshGate", automationsVm, StringComparison.Ordinal);
-        Assert.Contains("_refreshPending", automationsVm, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -1426,11 +944,6 @@ public sealed class V30UniversalMediaTests : IDisposable
         foreach (var name in new[] { "GeneralScrollViewer", "DownloadsScrollViewer", "ComponentsScrollViewer", "AdvancedScrollViewer", "CaptureScrollViewer" })
             Assert.Contains($"x:Name=\"{name}\"", settingsXaml, StringComparison.Ordinal);
 
-        // AutomationsView: 4 independent ScrollViewers (Pipelines, WatchFolders, Schedules, Bookmarks)
-        var automationsXaml = File.ReadAllText(Path.Combine(viewsDir, "AutomationsView.xaml"));
-        foreach (var name in new[] { "PipelinesScrollViewer", "WatchFoldersScrollViewer", "SchedulesScrollViewer", "BookmarksScrollViewer" })
-            Assert.Contains($"x:Name=\"{name}\"", automationsXaml, StringComparison.Ordinal);
-
         // ToolsView: independent ScrollViewers for Catalog vs Active Tool detail
         var toolsXaml = File.ReadAllText(Path.Combine(viewsDir, "ToolsView.xaml"));
         Assert.Contains("x:Name=\"CatalogScrollViewer\"", toolsXaml, StringComparison.Ordinal);
@@ -1444,7 +957,7 @@ public sealed class V30UniversalMediaTests : IDisposable
             "HistoryView.xaml.cs",
             "ConverterView.xaml.cs",
             "ToolsView.xaml.cs",
-            "AutomationsView.xaml.cs",
+            "CaptureHubView.xaml.cs",
             "SettingsView.xaml.cs"
         })
         {
@@ -1471,7 +984,6 @@ public sealed class V30UniversalMediaTests : IDisposable
         Assert.True(File.Exists(Path.Combine(appDir, "Controls", "InstantTabHost.cs")));
         Assert.Contains("controls:InstantTabHost", File.ReadAllText(Path.Combine(appDir, "MainWindow.xaml")), StringComparison.Ordinal);
         Assert.Contains("controls:InstantTabHost", File.ReadAllText(Path.Combine(viewsDir, "SettingsView.xaml")), StringComparison.Ordinal);
-        Assert.Contains("controls:InstantTabHost", File.ReadAllText(Path.Combine(viewsDir, "AutomationsView.xaml")), StringComparison.Ordinal);
         Assert.Contains("controls:InstantTabHost", File.ReadAllText(Path.Combine(viewsDir, "ToolsView.xaml")), StringComparison.Ordinal);
 
         // MainWindow lazily instantiates non-Home tabs on first visit
@@ -1481,7 +993,7 @@ public sealed class V30UniversalMediaTests : IDisposable
         // MainViewModel uses dirty/stale-aware refreshes instead of full rebuilds + process spawns on every tab switch
         var mainVm = File.ReadAllText(Path.Combine(vmDir, "MainViewModel.cs"));
         Assert.Contains("History.RefreshIfNeededAsync()", mainVm, StringComparison.Ordinal);
-        Assert.Contains("Automations.RefreshIfNeededAsync()", mainVm, StringComparison.Ordinal);
+        Assert.Contains("CaptureHub.RefreshIfNeededAsync()", mainVm, StringComparison.Ordinal);
         Assert.Contains("Settings.RefreshForTabEnterAsync()", mainVm, StringComparison.Ordinal);
 
         // SettingsViewModel enumerates WASAPI devices off the UI thread
@@ -1519,12 +1031,11 @@ public sealed class V30UniversalMediaTests : IDisposable
             Assert.Contains(cmd, homeXaml, StringComparison.Ordinal);
         }
 
-        // DownloadsView, ConverterView, AutomationsView, and MainWindow modals all provide explicit close controls
+        // DownloadsView, ConverterView, and MainWindow modals all provide explicit close controls
         Assert.Contains("CloseTechnicalDetailsCommand", File.ReadAllText(Path.Combine(viewsDir, "DownloadsView.xaml")), StringComparison.Ordinal);
         var converterXaml = File.ReadAllText(Path.Combine(viewsDir, "ConverterView.xaml"));
         Assert.Contains("CloseProfileEditorCommand", converterXaml, StringComparison.Ordinal);
         Assert.Contains("CloseTrimPreviewCommand", converterXaml, StringComparison.Ordinal);
-        Assert.Contains("CloseCreatePipelineCommand", File.ReadAllText(Path.Combine(viewsDir, "AutomationsView.xaml")), StringComparison.Ordinal);
         var mainXaml = File.ReadAllText(Path.Combine(appDir, "MainWindow.xaml"));
         Assert.Contains("SubmenuCloseIconButton", mainXaml, StringComparison.Ordinal);
     }

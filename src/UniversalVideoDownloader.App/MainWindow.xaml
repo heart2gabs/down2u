@@ -219,12 +219,12 @@
                         </StackPanel>
                     </RadioButton>
 
-                    <!-- Automations Hub: Pipelines, Watch Folders, Schedules & Bookmarks (v3.0, Ctrl+U) -->
+                    <!-- Dedicated Screen Capture & Recording Hub (Ctrl+U) -->
                     <RadioButton Style="{StaticResource NavItemStyle}" GroupName="PrimaryNav"
-                                 IsChecked="{Binding IsAutomationsSelected, Mode=OneWay}"
-                                 Command="{Binding NavigateAutomationsCommand}"
-                                 ToolTip="{DynamicResource Nav_Automations}"
-                                 AutomationProperties.Name="{DynamicResource Nav_Automations}">
+                                 IsChecked="{Binding IsCaptureHubSelected, Mode=OneWay}"
+                                 Command="{Binding NavigateCaptureHubCommand}"
+                                 ToolTip="{DynamicResource Nav_Capture}"
+                                 AutomationProperties.Name="{DynamicResource Nav_Capture}">
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
@@ -232,41 +232,17 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <Grid Grid.Column="0" Width="22" Height="22">
-                                <TextBlock Text="&#xE950;" Style="{StaticResource GlyphIcon}" FontSize="15" />
+                                <TextBlock Text="&#xE722;" Style="{StaticResource GlyphIcon}" FontSize="15" />
                                 <Ellipse Width="7" Height="7" HorizontalAlignment="Right" VerticalAlignment="Top"
-                                         Margin="0,-1,-2,0" Fill="{DynamicResource AccentBrush}"
-                                         Visibility="{Binding IsCompactSidebar, Converter={StaticResource BoolToVis}}">
-                                    <Ellipse.Style>
-                                        <Style TargetType="Ellipse">
-                                            <Setter Property="Opacity" Value="1" />
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding Automations.ActiveRunsCount}" Value="0">
-                                                    <Setter Property="Opacity" Value="0" />
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </Ellipse.Style>
-                                </Ellipse>
+                                         Margin="0,-1,-2,0" Fill="#EF4444"
+                                         Visibility="{Binding CaptureHub.IsRecordingActive, Converter={StaticResource BoolToVis}}" />
                             </Grid>
-                            <TextBlock Grid.Column="1" Text="{DynamicResource Nav_Automations}" Margin="12,0,0,0" VerticalAlignment="Center"
+                            <TextBlock Grid.Column="1" Text="{DynamicResource Nav_Capture}" Margin="12,0,0,0" VerticalAlignment="Center"
                                        Visibility="{Binding IsCompactSidebar, Converter={StaticResource InverseBoolToVis}}" />
-                            <Border Grid.Column="2" Padding="7,1.5" CornerRadius="5" VerticalAlignment="Center"
-                                    Background="{DynamicResource AccentSubtleBrush}">
-                                <Border.Style>
-                                    <Style TargetType="Border">
-                                        <Setter Property="Visibility" Value="Visible" />
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding IsCompactSidebar}" Value="True">
-                                                <Setter Property="Visibility" Value="Collapsed" />
-                                            </DataTrigger>
-                                            <DataTrigger Binding="{Binding Automations.ActiveRunsCount}" Value="0">
-                                                <Setter Property="Visibility" Value="Collapsed" />
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </Border.Style>
-                                <TextBlock Text="{Binding Automations.ActiveRunsCount}" FontSize="11" FontWeight="SemiBold"
-                                           Foreground="{DynamicResource AccentBrush}" />
+                            <Border Grid.Column="2" Padding="6,1.5" CornerRadius="5" VerticalAlignment="Center"
+                                    Background="#33EF4444"
+                                    Visibility="{Binding CaptureHub.IsRecordingActive, Converter={StaticResource BoolToVis}}">
+                                <TextBlock Text="REC" FontSize="10" FontWeight="Bold" Foreground="#FCA5A5" />
                             </Border>
                         </Grid>
                     </RadioButton>

@@ -603,7 +603,7 @@ public sealed class WindowsGraphicsCaptureService : IScreenCaptureService
         }
     }
 
-    private static CaptureRegion GetAccurateWindowBounds(IntPtr hwnd)
+    internal static CaptureRegion GetAccurateWindowBounds(IntPtr hwnd)
     {
         // DWMWA_EXTENDED_FRAME_BOUNDS removes the invisible Windows 10/11 resize shadow margin
         if (NativeCaptureInterop.DwmGetWindowAttribute(
@@ -943,5 +943,410 @@ public sealed class WindowsGraphicsCaptureService : IScreenCaptureService
     {
         [PreserveSig]
         int GetInterface(ref Guid iid, out IntPtr result);
+    }
+
+    // ==================== CONTINUOUS HARDWARE WGC RECORDING SESSION ====================
+
+    /// <summary>
+    /// Reusable hardware-accelerated <c>Windows.Graphics.Capture</c> session for continuous screen and
+    /// window-following recording. Keeps a single D3D11 device, capture frame pool, and staging texture
+    /// alive across frames for low CPU usage, HDR -> SDR tone-mapping, and occluded window capture.
+    /// </summary>
+    internal sealed class ContinuousWgcCaptureSession : IDisposable
+    {
+        private readonly object _sync = new();
+        private readonly ManualResetEventSlim _firstFrameReady = new(false);
+        private IntPtr _d3dDevicePtr;
+        private IntPtr _d3dContextPtr;
+        private IntPtr _dxgiDevicePtr;
+        private IntPtr _stagingTexPtr;
+        private uint _stagingWidth;
+        private uint _stagingHeight;
+        private uint _stagingFormat;
+        private IDirect3DDevice? _winrtDevice;
+        private GraphicsCaptureItem? _item;
+        private Direct3D11CaptureFramePool? _framePool;
+        private GraphicsCaptureSession? _session;
+        private byte[]? _latestFrame;
+        private int _latestWidth;
+        private int _latestHeight;
+        private volatile bool _itemClosed;
+        private volatile bool _disposed;
+
+        public bool IsTargetClosed => _itemClosed;
+
+        private ContinuousWgcCaptureSession() { }
+
+        public static ContinuousWgcCaptureSession? TryCreate(
+            IntPtr handle,
+            bool isMonitor,
+            bool includeCursor,
+            IDiagnosticsLogger? logger = null)
+        {
+            if (handle == IntPtr.Zero)
+                return null;
+
+            ContinuousWgcCaptureSession? inst = null;
+            try
+            {
+                var item = CreateGraphicsCaptureItem(handle, isMonitor);
+                if (item is null || item.Size.Width <= 0 || item.Size.Height <= 0)
+                    return null;
+
+                var hr = D3D11CreateDevice(
+                    IntPtr.Zero,
+                    D3D_DRIVER_TYPE_HARDWARE,
+                    IntPtr.Zero,
+                    D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                    IntPtr.Zero,
+                    0,
+                    D3D11_SDK_VERSION,
+                    out var d3dDevicePtr,
+                    out _,
+                    out var d3dContextPtr);
+
+                if (hr < 0 || d3dDevicePtr == IntPtr.Zero)
+                {
+                    hr = D3D11CreateDevice(
+                        IntPtr.Zero,
+                        D3D_DRIVER_TYPE_WARP,
+                        IntPtr.Zero,
+                        D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                        IntPtr.Zero,
+                        0,
+                        D3D11_SDK_VERSION,
+                        out d3dDevicePtr,
+                        out _,
+                        out d3dContextPtr);
+                }
+
+                if (hr < 0 || d3dDevicePtr == IntPtr.Zero || d3dContextPtr == IntPtr.Zero)
+                {
+                    if (d3dContextPtr != IntPtr.Zero) Marshal.Release(d3dContextPtr);
+                    if (d3dDevicePtr != IntPtr.Zero) Marshal.Release(d3dDevicePtr);
+                    return null;
+                }
+
+                var iidDxgiDevice = new Guid("54ec77fa-1377-44e6-8c32-88fd5f44c84c");
+                if (Marshal.QueryInterface(d3dDevicePtr, in iidDxgiDevice, out var dxgiDevicePtr) < 0 || dxgiDevicePtr == IntPtr.Zero)
+                {
+                    Marshal.Release(d3dContextPtr);
+                    Marshal.Release(d3dDevicePtr);
+                    return null;
+                }
+
+                if (CreateDirect3D11DeviceFromDXGIDevice(dxgiDevicePtr, out var inspectablePtr) < 0 || inspectablePtr == IntPtr.Zero)
+                {
+                    Marshal.Release(dxgiDevicePtr);
+                    Marshal.Release(d3dContextPtr);
+                    Marshal.Release(d3dDevicePtr);
+                    return null;
+                }
+
+                IDirect3DDevice winrtDevice;
+                try
+                {
+                    winrtDevice = MarshalInspectable<IDirect3DDevice>.FromAbi(inspectablePtr);
+                }
+                finally
+                {
+                    Marshal.Release(inspectablePtr);
+                }
+
+                inst = new ContinuousWgcCaptureSession
+                {
+                    _d3dDevicePtr = d3dDevicePtr,
+                    _d3dContextPtr = d3dContextPtr,
+                    _dxgiDevicePtr = dxgiDevicePtr,
+                    _winrtDevice = winrtDevice,
+                    _item = item
+                };
+
+                item.Closed += inst.OnItemClosed;
+                inst._framePool = Direct3D11CaptureFramePool.CreateFreeThreaded(
+                    winrtDevice,
+                    DirectXPixelFormat.B8G8R8A8UIntNormalized,
+                    2,
+                    item.Size);
+                inst._framePool.FrameArrived += inst.OnFrameArrived;
+
+                inst._session = inst._framePool.CreateCaptureSession(item);
+                try { inst._session.IsCursorCaptureEnabled = includeCursor; } catch { }
+                try
+                {
+                    var prop = typeof(GraphicsCaptureSession).GetProperty("IsBorderRequired");
+                    if (prop is not null && prop.CanWrite)
+                        prop.SetValue(inst._session, false);
+                }
+                catch { }
+
+                inst._session.StartCapture();
+
+                if (!inst._firstFrameReady.Wait(500))
+                {
+                    logger?.Warn("Capture.WGC", "Continuous WGC did not deliver an initial frame within 500ms; falling back to GDI.");
+                    inst.Dispose();
+                    return null;
+                }
+
+                return inst;
+            }
+            catch (Exception ex)
+            {
+                logger?.Warn("Capture.WGC", $"Continuous WGC init failed (falling back to GDI): {ex.Message}");
+                inst?.Dispose();
+                return null;
+            }
+        }
+
+        private void OnItemClosed(GraphicsCaptureItem sender, object args)
+        {
+            _itemClosed = true;
+        }
+
+        private void OnFrameArrived(Direct3D11CaptureFramePool sender, object args)
+        {
+            if (_disposed)
+                return;
+
+            try
+            {
+                using var frame = sender.TryGetNextFrame();
+                if (frame is null)
+                    return;
+
+                var contentSize = frame.ContentSize;
+                if (contentSize.Width > 0 && contentSize.Height > 0 &&
+                    _winrtDevice is not null &&
+                    (contentSize.Width != _latestWidth || contentSize.Height != _latestHeight) &&
+                    _latestWidth > 0 && _latestHeight > 0)
+                {
+                    try
+                    {
+                        sender.Recreate(
+                            _winrtDevice,
+                            DirectXPixelFormat.B8G8R8A8UIntNormalized,
+                            2,
+                            contentSize);
+                    }
+                    catch { }
+                }
+
+                CopySurfaceIntoLatest(frame.Surface);
+            }
+            catch
+            {
+                // Transient frame drop on display change/resize
+            }
+        }
+
+        private unsafe void CopySurfaceIntoLatest(IDirect3DSurface surface)
+        {
+            IntPtr srcTexPtr = IntPtr.Zero;
+            var mapped = false;
+
+            lock (_sync)
+            {
+                if (_disposed || _d3dDevicePtr == IntPtr.Zero || _d3dContextPtr == IntPtr.Zero)
+                    return;
+
+                try
+                {
+                    var access = surface.As<IDirect3DDxgiInterfaceAccess>();
+                    var iidTex2D = new Guid("6f15aaf2-d208-4e89-9ab4-489535d34f9c");
+                    if (access.GetInterface(ref iidTex2D, out srcTexPtr) < 0 || srcTexPtr == IntPtr.Zero)
+                        return;
+
+                    var texVtbl = *(IntPtr**)srcTexPtr;
+                    var getDesc = (delegate* unmanaged[Stdcall]<IntPtr, out D3D11_TEXTURE2D_DESC, void>)texVtbl[10];
+                    getDesc(srcTexPtr, out var desc);
+                    if (desc.Width == 0 || desc.Height == 0)
+                        return;
+
+                    // Recreate staging texture only when dimensions or format change
+                    if (_stagingTexPtr == IntPtr.Zero ||
+                        _stagingWidth != desc.Width ||
+                        _stagingHeight != desc.Height ||
+                        _stagingFormat != desc.Format)
+                    {
+                        if (_stagingTexPtr != IntPtr.Zero)
+                        {
+                            Marshal.Release(_stagingTexPtr);
+                            _stagingTexPtr = IntPtr.Zero;
+                        }
+
+                        var stagingDesc = desc;
+                        stagingDesc.BindFlags = 0;
+                        stagingDesc.MiscFlags = 0;
+                        stagingDesc.Usage = D3D11_USAGE_STAGING;
+                        stagingDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+                        stagingDesc.MipLevels = 1;
+                        stagingDesc.ArraySize = 1;
+
+                        var devVtbl = *(IntPtr**) _d3dDevicePtr;
+                        var createTex2D = (delegate* unmanaged[Stdcall]<IntPtr, ref D3D11_TEXTURE2D_DESC, IntPtr, out IntPtr, int>)devVtbl[5];
+                        if (createTex2D(_d3dDevicePtr, ref stagingDesc, IntPtr.Zero, out _stagingTexPtr) < 0 || _stagingTexPtr == IntPtr.Zero)
+                            return;
+
+                        _stagingWidth = desc.Width;
+                        _stagingHeight = desc.Height;
+                        _stagingFormat = desc.Format;
+                    }
+
+                    var ctxVtbl = *(IntPtr**)_d3dContextPtr;
+                    var copyResource = (delegate* unmanaged[Stdcall]<IntPtr, IntPtr, IntPtr, void>)ctxVtbl[47];
+                    copyResource(_d3dContextPtr, _stagingTexPtr, srcTexPtr);
+
+                    var mapFn = (delegate* unmanaged[Stdcall]<IntPtr, IntPtr, uint, uint, uint, out D3D11_MAPPED_SUBRESOURCE, int>)ctxVtbl[14];
+                    if (mapFn(_d3dContextPtr, _stagingTexPtr, 0, D3D11_MAP_READ, 0, out var sub) < 0 || sub.pData == IntPtr.Zero)
+                        return;
+
+                    mapped = true;
+                    var w = (int)desc.Width;
+                    var h = (int)desc.Height;
+                    var dstStride = w * 4;
+                    var totalBytes = dstStride * h;
+
+                    if (_latestFrame is null || _latestFrame.Length < totalBytes)
+                        _latestFrame = new byte[totalBytes];
+
+                    for (var row = 0; row < h; row++)
+                    {
+                        var rowSrc = IntPtr.Add(sub.pData, row * (int)sub.RowPitch);
+                        Marshal.Copy(rowSrc, _latestFrame, row * dstStride, dstStride);
+                    }
+
+                    _latestWidth = w;
+                    _latestHeight = h;
+                    _firstFrameReady.Set();
+                }
+                finally
+                {
+                    if (mapped && _stagingTexPtr != IntPtr.Zero && _d3dContextPtr != IntPtr.Zero)
+                    {
+                        var ctxVtbl = *(IntPtr**)_d3dContextPtr;
+                        var unmapFn = (delegate* unmanaged[Stdcall]<IntPtr, IntPtr, uint, void>)ctxVtbl[15];
+                        unmapFn(_d3dContextPtr, _stagingTexPtr, 0);
+                    }
+
+                    if (srcTexPtr != IntPtr.Zero)
+                        Marshal.Release(srcTexPtr);
+                }
+            }
+        }
+
+        public bool TryCopyLatestFrame(
+            byte[] destinationBgra,
+            int targetWidth,
+            int targetHeight,
+            int cropX,
+            int cropY,
+            bool centerIfSizeDiffers)
+        {
+            lock (_sync)
+            {
+                if (_disposed || _latestFrame is null || _latestWidth <= 0 || _latestHeight <= 0)
+                    return false;
+
+                var dstStride = targetWidth * 4;
+                var required = dstStride * targetHeight;
+                if (destinationBgra.Length < required)
+                    return false;
+
+                var srcStride = _latestWidth * 4;
+
+                if (!centerIfSizeDiffers)
+                {
+                    var safeCropX = Math.Clamp(cropX, 0, Math.Max(0, _latestWidth - 1));
+                    var safeCropY = Math.Clamp(cropY, 0, Math.Max(0, _latestHeight - 1));
+                    var copyW = Math.Min(targetWidth, _latestWidth - safeCropX);
+                    var copyH = Math.Min(targetHeight, _latestHeight - safeCropY);
+                    if (copyW <= 0 || copyH <= 0)
+                        return false;
+
+                    if (copyW < targetWidth || copyH < targetHeight)
+                        Array.Clear(destinationBgra, 0, required);
+
+                    var copyRowBytes = copyW * 4;
+                    var srcXBytes = safeCropX * 4;
+                    for (var row = 0; row < copyH; row++)
+                    {
+                        var srcOff = (safeCropY + row) * srcStride + srcXBytes;
+                        var dstOff = row * dstStride;
+                        Buffer.BlockCopy(_latestFrame, srcOff, destinationBgra, dstOff, copyRowBytes);
+                    }
+                }
+                else
+                {
+                    // Window-following mode: if user resized the window mid-recording, center cleanly on dark matte
+                    var copyW = Math.Min(targetWidth, _latestWidth);
+                    var copyH = Math.Min(targetHeight, _latestHeight);
+                    var dstOffsetX = Math.Max(0, (targetWidth - copyW) / 2);
+                    var dstOffsetY = Math.Max(0, (targetHeight - copyH) / 2);
+                    if (copyW != targetWidth || copyH != targetHeight)
+                    {
+                        Array.Clear(destinationBgra, 0, required);
+                        for (var i = 3; i < required; i += 4)
+                            destinationBgra[i] = 255;
+                    }
+
+                    var copyRowBytes = copyW * 4;
+                    var dstXBytes = dstOffsetX * 4;
+                    for (var row = 0; row < copyH; row++)
+                    {
+                        var srcOff = row * srcStride;
+                        var dstOff = (dstOffsetY + row) * dstStride + dstXBytes;
+                        Buffer.BlockCopy(_latestFrame, srcOff, destinationBgra, dstOff, copyRowBytes);
+                    }
+                }
+
+                // Ensure alpha channel is opaque for FFmpeg bgra pipe
+                for (var i = 3; i < required; i += 4)
+                    destinationBgra[i] = 255;
+
+                return true;
+            }
+        }
+
+        public void Dispose()
+        {
+            lock (_sync)
+            {
+                if (_disposed)
+                    return;
+                _disposed = true;
+
+                try
+                {
+                    if (_item is not null)
+                        _item.Closed -= OnItemClosed;
+                }
+                catch { }
+
+                try
+                {
+                    if (_framePool is not null)
+                        _framePool.FrameArrived -= OnFrameArrived;
+                }
+                catch { }
+
+                try { _session?.Dispose(); } catch { }
+                try { _framePool?.Dispose(); } catch { }
+                try { _winrtDevice?.Dispose(); } catch { }
+
+                _session = null;
+                _framePool = null;
+                _winrtDevice = null;
+                _item = null;
+                _latestFrame = null;
+
+                if (_stagingTexPtr != IntPtr.Zero) { Marshal.Release(_stagingTexPtr); _stagingTexPtr = IntPtr.Zero; }
+                if (_dxgiDevicePtr != IntPtr.Zero) { Marshal.Release(_dxgiDevicePtr); _dxgiDevicePtr = IntPtr.Zero; }
+                if (_d3dContextPtr != IntPtr.Zero) { Marshal.Release(_d3dContextPtr); _d3dContextPtr = IntPtr.Zero; }
+                if (_d3dDevicePtr != IntPtr.Zero) { Marshal.Release(_d3dDevicePtr); _d3dDevicePtr = IntPtr.Zero; }
+            }
+
+            _firstFrameReady.Dispose();
+        }
     }
 }

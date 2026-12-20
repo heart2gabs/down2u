@@ -78,6 +78,7 @@ public sealed partial class HistoryViewModel : ObservableObject
     public event EventHandler<IReadOnlyList<string>>? SendToConverterRequested;
     public event EventHandler<string>? InspectMediaRequested;
     public event EventHandler<string>? PinCaptureRequested;
+    public event EventHandler<string>? EditCaptureRequested;
     public event EventHandler<(IReadOnlyList<string> Paths, int StartIndex)>? OpenMediaViewerRequested;
     public event EventHandler<(string Message, bool IsError)>? TransientNoticeRequested;
 
@@ -467,6 +468,13 @@ public sealed partial class HistoryViewModel : ObservableObject
     {
         if (item?.CanPinImage == true)
             PinCaptureRequested?.Invoke(this, item.FilePath);
+    }
+
+    [RelayCommand]
+    private void EditCapture(HistoryItemViewModel? item)
+    {
+        if (item?.CanPinImage == true)
+            EditCaptureRequested?.Invoke(this, item.FilePath);
     }
 
     [RelayCommand]

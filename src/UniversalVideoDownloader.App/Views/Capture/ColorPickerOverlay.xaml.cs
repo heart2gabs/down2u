@@ -21,6 +21,8 @@ public partial class ColorPickerOverlay : Window
     private readonly IReadOnlyList<MonitorInfo> _monitors;
     private ColorFormatMode _activeFormat;
     private ColorSample _currentSample = ColorConverterHelper.FromRgb(0, 0, 0);
+    private int _currentBufX;
+    private int _currentBufY;
 
     public ColorSample? PickedSample { get; private set; }
     public string? PickedFormattedText { get; private set; }
@@ -108,26 +110,51 @@ public partial class ColorPickerOverlay : Window
 
     private void UpdateCursorSample(int bufX, int bufY, Point? dipPos = null)
     {
-        var color = CaptureBitmapHelper.SampleBufferPixel(_desktopBuffer, bufX, bufY);
+        _currentBufX = Math.Clamp(bufX, 0, Math.Max(0, _desktopBuffer.Width - 1));
+        _currentBufY = Math.Clamp(bufY, 0, Math.Max(0, _desktopBuffer.Height - 1));
+        var color = CaptureBitmapHelper.SampleBufferPixel(_desktopBuffer, _currentBufX, _currentBufY);
         _currentSample = ColorConverterHelper.FromRgb(color.R, color.G, color.B);
 
         ColorSwatch.Background = new SolidColorBrush(color);
         PrimaryColorText.Text = ColorConverterHelper.Format(_currentSample, _activeFormat);
+        var twToken = ColorConverterHelper.Format(_currentSample, ColorFormatMode.Tailwind);
         SecondaryColorText.Text = _activeFormat switch
         {
-            ColorFormatMode.Rgb => $"{_currentSample.Hex} · {_currentSample.Hsl}",
+            ColorFormatMode.Rgb => $"{_currentSample.Hex} · {twToken}",
             ColorFormatMode.Hsl => $"{_currentSample.Hex} · {_currentSample.Rgb}",
-            _ => $"{_currentSample.Rgb} · {_currentSample.Hsl}"
+            ColorFormatMode.CssRgba => $"{_currentSample.Hex} · {twToken}",
+            ColorFormatMode.Tailwind => $"{_currentSample.Hex} · {_currentSample.Rgb}",
+            _ => $"{_currentSample.Rgb} · {twToken}"
         };
-        CoordsHintText.Text = $"X: {_desktopBuffer.ScreenRegion.X + bufX}  Y: {_desktopBuffer.ScreenRegion.Y + bufY}";
+
+        // Live WCAG 2.1 contrast checker against the most recently picked color
+        if (_sessionHistory.Count > 0)
+        {
+            var refColor = _sessionHistory[0];
+            var ratio = ColorConverterHelper.ComputeWcagContrastRatio(_currentSample, refColor);
+            var grade = ColorConverterHelper.FormatWcagGrade(ratio);
+            ContrastBadge.Visibility = Visibility.Visible;
+            ContrastBadgeText.Text = $"WCAG vs {refColor.Hex}: {ratio:0.0}:1 ({grade})";
+            ContrastBadgeText.Foreground = ratio >= 7.0
+                ? new SolidColorBrush(Color.FromRgb(110, 231, 183))
+                : (ratio >= 4.5
+                    ? new SolidColorBrush(Color.FromRgb(253, 224, 71))
+                    : new SolidColorBrush(Color.FromRgb(252, 165, 165)));
+        }
+        else
+        {
+            ContrastBadge.Visibility = Visibility.Collapsed;
+        }
+
+        CoordsHintText.Text = $"X: {_desktopBuffer.ScreenRegion.X + _currentBufX}  Y: {_desktopBuffer.ScreenRegion.Y + _currentBufY}  (↑↓←→ 1px)";
 
         // Render 15x11 pixel zoom crop around cursor
         const int halfW = 7;
         const int halfH = 5;
         var cw = Math.Min(15, _desktopBuffer.Width);
         var ch = Math.Min(11, _desktopBuffer.Height);
-        var cx = Math.Clamp(bufX - halfW, 0, Math.Max(0, _desktopBuffer.Width - cw));
-        var cy = Math.Clamp(bufY - halfH, 0, Math.Max(0, _desktopBuffer.Height - ch));
+        var cx = Math.Clamp(_currentBufX - halfW, 0, Math.Max(0, _desktopBuffer.Width - cw));
+        var cy = Math.Clamp(_currentBufY - halfH, 0, Math.Max(0, _desktopBuffer.Height - ch));
 
         try
         {
@@ -138,18 +165,18 @@ public partial class ColorPickerOverlay : Window
         catch { }
 
         var pt = dipPos ?? new Point(
-            bufX * ActualWidth / Math.Max(1, _desktopBuffer.Width),
-            bufY * ActualHeight / Math.Max(1, _desktopBuffer.Height));
+            _currentBufX * ActualWidth / Math.Max(1, _desktopBuffer.Width),
+            _currentBufY * ActualHeight / Math.Max(1, _desktopBuffer.Height));
 
-        var monRect = GetActiveMonitorDipRect(_desktopBuffer.ScreenRegion.X + bufX, _desktopBuffer.ScreenRegion.Y + bufY);
+        var monRect = GetActiveMonitorDipRect(_desktopBuffer.ScreenRegion.X + _currentBufX, _desktopBuffer.ScreenRegion.Y + _currentBufY);
         var left = pt.X + 24;
         var top = pt.Y + 24;
-        if (left + 190 > monRect.Right - 8) left = pt.X - 202;
-        if (top + 200 > monRect.Bottom - 8) top = pt.Y - 208;
+        if (left + 216 > monRect.Right - 8) left = pt.X - 228;
+        if (top + 230 > monRect.Bottom - 8) top = pt.Y - 238;
         var minLeft = monRect.Left + 8;
-        var maxLeft = Math.Max(minLeft, monRect.Right - 186);
+        var maxLeft = Math.Max(minLeft, monRect.Right - 214);
         var minTop = monRect.Top + 8;
-        var maxTop = Math.Max(minTop, monRect.Bottom - 200);
+        var maxTop = Math.Max(minTop, monRect.Bottom - 230);
         Canvas.SetLeft(LoupeCard, Math.Clamp(left, minLeft, maxLeft));
         Canvas.SetTop(LoupeCard, Math.Clamp(top, minTop, maxTop));
 
@@ -230,6 +257,31 @@ public partial class ColorPickerOverlay : Window
             CycleColorFormat();
             e.Handled = true;
         }
+        else if (e.Key == Key.Enter)
+        {
+            PickedSample = _currentSample;
+            PickedFormattedText = ColorConverterHelper.Format(_currentSample, _activeFormat);
+            _sessionHistory.RemoveAll(s => s.Hex.Equals(_currentSample.Hex, StringComparison.OrdinalIgnoreCase));
+            _sessionHistory.Insert(0, _currentSample);
+            if (_sessionHistory.Count > 12)
+                _sessionHistory.RemoveRange(12, _sessionHistory.Count - 12);
+            DialogResult = true;
+            Close();
+            e.Handled = true;
+        }
+        else if (e.Key is Key.Left or Key.Right or Key.Up or Key.Down)
+        {
+            var step = (Keyboard.Modifiers & ModifierKeys.Shift) == ModifierKeys.Shift ? 10 : 1;
+            var dx = e.Key == Key.Left ? -step : (e.Key == Key.Right ? step : 0);
+            var dy = e.Key == Key.Up ? -step : (e.Key == Key.Down ? step : 0);
+            var nextBufX = Math.Clamp(_currentBufX + dx, 0, Math.Max(0, _desktopBuffer.Width - 1));
+            var nextBufY = Math.Clamp(_currentBufY + dy, 0, Math.Max(0, _desktopBuffer.Height - 1));
+            NativeCaptureInterop.SetCursorPos(
+                _desktopBuffer.ScreenRegion.X + nextBufX,
+                _desktopBuffer.ScreenRegion.Y + nextBufY);
+            UpdateCursorSample(nextBufX, nextBufY);
+            e.Handled = true;
+        }
     }
 
     private void CycleColorFormat()
@@ -238,9 +290,11 @@ public partial class ColorPickerOverlay : Window
         {
             ColorFormatMode.Hex => ColorFormatMode.Rgb,
             ColorFormatMode.Rgb => ColorFormatMode.Hsl,
+            ColorFormatMode.Hsl => ColorFormatMode.CssRgba,
+            ColorFormatMode.CssRgba => ColorFormatMode.Tailwind,
             _ => ColorFormatMode.Hex
         };
         RebuildHintAndHistory();
-        PrimaryColorText.Text = ColorConverterHelper.Format(_currentSample, _activeFormat);
+        UpdateCursorSample(_currentBufX, _currentBufY);
     }
 }

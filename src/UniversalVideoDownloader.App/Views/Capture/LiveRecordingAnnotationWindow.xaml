@@ -1,0 +1,37 @@
+<Window x:Class="UniversalVideoDownloader.App.Views.Capture.LiveRecordingAnnotationWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        ResizeMode="NoResize"
+        Topmost="True"
+        ShowInTaskbar="False"
+        ShowActivated="False"
+        PreviewKeyDown="Window_OnPreviewKeyDown">
+    <Grid x:Name="DrawRoot" Background="Transparent"
+          MouseLeftButtonDown="DrawRoot_OnMouseLeftButtonDown"
+          MouseMove="DrawRoot_OnMouseMove"
+          MouseLeftButtonUp="DrawRoot_OnMouseLeftButtonUp">
+        <Canvas x:Name="InkCanvasSurface" IsHitTestVisible="False" />
+
+        <!-- Tiny floating mode pill only visible while drawing mode is actively enabled -->
+        <Border x:Name="DrawingModePill"
+                Visibility="Collapsed"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Top"
+                Margin="0,12,0,0"
+                Padding="12,5"
+                CornerRadius="12"
+                Background="#DD14161D"
+                BorderBrush="#66F43F5E"
+                BorderThickness="1"
+                IsHitTestVisible="False">
+            <TextBlock x:Name="DrawingModeText"
+                       FontSize="11.5"
+                       FontWeight="SemiBold"
+                       Foreground="#FDA4AF"
+                       Text="Desenho ao vivo • 1: Vermelho • 2: Amarelo • 3: Azul • C: Limpar • Esc: Voltar" />
+        </Border>
+    </Grid>
+</Window>

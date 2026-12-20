@@ -17,6 +17,7 @@ public partial class RecordingHudWindow : Window
     private bool _isPaused;
     private bool _sysMuted;
     private bool _micMuted;
+    private bool _liveAnnotateActive;
     private Window? _regionBorderWindow;
 
     public event EventHandler? PauseToggleRequested;
@@ -24,6 +25,7 @@ public partial class RecordingHudWindow : Window
     public event EventHandler? CancelRequested;
     public event EventHandler<bool>? SystemAudioMuteToggled;
     public event EventHandler<bool>? MicrophoneMuteToggled;
+    public event EventHandler<bool>? LiveAnnotateToggled;
 
     [DllImport("user32.dll")]
     private static extern int GetWindowLong(IntPtr hWnd, int nIndex);
@@ -42,8 +44,8 @@ public partial class RecordingHudWindow : Window
     {
         InitializeComponent();
 
-        SysAudioMuteBtn.Visibility = hasSystemAudio ? Visibility.Visible : Visibility.Collapsed;
-        MicMuteBtn.Visibility = hasMicrophone ? Visibility.Visible : Visibility.Collapsed;
+        SysAudioPanel.Visibility = hasSystemAudio ? Visibility.Visible : Visibility.Collapsed;
+        MicAudioPanel.Visibility = hasMicrophone ? Visibility.Visible : Visibility.Collapsed;
 
         SourceInitialized += (_, _) =>
         {
@@ -107,6 +109,9 @@ public partial class RecordingHudWindow : Window
                 ? $"{(int)d.TotalHours:D2}:{d.Minutes:D2}:{d.Seconds:D2}"
                 : $"{d.Minutes:D2}:{d.Seconds:D2}";
             SizeText.Text = ByteFormatter.FormatBytes(telemetry.EstimatedFileSizeBytes);
+
+            UpdateVuBar(SysVuFill, _sysMuted ? 0.0 : telemetry.SystemAudioLevel, defaultColor: Color.FromRgb(52, 211, 153));
+            UpdateVuBar(MicVuFill, _micMuted ? 0.0 : telemetry.MicrophoneLevel, defaultColor: Color.FromRgb(96, 165, 250));
 
             if (telemetry.IsLowDiskWarning)
             {
@@ -197,6 +202,37 @@ public partial class RecordingHudWindow : Window
             ? new SolidColorBrush(Color.FromRgb(252, 165, 165))
             : new SolidColorBrush(Color.FromRgb(226, 232, 240));
         SystemAudioMuteToggled?.Invoke(this, _sysMuted);
+    }
+
+    public void SetLiveAnnotateActive(bool active)
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            _liveAnnotateActive = active;
+            AnnotateToggleBtn.Background = active
+                ? new SolidColorBrush(Color.FromArgb(95, 244, 63, 94))
+                : Brushes.Transparent;
+            AnnotateGlyph.Foreground = active
+                ? new SolidColorBrush(Color.FromRgb(253, 164, 175))
+                : new SolidColorBrush(Color.FromRgb(226, 232, 240));
+        });
+    }
+
+    private static void UpdateVuBar(System.Windows.Controls.Border bar, double level, Color defaultColor)
+    {
+        var clamped = Math.Clamp(level, 0.0, 1.0);
+        bar.Height = Math.Round(clamped * 18.0);
+        var color = clamped > 0.85
+            ? Color.FromRgb(239, 68, 68)
+            : (clamped > 0.65 ? Color.FromRgb(250, 204, 21) : defaultColor);
+        bar.Background = new SolidColorBrush(color);
+    }
+
+    private void ToggleLiveAnnotate_OnClick(object sender, RoutedEventArgs e)
+    {
+        _liveAnnotateActive = !_liveAnnotateActive;
+        SetLiveAnnotateActive(_liveAnnotateActive);
+        LiveAnnotateToggled?.Invoke(this, _liveAnnotateActive);
     }
 
     private void ToggleMicMute_OnClick(object sender, RoutedEventArgs e)

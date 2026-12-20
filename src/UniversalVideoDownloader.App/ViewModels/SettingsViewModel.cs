@@ -112,6 +112,8 @@ public sealed partial class HotkeyItemViewModel : ObservableObject
         HotkeyAction.CaptureOcr => "Capture_HotkeyOcr",
         HotkeyAction.ColorPicker => "Capture_HotkeyColorPicker",
         HotkeyAction.RecordScreen => "Capture_HotkeyRecord",
+        HotkeyAction.PauseResumeRecording => "Capture_HotkeyPauseRecord",
+        HotkeyAction.PinClipboard => "Capture_HotkeyPinClipboard",
         _ => "Capture_HotkeyRegion"
     };
 
@@ -294,10 +296,18 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private string _recordingCountdownKey = "3";
     [ObservableProperty] private bool _recordingIncludeCursor = true;
     [ObservableProperty] private bool _recordingHighlightClicks;
+    [ObservableProperty] private bool _recordingShowKeystrokes;
     [ObservableProperty] private bool _recordingSystemAudioEnabled;
     [ObservableProperty] private bool _recordingMicrophoneEnabled;
     [ObservableProperty] private string _selectedSystemAudioDeviceId = string.Empty;
     [ObservableProperty] private string _selectedMicrophoneDeviceId = string.Empty;
+    [ObservableProperty] private CaptureOcrEngineMode _ocrEngineMode = CaptureOcrEngineMode.Auto;
+    [ObservableProperty] private bool _ocrLangPor = true;
+    [ObservableProperty] private bool _ocrLangEng = true;
+    [ObservableProperty] private bool _ocrLangSpa;
+    [ObservableProperty] private bool _showOcrReviewPopup = true;
+    [ObservableProperty] private ScrollingCaptureMode _defaultScrollingMode = ScrollingCaptureMode.AutoScroll;
+    [ObservableProperty] private int _scrollingMaxFrames = 36;
     [ObservableProperty] private bool _hasPrintScreenConflict;
     [ObservableProperty] private bool _is120FpsHardwareSupported;
 
@@ -311,6 +321,8 @@ public sealed partial class SettingsViewModel : ObservableObject
     public IReadOnlyList<CapturePostAction> CapturePostActions { get; } = Enum.GetValues<CapturePostAction>();
     public IReadOnlyList<RecordingOutputFormat> RecordingOutputFormats { get; } = Enum.GetValues<RecordingOutputFormat>();
     public IReadOnlyList<RecordingQualityPreset> RecordingQualityPresets { get; } = Enum.GetValues<RecordingQualityPreset>();
+    public IReadOnlyList<CaptureOcrEngineMode> CaptureOcrEngineModes { get; } = Enum.GetValues<CaptureOcrEngineMode>();
+    public IReadOnlyList<ScrollingCaptureMode> ScrollingCaptureModes { get; } = Enum.GetValues<ScrollingCaptureMode>();
 
     // Advanced
     [ObservableProperty] private string _customDependenciesDirectory = string.Empty;
@@ -337,9 +349,6 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private bool _includeProfilesInBackup = true;
     [ObservableProperty] private bool _backupIncludeSettings = true;
     [ObservableProperty] private bool _backupIncludeCapturePresets = true;
-    [ObservableProperty] private bool _backupIncludeAutomations = true;
-    [ObservableProperty] private bool _backupIncludeWatchFolders = true;
-    [ObservableProperty] private bool _backupIncludeBookmarks = true;
     [ObservableProperty] private bool _backupIncludeRssFeeds = true;
 
     public ObservableCollection<FilterOption> PreferredAudioLanguageOptions { get; } = [];
@@ -987,10 +996,20 @@ public sealed partial class SettingsViewModel : ObservableObject
             RecordingCountdownKey = cap.RecordingCountdownSeconds.ToString(CultureInfo.InvariantCulture);
             RecordingIncludeCursor = cap.RecordingIncludeCursor;
             RecordingHighlightClicks = cap.RecordingHighlightClicks;
+            RecordingShowKeystrokes = cap.RecordingShowKeystrokes;
             RecordingSystemAudioEnabled = cap.RecordingSystemAudioEnabled;
             RecordingMicrophoneEnabled = cap.RecordingMicrophoneEnabled;
             SelectedSystemAudioDeviceId = cap.RecordingSystemAudioDeviceId ?? string.Empty;
             SelectedMicrophoneDeviceId = cap.RecordingMicrophoneDeviceId ?? string.Empty;
+            OcrEngineMode = cap.OcrEngineMode;
+            var ocrLangs = cap.OcrLanguages ?? ["por", "eng"];
+            OcrLangPor = ocrLangs.Any(l => l.Equals("por", StringComparison.OrdinalIgnoreCase));
+            OcrLangEng = ocrLangs.Any(l => l.Equals("eng", StringComparison.OrdinalIgnoreCase));
+            OcrLangSpa = ocrLangs.Any(l => l.Equals("spa", StringComparison.OrdinalIgnoreCase));
+            if (!OcrLangPor && !OcrLangEng && !OcrLangSpa) OcrLangPor = true;
+            ShowOcrReviewPopup = cap.ShowOcrReviewPopup;
+            DefaultScrollingMode = cap.DefaultScrollingMode;
+            ScrollingMaxFrames = Math.Clamp(cap.ScrollingMaxFrames, 5, 60);
 
             CaptureHotkeys.Clear();
             foreach (var hk in HotkeyParser.NormalizeBindings(cap.CaptureHotkeys))
@@ -1250,10 +1269,18 @@ public sealed partial class SettingsViewModel : ObservableObject
     partial void OnRecordingCountdownKeyChanged(string value) => PersistSettings();
     partial void OnRecordingIncludeCursorChanged(bool value) => PersistSettings();
     partial void OnRecordingHighlightClicksChanged(bool value) => PersistSettings();
+    partial void OnRecordingShowKeystrokesChanged(bool value) => PersistSettings();
     partial void OnRecordingSystemAudioEnabledChanged(bool value) => PersistSettings();
     partial void OnRecordingMicrophoneEnabledChanged(bool value) => PersistSettings();
     partial void OnSelectedSystemAudioDeviceIdChanged(string value) => PersistSettings();
     partial void OnSelectedMicrophoneDeviceIdChanged(string value) => PersistSettings();
+    partial void OnOcrEngineModeChanged(CaptureOcrEngineMode value) => PersistSettings();
+    partial void OnOcrLangPorChanged(bool value) => PersistSettings();
+    partial void OnOcrLangEngChanged(bool value) => PersistSettings();
+    partial void OnOcrLangSpaChanged(bool value) => PersistSettings();
+    partial void OnShowOcrReviewPopupChanged(bool value) => PersistSettings();
+    partial void OnDefaultScrollingModeChanged(ScrollingCaptureMode value) => PersistSettings();
+    partial void OnScrollingMaxFramesChanged(int value) => PersistSettings();
     partial void OnCustomDependenciesDirectoryChanged(string value) => PersistSettings();
     partial void OnAutoCheckDependencyUpdatesChanged(bool value) => PersistSettings();
     partial void OnConversionPresetChanged(string value) => PersistSettings();
@@ -1366,10 +1393,21 @@ public sealed partial class SettingsViewModel : ObservableObject
         s.Capture.RecordingCountdownSeconds = int.TryParse(RecordingCountdownKey, NumberStyles.Integer, CultureInfo.InvariantCulture, out var recCd) && recCd is 0 or 3 or 5 ? recCd : 3;
         s.Capture.RecordingIncludeCursor = RecordingIncludeCursor;
         s.Capture.RecordingHighlightClicks = RecordingHighlightClicks;
+        s.Capture.RecordingShowKeystrokes = RecordingShowKeystrokes;
         s.Capture.RecordingSystemAudioEnabled = RecordingSystemAudioEnabled;
         s.Capture.RecordingMicrophoneEnabled = RecordingMicrophoneEnabled;
         s.Capture.RecordingSystemAudioDeviceId = string.IsNullOrWhiteSpace(SelectedSystemAudioDeviceId) ? null : SelectedSystemAudioDeviceId;
         s.Capture.RecordingMicrophoneDeviceId = string.IsNullOrWhiteSpace(SelectedMicrophoneDeviceId) ? null : SelectedMicrophoneDeviceId;
+        s.Capture.OcrEngineMode = OcrEngineMode;
+        var selectedOcrLangs = new List<string>();
+        if (OcrLangPor) selectedOcrLangs.Add("por");
+        if (OcrLangEng) selectedOcrLangs.Add("eng");
+        if (OcrLangSpa) selectedOcrLangs.Add("spa");
+        if (selectedOcrLangs.Count == 0) selectedOcrLangs.Add("por");
+        s.Capture.OcrLanguages = selectedOcrLangs;
+        s.Capture.ShowOcrReviewPopup = ShowOcrReviewPopup;
+        s.Capture.DefaultScrollingMode = DefaultScrollingMode;
+        s.Capture.ScrollingMaxFrames = Math.Clamp(ScrollingMaxFrames, 5, 60);
         if (CaptureHotkeys.Count > 0)
         {
             s.Capture.CaptureHotkeys = CaptureHotkeys.Select(h =>
@@ -1652,9 +1690,6 @@ public sealed partial class SettingsViewModel : ObservableObject
         IncludeSettings = BackupIncludeSettings,
         IncludeProfiles = IncludeProfilesInBackup,
         IncludeCapturePresets = BackupIncludeCapturePresets,
-        IncludeAutomations = BackupIncludeAutomations,
-        IncludeWatchFolders = BackupIncludeWatchFolders,
-        IncludeBookmarks = BackupIncludeBookmarks,
         IncludeRssFeeds = BackupIncludeRssFeeds
     };
 

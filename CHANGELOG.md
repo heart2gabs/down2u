@@ -4,6 +4,36 @@ All notable changes to **down2u** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.1.0] - 2026-12-20
+
+### Added — Capture Hub Pro, Instant Editor Pro, WGC Hardware Recording & Native Windows OCR
+- **Dedicated Capture Hub Sidebar Tab (`Ctrl+U`, `CaptureHubView`, `CaptureHubViewModel`)**:
+  - Replaced the Automations slot with a dedicated **Capture Hub** featuring 1-click capture modes (Region, Fullscreen, Active Window, Repeat Last Region, Delayed 3s/5s, Scrolling, Record Screen, OCR, Color Picker, Edit Clipboard, Pin Clipboard), a live recording status bar, and a searchable visual gallery of recent captures (including OCR text search) with drag-out, click-to-open, edit, pin, OCR, Beautiful Screenshot, favorites, and Recycle Bin deletion.
+- **Click-to-Open Floating Previews, Stacking & Real Video/GIF Thumbnails (`FloatingPreviewWindow`, `CaptureCoordinatorService`)**:
+  - Clicking the corner preview thumbnail now opens the screenshot, video, or GIF directly in the user's default system photo/media viewer (including unsaved clipboard-only screenshots via a durable viewer file) while preserving drag-out into Discord, WhatsApp, browsers, or NLEs.
+  - Supports up to **4 stackable floating previews**, async real video/GIF frame thumbnails via FFmpeg, and 1-click **OCR**, **Quick Trim**, **Make GIF**, and **Delete to Recycle Bin** actions.
+- **Instant Capture Editor Pro (`CaptureOverlayWindow`, `AnnotationDocument`, `AnnotationRenderer`)**:
+  - Added quick mode-switch pills (Fullscreen / 3s / 5s) directly inside the initial capture overlay.
+  - Added live WYSIWYG previews for **Blur**, **Pixelate**, **Spotlight**, and **Beautiful Screenshot** presets.
+  - Added full annotation selection with draggable corner/endpoint resize handles, live style editing on selected annotations, double-click inline editing for Text/Callout, `Delete`/`Backspace` removal, and batched drag/resize Undo snapshots (`BeginBatchEdit`/`CommitBatchEdit`).
+  - Added **Spotlight (`S`)**, **Callout speech bubble (`Q`)**, shape **Fill** toggle, **Text background pill** toggle, configurable Blur/Pixelate strength slider, and **Zoom/Pan** controls (`-`, `100%`, `+`, `Fit`, `Ctrl+Wheel`) when editing existing images or scrolling captures.
+  - Added 1-letter tool shortcuts, `Shift` aspect/45° angle constraints, 1px/10px arrow-key nudging, `Ctrl+Arrow` region resizing, mouse-wheel stroke/blur/zoom sizing, and persistent memory of editor preferences across sessions.
+- **Hardware-Accelerated WGC Screen Recording, HUD Upgrades & Post-Recording Quick Trim/GIF (`WindowsGraphicsCaptureService`, `ScreenRecorderService`, `WasapiAudioCaptureService`, `RecordingHudWindow`, `KeystrokeOverlayWindow`, `LiveRecordingAnnotationWindow`, `QuickVideoTrimWindow`)**:
+  - Added continuous D3D11 `Windows.Graphics.Capture` frame grabbing (`ContinuousWgcCaptureSession`) with **Window-following recording**, HDR→SDR support, automatic pooled GDI fallback, and `ArrayPool<byte>` frame buffer pooling.
+  - Added real-time **WASAPI Audio VU meters** (system audio + microphone) and live **on-screen drawing** toggle on `RecordingHudWindow`, audio device pickers inside the recording overlay bar, global **Pause/Resume recording** hotkey (`Ctrl+Shift+P`), optional live **Keystroke Overlay** (`ShowKeystrokes`), and a post-recording **Quick Trim & 1-Click GIF** dialog (`QuickVideoTrimWindow`).
+- **Native Windows OCR, Offline QR Code Decoder & Review Popover (`CaptureOcrService`, `QrCodeDecoder`, `OcrTextHelper`, `OcrResultWindow`)**:
+  - Added zero-download native `Windows.Media.Ocr` recognition with automatic Tesseract fallback, configurable OCR engine/languages (`por`/`eng`/`spa`), pure-C# offline **QR Code** decoding, clickable URL detection, and an editable review popover with 1-click **"Join lines"**.
+- **Scrolling Capture, Pinned Capture, Color Picker & Beautiful Screenshot Pro**:
+  - **Scrolling Capture (`ScrollingCaptureService`)**: Added **Manual Assisted Scroll** mode, configurable max frames (up to 60), and automatic **Sticky Header/Footer detection & suppression**.
+  - **Pinned Capture (`PinnedCaptureWindow`)**: Added OCR, Edit, file drag-out chip, border/shadow toggle, **Click-Through mode** with floating unlock chip, and global **Pin from Clipboard** hotkey (`Ctrl+Alt+V`).
+  - **Color Picker (`ColorPickerOverlay`, `ColorConverterHelper`)**: Added 1px/10px arrow-key cursor nudging, **CSS `rgba()`** and **Tailwind** formats, live **WCAG 2.1 contrast ratio** badge (`AAA`/`AA`/`Fail`), and persistent recent color history.
+  - **Beautiful Screenshot (`BeautifulScreenshotService`, `BeautifulScreenshotViewModel`, `ToolsView`)**: Added **Paste from Clipboard**, **macOS** & **Windows 11** window chrome mockups, custom background images, gradient angle slider, optional watermark text, and debounced cancellable live preview.
+- **System Tray, Settings & 3-Language Parity**:
+  - Added Capture Hub, Edit Clipboard Image, and Pin Clipboard Image actions to the system tray; exposed OCR engine/languages, scrolling mode/max frames, keystroke overlay, and new global hotkeys in Settings; maintained exact 100% 3-language parity (1,135 keys across `pt-BR`, `en-US`, `es-ES`).
+
+### Removed
+- Removed the **Automations** module completely (Chained Pipelines, Watch Folders, Download Scheduler, Bookmarks, and Companion `/api/bookmarks` endpoints) to keep `down2u` focused on Downloads, Capture & Recording, Conversion, and Local Media Tools. Legacy v3.0 JSON backups containing those sections remain backward-compatible during restore.
+
 ## [3.0.3] - 2026-12-13
 
 ### Fixed — Companion Pairing on Modern Chromium/Firefox, Instant Tab Switching & Submenu Ergonomics

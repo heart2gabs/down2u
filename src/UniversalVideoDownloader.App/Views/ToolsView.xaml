@@ -1568,22 +1568,32 @@
                     <Border Style="{StaticResource SurfacePanel}" Padding="18,16" Margin="0,0,0,12">
                         <StackPanel>
                             <WrapPanel Margin="0,0,0,12" VerticalAlignment="Center">
-                                <Button Style="{StaticResource SecondaryButton}" Margin="0,0,10,6"
+                                <Button Style="{StaticResource SecondaryButton}" Margin="0,0,8,6"
                                         Command="{Binding PickImageCommand}" Content="{DynamicResource Capture_BeautifulPickImage}" />
+                                <Button Style="{StaticResource SecondaryButton}" Margin="0,0,10,6"
+                                        Command="{Binding PasteFromClipboardCommand}" Content="{DynamicResource Capture_BeautifulPasteClipboard}" />
                                 <TextBlock Text="{Binding InputImageName}" Style="{StaticResource SecondaryText}"
                                            VerticalAlignment="Center" Margin="0,0,10,6"
                                            Visibility="{Binding HasImage, Converter={StaticResource BoolToVis}}" />
                             </WrapPanel>
 
-                            <!-- Preset Selector & Custom Preset Management -->
+                            <!-- Preset Selector & Window Frame Mockup -->
                             <WrapPanel Margin="0,0,0,12" VerticalAlignment="Center">
                                 <StackPanel Margin="0,0,12,6">
                                     <TextBlock Text="{DynamicResource Capture_BeautifulPresetLabel}" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
-                                    <ComboBox Width="210" ItemsSource="{Binding Presets}" SelectedItem="{Binding SelectedPreset}" DisplayMemberPath="Name" />
+                                    <ComboBox Width="200" ItemsSource="{Binding Presets}" SelectedItem="{Binding SelectedPreset}" DisplayMemberPath="Name" />
+                                </StackPanel>
+                                <StackPanel Margin="0,0,12,6">
+                                    <TextBlock Text="{DynamicResource Capture_BeautifulWindowFrame}" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                                    <ComboBox Width="128" ItemsSource="{Binding WindowFrameStyles}" SelectedItem="{Binding WindowFrameStyle}">
+                                        <ComboBox.ItemTemplate>
+                                            <DataTemplate><TextBlock Text="{Binding Converter={StaticResource EnumLabel}}" /></DataTemplate>
+                                        </ComboBox.ItemTemplate>
+                                    </ComboBox>
                                 </StackPanel>
                                 <StackPanel Margin="0,0,12,6">
                                     <TextBlock Text="{DynamicResource Capture_BeautifulRatioLabel}" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
-                                    <ComboBox Width="116" ItemsSource="{Binding AspectRatios}" SelectedItem="{Binding AspectRatio}">
+                                    <ComboBox Width="110" ItemsSource="{Binding AspectRatios}" SelectedItem="{Binding AspectRatio}">
                                         <ComboBox.ItemTemplate>
                                             <DataTemplate><TextBlock Text="{Binding Converter={StaticResource EnumLabel}}" /></DataTemplate>
                                         </ComboBox.ItemTemplate>
@@ -1591,7 +1601,7 @@
                                 </StackPanel>
                                 <StackPanel Margin="0,0,12,6">
                                     <TextBlock Text="{DynamicResource Capture_FormatLabel}" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
-                                    <ComboBox Width="96" ItemsSource="{Binding OutputFormats}" SelectedItem="{Binding OutputFormat}">
+                                    <ComboBox Width="92" ItemsSource="{Binding OutputFormats}" SelectedItem="{Binding OutputFormat}">
                                         <ComboBox.ItemTemplate>
                                             <DataTemplate><TextBlock Text="{Binding Converter={StaticResource EnumLabel}}" /></DataTemplate>
                                         </ComboBox.ItemTemplate>
@@ -1603,25 +1613,55 @@
 
                             <!-- Fine Styling Controls -->
                             <WrapPanel Margin="0,0,0,12" VerticalAlignment="Center">
-                                <StackPanel Margin="0,0,12,6" Width="112">
+                                <StackPanel Margin="0,0,12,6" Width="106">
                                     <TextBlock Text="{DynamicResource Capture_BeautifulColor1}" Style="{StaticResource CaptionText}" Margin="0,0,0,3" />
                                     <TextBox Text="{Binding StartColorHex, UpdateSourceTrigger=PropertyChanged}" />
                                 </StackPanel>
-                                <StackPanel Margin="0,0,12,6" Width="112" Visibility="{Binding UseGradient, Converter={StaticResource BoolToVis}}">
+                                <StackPanel Margin="0,0,12,6" Width="106" Visibility="{Binding UseGradient, Converter={StaticResource BoolToVis}}">
                                     <TextBlock Text="{DynamicResource Capture_BeautifulColor2}" Style="{StaticResource CaptionText}" Margin="0,0,0,3" />
                                     <TextBox Text="{Binding EndColorHex, UpdateSourceTrigger=PropertyChanged}" />
                                 </StackPanel>
-                                <StackPanel Margin="0,0,14,6" Width="120">
+                                <StackPanel Margin="0,0,14,6" Width="108" Visibility="{Binding UseGradient, Converter={StaticResource BoolToVis}}">
+                                    <TextBlock Text="{DynamicResource Capture_BeautifulAngle}" Style="{StaticResource CaptionText}" Margin="0,0,0,3" />
+                                    <Slider Minimum="0" Maximum="360" Value="{Binding GradientAngleDegrees}" />
+                                </StackPanel>
+                                <StackPanel Margin="0,0,14,6" Width="110">
                                     <TextBlock Text="{DynamicResource Capture_BeautifulPadding}" Style="{StaticResource CaptionText}" Margin="0,0,0,3" />
                                     <Slider Minimum="0" Maximum="180" Value="{Binding PaddingX}" />
                                 </StackPanel>
-                                <StackPanel Margin="0,0,14,6" Width="120">
+                                <StackPanel Margin="0,0,14,6" Width="110">
                                     <TextBlock Text="{DynamicResource Capture_BeautifulCorners}" Style="{StaticResource CaptionText}" Margin="0,0,0,3" />
                                     <Slider Minimum="0" Maximum="40" Value="{Binding CornerRadius}" />
                                 </StackPanel>
-                                <StackPanel Margin="0,0,0,6" Width="120">
+                                <StackPanel Margin="0,0,0,6" Width="110">
                                     <TextBlock Text="{DynamicResource Capture_BeautifulShadow}" Style="{StaticResource CaptionText}" Margin="0,0,0,3" />
                                     <Slider Minimum="0" Maximum="60" Value="{Binding ShadowBlur}" />
+                                </StackPanel>
+                            </WrapPanel>
+
+                            <!-- Window Title, Watermark & Custom Background Image -->
+                            <WrapPanel Margin="0,0,0,12" VerticalAlignment="Center">
+                                <StackPanel Margin="0,0,12,6" Width="170">
+                                    <TextBlock Text="{DynamicResource Capture_BeautifulWindowTitle}" Style="{StaticResource CaptionText}" Margin="0,0,0,3" />
+                                    <TextBox Text="{Binding WindowTitle, UpdateSourceTrigger=PropertyChanged}" />
+                                </StackPanel>
+                                <StackPanel Margin="0,0,12,6" Width="170">
+                                    <TextBlock Text="{DynamicResource Capture_BeautifulWatermark}" Style="{StaticResource CaptionText}" Margin="0,0,0,3" />
+                                    <TextBox Text="{Binding WatermarkText, UpdateSourceTrigger=PropertyChanged}" />
+                                </StackPanel>
+                                <StackPanel Margin="0,0,8,6" VerticalAlignment="Bottom">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Button Style="{StaticResource SecondaryButton}" Padding="10,5" MinHeight="32"
+                                                Command="{Binding PickBackgroundImageCommand}"
+                                                Content="{DynamicResource Capture_BeautifulBgImagePick}" />
+                                        <Button Style="{StaticResource GhostButton}" Padding="8,5" MinHeight="32" Margin="4,0,0,0"
+                                                Visibility="{Binding HasBackgroundImage, Converter={StaticResource BoolToVis}}"
+                                                Command="{Binding ClearBackgroundImageCommand}"
+                                                Content="{DynamicResource Action_Clear}" />
+                                    </StackPanel>
+                                    <TextBlock Text="{Binding BackgroundImageFileName}" Style="{StaticResource CaptionText}"
+                                               Margin="0,2,0,0" TextTrimming="CharacterEllipsis" MaxWidth="160"
+                                               Visibility="{Binding HasBackgroundImage, Converter={StaticResource BoolToVis}}" />
                                 </StackPanel>
                             </WrapPanel>
 

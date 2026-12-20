@@ -39,6 +39,38 @@ public static class FileDragOutHelper
     public static string? GetFilePath(DependencyObject obj) => (string?)obj.GetValue(FilePathProperty);
     public static void SetFilePath(DependencyObject obj, string? value) => obj.SetValue(FilePathProperty, value);
 
+    public static void AttachDragOut(FrameworkElement element, Func<string?> filePathProvider)
+    {
+        Point? startPt = null;
+        element.PreviewMouseLeftButtonDown += (_, e) => startPt = e.GetPosition(null);
+        element.PreviewMouseLeftButtonUp += (_, _) => startPt = null;
+        element.PreviewMouseMove += (_, e) =>
+        {
+            if (e.LeftButton != MouseButtonState.Pressed || startPt is null)
+                return;
+            var diff = e.GetPosition(null) - startPt.Value;
+            if (Math.Abs(diff.X) < SystemParameters.MinimumHorizontalDragDistance &&
+                Math.Abs(diff.Y) < SystemParameters.MinimumVerticalDragDistance)
+                return;
+
+            startPt = null;
+            var path = filePathProvider();
+            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+                return;
+
+            try
+            {
+                IsInternalDragActive = true;
+                DragDrop.DoDragDrop(element, new DataObject(DataFormats.FileDrop, new[] { Path.GetFullPath(path) }), DragDropEffects.Copy);
+            }
+            catch { }
+            finally
+            {
+                IsInternalDragActive = false;
+            }
+        };
+    }
+
     private static void OnFilePathChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
         if (d is not FrameworkElement element)

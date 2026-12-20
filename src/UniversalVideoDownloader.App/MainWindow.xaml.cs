@@ -73,7 +73,7 @@ public partial class MainWindow : Window
     private HistoryView? _historyView;
     private ConverterView? _converterView;
     private ToolsView? _toolsView;
-    private AutomationsView? _automationsView;
+    private CaptureHubView? _captureHubView;
     private SettingsView? _settingsView;
 
     [DllImport("user32.dll")]
@@ -219,6 +219,13 @@ public partial class MainWindow : Window
         _trayIcon.CaptureRecordStopRequested += (_, _) => _ = Dispatcher.BeginInvoke(() => _captureCoordinator.StopRecordingAsync());
         _trayIcon.CaptureColorPickerRequested += (_, _) => _ = Dispatcher.BeginInvoke(() => _captureCoordinator.StartColorPickerAsync());
         _trayIcon.CaptureOcrRequested += (_, _) => _ = Dispatcher.BeginInvoke(() => _captureCoordinator.StartInstantOcrAsync());
+        _trayIcon.EditClipboardImageRequested += (_, _) => _ = Dispatcher.BeginInvoke(() => _captureCoordinator.StartEditClipboardImageAsync());
+        _trayIcon.PinClipboardImageRequested += (_, _) => Dispatcher.BeginInvoke(() => _captureCoordinator.PinClipboardImage());
+        _trayIcon.OpenCaptureHubRequested += (_, _) => Dispatcher.BeginInvoke(() =>
+        {
+            BringToForeground();
+            _viewModel.SelectedTabIndex = 5;
+        });
         _trayIcon.ExitRequested += (_, _) => Dispatcher.BeginInvoke(() =>
         {
             AllowTrueClose = true;
@@ -640,13 +647,13 @@ public partial class MainWindow : Window
                 }
                 return _toolsView;
             case 5:
-                if (_automationsView is null)
+                if (_captureHubView is null)
                 {
-                    _automationsView = new AutomationsView { DataContext = _viewModel.Automations };
-                    InstantTabHost.SetTabKey(_automationsView, 5);
-                    TabViewsHost.Children.Add(_automationsView);
+                    _captureHubView = new CaptureHubView { DataContext = _viewModel.CaptureHub };
+                    InstantTabHost.SetTabKey(_captureHubView, 5);
+                    TabViewsHost.Children.Add(_captureHubView);
                 }
-                return _automationsView;
+                return _captureHubView;
             case 6:
                 if (_settingsView is null)
                 {
@@ -690,7 +697,7 @@ public partial class MainWindow : Window
                 _toolsView?.ResetAllScrolls();
                 break;
             case 5:
-                _automationsView?.ResetAllScrolls();
+                _captureHubView?.ResetAllScrolls();
                 break;
             case 6:
                 _settingsView?.ResetAllScrolls();
@@ -884,12 +891,6 @@ public partial class MainWindow : Window
                 e.Handled = true;
                 return;
             }
-            else if (_viewModel.SelectedTabIndex == 5 && _viewModel.Automations.IsCreatePipelineOpen)
-            {
-                _viewModel.Automations.IsCreatePipelineOpen = false;
-                e.Handled = true;
-                return;
-            }
             return;
         }
 
@@ -969,8 +970,8 @@ public partial class MainWindow : Window
                     histView.FocusSearch();
                 else if (_viewModel.SelectedTabIndex == 4 && _viewModel.Tools.IsCatalogVisible && EnsureTabViewCreated(4) is ToolsView toolsView)
                     toolsView.FocusSearch();
-                else if (_viewModel.SelectedTabIndex == 5 && EnsureTabViewCreated(5) is AutomationsView autoView)
-                    autoView.FocusSearch();
+                else if (_viewModel.SelectedTabIndex == 5 && EnsureTabViewCreated(5) is CaptureHubView capView)
+                    capView.FocusSearch();
                 else
                 {
                     _viewModel.SelectedTabIndex = 0;

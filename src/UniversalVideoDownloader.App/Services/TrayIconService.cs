@@ -32,6 +32,9 @@ public sealed class TrayIconService : IDisposable
     public event EventHandler? CaptureRecordStopRequested;
     public event EventHandler? CaptureColorPickerRequested;
     public event EventHandler? CaptureOcrRequested;
+    public event EventHandler? OpenCaptureHubRequested;
+    public event EventHandler? EditClipboardImageRequested;
+    public event EventHandler? PinClipboardImageRequested;
 
     public void Initialize()
     {
@@ -139,6 +142,10 @@ public sealed class TrayIconService : IDisposable
                 menu.Items.Add(loc["Tray_RecordScreen"], null, (_, _) => CaptureRecordScreenRequested?.Invoke(this, EventArgs.Empty));
                 menu.Items.Add(loc["Tray_ColorPicker"], null, (_, _) => CaptureColorPickerRequested?.Invoke(this, EventArgs.Empty));
                 menu.Items.Add(loc["Tray_CaptureOcr"], null, (_, _) => CaptureOcrRequested?.Invoke(this, EventArgs.Empty));
+                menu.Items.Add(new Forms.ToolStripSeparator());
+                menu.Items.Add(loc["Tray_EditClipboardImage"], null, (_, _) => EditClipboardImageRequested?.Invoke(this, EventArgs.Empty));
+                menu.Items.Add(loc["Tray_PinClipboardImage"], null, (_, _) => PinClipboardImageRequested?.Invoke(this, EventArgs.Empty));
+                menu.Items.Add(loc["Tray_OpenCaptureHub"], null, (_, _) => OpenCaptureHubRequested?.Invoke(this, EventArgs.Empty));
             }
         }
 

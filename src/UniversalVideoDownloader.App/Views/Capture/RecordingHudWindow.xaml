@@ -37,16 +37,33 @@
                 <TextBlock x:Name="AlertText" FontSize="10.5" FontWeight="SemiBold" Foreground="#FCD34D" />
             </Border>
 
-            <!-- Audio Mute Quick Toggles -->
-            <Button x:Name="SysAudioMuteBtn" Style="{StaticResource GhostButton}" Padding="7,4" MinHeight="28" Margin="0,0,4,0"
-                    Visibility="Collapsed" Foreground="#E2E8F0" Click="ToggleSysAudioMute_OnClick"
-                    ToolTip="{DynamicResource Capture_RecSystemAudio}">
-                <TextBlock x:Name="SysAudioGlyph" Text="&#xE767;" Style="{StaticResource GlyphIcon}" FontSize="13" />
-            </Button>
-            <Button x:Name="MicMuteBtn" Style="{StaticResource GhostButton}" Padding="7,4" MinHeight="28" Margin="0,0,6,0"
-                    Visibility="Collapsed" Foreground="#E2E8F0" Click="ToggleMicMute_OnClick"
-                    ToolTip="{DynamicResource Capture_RecMicrophone}">
-                <TextBlock x:Name="MicGlyph" Text="&#xE720;" Style="{StaticResource GlyphIcon}" FontSize="13" />
+            <!-- Audio Mute Quick Toggles + Real-Time VU Meters -->
+            <StackPanel x:Name="SysAudioPanel" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed" Margin="0,0,6,0">
+                <Button x:Name="SysAudioMuteBtn" Style="{StaticResource GhostButton}" Padding="6,4" MinHeight="28"
+                        Foreground="#E2E8F0" Click="ToggleSysAudioMute_OnClick"
+                        ToolTip="{DynamicResource Capture_RecSystemAudio}">
+                    <TextBlock x:Name="SysAudioGlyph" Text="&#xE767;" Style="{StaticResource GlyphIcon}" FontSize="13" />
+                </Button>
+                <Border Width="5" Height="18" CornerRadius="2.5" Background="#28FFFFFF" VerticalAlignment="Center" Margin="2,0,0,0" ClipToBounds="True">
+                    <Border x:Name="SysVuFill" Height="0" VerticalAlignment="Bottom" CornerRadius="2" Background="#34D399" />
+                </Border>
+            </StackPanel>
+            <StackPanel x:Name="MicAudioPanel" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed" Margin="0,0,8,0">
+                <Button x:Name="MicMuteBtn" Style="{StaticResource GhostButton}" Padding="6,4" MinHeight="28"
+                        Foreground="#E2E8F0" Click="ToggleMicMute_OnClick"
+                        ToolTip="{DynamicResource Capture_RecMicrophone}">
+                    <TextBlock x:Name="MicGlyph" Text="&#xE720;" Style="{StaticResource GlyphIcon}" FontSize="13" />
+                </Button>
+                <Border Width="5" Height="18" CornerRadius="2.5" Background="#28FFFFFF" VerticalAlignment="Center" Margin="2,0,0,0" ClipToBounds="True">
+                    <Border x:Name="MicVuFill" Height="0" VerticalAlignment="Bottom" CornerRadius="2" Background="#60A5FA" />
+                </Border>
+            </StackPanel>
+
+            <!-- Live On-Screen Drawing Toggle -->
+            <Button x:Name="AnnotateToggleBtn" Style="{StaticResource GhostButton}" Padding="7,4" MinHeight="28" Margin="0,0,6,0"
+                    Foreground="#E2E8F0" Click="ToggleLiveAnnotate_OnClick"
+                    ToolTip="{DynamicResource Capture_RecLiveAnnotate}">
+                <TextBlock x:Name="AnnotateGlyph" Text="&#xEE56;" Style="{StaticResource GlyphIcon}" FontSize="13" />
             </Button>
 
             <!-- Pause / Resume -->

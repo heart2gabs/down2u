@@ -209,6 +209,9 @@
                                 <MenuItem Header="{DynamicResource Action_SendToConverter}"
                                           Command="{Binding PlacementTarget.Tag.SendToConverterCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
                                           CommandParameter="{Binding}" IsEnabled="{Binding CanSendToConverter}" />
+                                <MenuItem Header="{DynamicResource Capture_ActionEdit}"
+                                          Command="{Binding PlacementTarget.Tag.EditCaptureCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                          CommandParameter="{Binding}" IsEnabled="{Binding CanPinImage}" />
                                 <MenuItem Header="{DynamicResource Capture_ActionPin}"
                                           Command="{Binding PlacementTarget.Tag.PinCaptureCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
                                           CommandParameter="{Binding}" IsEnabled="{Binding CanPinImage}" />

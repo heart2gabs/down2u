@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using UniversalVideoDownloader.Core.Models;
+using UniversalVideoDownloader.Infrastructure.Media;
 
 namespace UniversalVideoDownloader.App.Services;
 
@@ -49,6 +50,31 @@ public static class CaptureBitmapHelper
         }
     }
 
+    public static BitmapSource? FileToFrozenBitmapSource(string? filePath, int decodePixelWidth = 0)
+    {
+        if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
+            return null;
+
+        try
+        {
+            var bytes = File.ReadAllBytes(filePath);
+            using var ms = new MemoryStream(bytes);
+            var bmp = new BitmapImage();
+            bmp.BeginInit();
+            bmp.CacheOption = BitmapCacheOption.OnLoad;
+            if (decodePixelWidth > 0)
+                bmp.DecodePixelWidth = decodePixelWidth;
+            bmp.StreamSource = ms;
+            bmp.EndInit();
+            bmp.Freeze();
+            return bmp;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     public static bool CopyImageToClipboard(byte[] encodedImageBytes, string? optionalSavedFilePath = null)
     {
         var bmp = BytesToFrozenBitmapSource(encodedImageBytes);
@@ -82,6 +108,81 @@ public static class CaptureBitmapHelper
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// Reads an image from the Windows Clipboard (either bitmap image data or a copied local image file).
+    /// </summary>
+    public static (CaptureImageBuffer? Buffer, string? SourceFilePath) TryGetClipboardImageBuffer()
+    {
+        try
+        {
+            if (Clipboard.ContainsImage())
+            {
+                var img = Clipboard.GetImage();
+                if (img is not null && img.PixelWidth > 0 && img.PixelHeight > 0)
+                {
+                    var buf = ToCaptureImageBuffer(img, "Clipboard");
+                    return (buf, null);
+                }
+            }
+
+            if (Clipboard.ContainsFileDropList())
+            {
+                var files = Clipboard.GetFileDropList();
+                foreach (var f in files)
+                {
+                    if (!string.IsNullOrWhiteSpace(f) &&
+                        File.Exists(f) &&
+                        LocalMediaConverterService.IsSupportedImageFile(f))
+                    {
+                        var buf = TryLoadImageFileToBuffer(f);
+                        if (buf is not null)
+                            return (buf, Path.GetFullPath(f));
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // Clipboard temporarily locked by another app
+        }
+
+        return (null, null);
+    }
+
+    public static CaptureImageBuffer? TryLoadImageFileToBuffer(string? filePath)
+    {
+        if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
+            return null;
+
+        try
+        {
+            var bmp = FileToFrozenBitmapSource(filePath);
+            if (bmp is not null)
+                return ToCaptureImageBuffer(bmp, "File");
+        }
+        catch
+        {
+            // Fallback to Magick.NET for WebP/AVIF/HEIC formats WPF BitmapImage may not decode natively
+        }
+
+        try
+        {
+            using var fs = new FileStream(Path.GetFullPath(filePath), FileMode.Open, FileAccess.Read, FileShare.Read);
+            using var img = new ImageMagick.MagickImage();
+            img.Read(fs);
+            img.AutoOrient();
+            img.Alpha(ImageMagick.AlphaAction.Set);
+            return Infrastructure.Capture.AnnotationRenderer.ExtractBgraBuffer(
+                img,
+                new CaptureRegion(0, 0, (int)img.Width, (int)img.Height),
+                "File");
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     public static CaptureImageBuffer ToCaptureImageBuffer(BitmapSource bitmap, string backendUsed = "BitmapSource")

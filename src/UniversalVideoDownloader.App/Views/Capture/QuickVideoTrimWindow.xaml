@@ -1,0 +1,118 @@
+<Window x:Class="UniversalVideoDownloader.App.Views.Capture.QuickVideoTrimWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="{DynamicResource Capture_QuickTrimTitle}"
+        Width="740" Height="560"
+        MinWidth="600" MinHeight="460"
+        WindowStartupLocation="CenterScreen"
+        Background="{DynamicResource AppBgBrush}"
+        Foreground="{DynamicResource TextPrimaryBrush}"
+        ResizeMode="CanResizeWithGrip">
+    <Grid Margin="18">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- Header -->
+        <StackPanel Grid.Row="0" Margin="0,0,0,12">
+            <TextBlock Text="{DynamicResource Capture_QuickTrimTitle}" FontSize="18" FontWeight="SemiBold"
+                       Foreground="{DynamicResource TextPrimaryBrush}" />
+            <TextBlock x:Name="FileInfoText" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}"
+                       Margin="0,3,0,0" TextTrimming="CharacterEllipsis" />
+        </StackPanel>
+
+        <!-- Video Preview Stage -->
+        <Border Grid.Row="1" CornerRadius="12" Background="#FF0D0F14"
+                BorderBrush="{DynamicResource HairlineBorderBrush}" BorderThickness="1" ClipToBounds="True">
+            <Grid>
+                <MediaElement x:Name="PreviewPlayer"
+                              LoadedBehavior="Manual"
+                              UnloadedBehavior="Manual"
+                              Stretch="Uniform"
+                              MediaOpened="PreviewPlayer_OnMediaOpened"
+                              MediaEnded="PreviewPlayer_OnMediaEnded" />
+                <Button x:Name="PlayPauseOverlayBtn"
+                        Style="{StaticResource GhostButton}"
+                        HorizontalAlignment="Left" VerticalAlignment="Bottom"
+                        Margin="10" Padding="10,6" Background="#CC14161D"
+                        Click="PlayPause_OnClick">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock x:Name="PlayPauseGlyph" Text="&#xE768;" Style="{StaticResource GlyphIcon}" FontSize="12" Margin="0,0,6,0" />
+                        <TextBlock x:Name="CurrentTimeText" Text="00:00.0" FontSize="12" FontWeight="SemiBold" Foreground="#F3F4F8" />
+                    </StackPanel>
+                </Button>
+            </Grid>
+        </Border>
+
+        <!-- Start / End Sliders -->
+        <Border Grid.Row="2" Margin="0,12,0,0" Padding="14,12" CornerRadius="10"
+                Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource HairlineBorderBrush}" BorderThickness="1">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="84" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="72" />
+                </Grid.ColumnDefinitions>
+
+                <TextBlock Grid.Row="0" Grid.Column="0" Text="{DynamicResource Capture_QuickTrimStart}"
+                           FontSize="12" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}" />
+                <Slider x:Name="StartSlider" Grid.Row="0" Grid.Column="1" Minimum="0" Maximum="10" Value="0"
+                        VerticalAlignment="Center" Margin="8,0" ValueChanged="StartSlider_OnValueChanged" />
+                <TextBlock x:Name="StartTimeText" Grid.Row="0" Grid.Column="2" Text="00:00.0" FontSize="12"
+                           FontWeight="SemiBold" HorizontalAlignment="Right" VerticalAlignment="Center" />
+
+                <TextBlock Grid.Row="1" Grid.Column="0" Text="{DynamicResource Capture_QuickTrimEnd}"
+                           FontSize="12" VerticalAlignment="Center" Margin="0,8,0,0" Foreground="{DynamicResource TextSecondaryBrush}" />
+                <Slider x:Name="EndSlider" Grid.Row="1" Grid.Column="1" Minimum="0" Maximum="10" Value="10"
+                        VerticalAlignment="Center" Margin="8,8,8,0" ValueChanged="EndSlider_OnValueChanged" />
+                <TextBlock x:Name="EndTimeText" Grid.Row="1" Grid.Column="2" Text="00:10.0" FontSize="12"
+                           FontWeight="SemiBold" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,8,0,0" />
+
+                <StackPanel Grid.Row="2" Grid.ColumnSpan="3" Orientation="Horizontal" Margin="0,10,0,0">
+                    <TextBlock x:Name="SelectedDurationText" FontSize="11.5" FontWeight="SemiBold"
+                               Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center" Margin="0,0,18,0" />
+                    <CheckBox x:Name="LosslessCheck" Content="{DynamicResource Capture_QuickTrimLossless}"
+                              IsChecked="True" FontSize="12" VerticalAlignment="Center" Margin="0,0,16,0" />
+                    <TextBlock Text="{DynamicResource Capture_QuickTrimGifFps}" FontSize="11.5"
+                               Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,6,0" />
+                    <ComboBox x:Name="GifFpsCombo" Width="66" SelectedIndex="1" VerticalAlignment="Center">
+                        <ComboBoxItem Content="10" />
+                        <ComboBoxItem Content="15" />
+                        <ComboBoxItem Content="20" />
+                        <ComboBoxItem Content="24" />
+                    </ComboBox>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Progress / Status -->
+        <TextBlock x:Name="StatusText" Grid.Row="3" Margin="0,10,0,0" FontSize="12"
+                   Foreground="{DynamicResource TextSecondaryBrush}" Visibility="Collapsed" />
+
+        <!-- Action Buttons -->
+        <DockPanel Grid.Row="4" Margin="0,14,0,0" LastChildFill="False">
+            <Button x:Name="CancelBtn" DockPanel.Dock="Left" Style="{StaticResource SecondaryButton}"
+                    Padding="14,7" Content="{DynamicResource Action_Close}" Click="Cancel_OnClick" />
+
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                <Button x:Name="ExportGifBtn" Style="{StaticResource SecondaryButton}"
+                        Padding="14,7" Margin="0,0,8,0"
+                        Content="{DynamicResource Capture_QuickTrimExportGif}"
+                        Click="ExportGif_OnClick" />
+                <Button x:Name="SaveTrimBtn" Style="{StaticResource PrimaryButton}"
+                        Padding="16,7"
+                        Content="{DynamicResource Capture_QuickTrimSave}"
+                        Click="SaveTrim_OnClick" />
+            </StackPanel>
+        </DockPanel>
+    </Grid>
+</Window>

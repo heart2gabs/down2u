@@ -468,13 +468,29 @@ public sealed class EnumFriendlyNameConverter : IValueConverter
                 BeautifulAspectRatio.Ratio9x16 => "9:16",
                 _ => loc["Capture_AspectAuto"]
             },
-            ColorFormatMode cfm => cfm.ToString().ToUpperInvariant(),
-            AutomationTriggerType att => loc[$"Automation_Trigger_{att}"],
-            AutomationStepKind ask => loc[$"Automation_Step_{ask}"],
-            AutomationRunStatus ars => loc[$"Automation_RunStatus_{ars}"],
-            AutomationStepStatus ass => loc[$"Automation_StepStatus_{ass}"],
-            ScheduleRecurrence sr => loc[$"Schedule_Recurrence_{sr}"],
-            ScheduledDownloadStatus sds => loc[$"Schedule_Status_{sds}"],
+            BeautifulWindowFrameStyle wfs => wfs switch
+            {
+                BeautifulWindowFrameStyle.MacOs => "macOS",
+                BeautifulWindowFrameStyle.Windows11 => "Windows 11",
+                _ => loc["Capture_BeautifulFrameNone"]
+            },
+            CaptureOcrEngineMode oem => oem switch
+            {
+                CaptureOcrEngineMode.WindowsNative => loc["Capture_OcrEngineWindows"],
+                CaptureOcrEngineMode.Tesseract => "Tesseract",
+                _ => loc["Capture_OcrEngineAuto"]
+            },
+            ScrollingCaptureMode scm => scm switch
+            {
+                ScrollingCaptureMode.ManualAssisted => loc["Capture_ScrollModeManual"],
+                _ => loc["Capture_ScrollModeAuto"]
+            },
+            ColorFormatMode cfm => cfm switch
+            {
+                ColorFormatMode.CssRgba => "CSS rgba()",
+                ColorFormatMode.Tailwind => "Tailwind",
+                _ => cfm.ToString().ToUpperInvariant()
+            },
             _ => value?.ToString() ?? string.Empty
         };
     }

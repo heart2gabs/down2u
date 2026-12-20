@@ -190,8 +190,6 @@ public sealed partial class HomeViewModel : ObservableObject
     private readonly ISettingsService _settingsService;
     private readonly ShellService _shell;
     private readonly IDiagnosticsLogger _logger;
-    private readonly IAutomationEngine? _automationEngine;
-    private readonly IBookmarksRepository? _bookmarksRepo;
     private CancellationTokenSource? _analysisCts;
     private MediaPlayer? _audioPreviewPlayer;
     private DispatcherTimer? _audioPreviewTimer;
@@ -207,16 +205,9 @@ public sealed partial class HomeViewModel : ObservableObject
     public event EventHandler<(string Message, bool IsError)>? TransientNoticeRequested;
     public event EventHandler<ImageConversionOperation>? QuickToolRequested;
     public event EventHandler<string>? OpenToolRequested;
-    public event EventHandler? BookmarksChanged;
 
-    public ObservableCollection<AutomationPipelineCardViewModel> QuickUrlPipelines { get; } = [];
-    [ObservableProperty] private AutomationPipelineCardViewModel? _selectedQuickPipeline;
     [ObservableProperty] private bool _isQuickToolsDrawerOpen;
-    public bool HasQuickUrlPipelines => QuickUrlPipelines.Count > 0;
-    public bool ShowQuickToolsToggle => !HasAnalysisResult || HasQuickUrlPipelines;
-    public bool ShowQuickToolsDivider => !HasAnalysisResult && HasQuickUrlPipelines;
-    public bool CanRunQuickAutomation => !IsEnqueuing && SelectedQuickPipeline is not null && !string.IsNullOrWhiteSpace(UrlInput);
-    public bool CanSaveBookmark => !string.IsNullOrWhiteSpace(UrlInput) || AnalysisResult is not null;
+    public bool ShowQuickToolsToggle => !HasAnalysisResult;
 
     public ObservableCollection<RecentDownloadItemViewModel> RecentDownloads { get; } = [];
     [ObservableProperty] private bool _hasRecentDownloads;
@@ -467,9 +458,7 @@ public sealed partial class HomeViewModel : ObservableObject
         IProfileService profileService,
         ISettingsService settingsService,
         ShellService shell,
-        IDiagnosticsLogger logger,
-        IAutomationEngine? automationEngine = null,
-        IBookmarksRepository? bookmarksRepo = null)
+        IDiagnosticsLogger logger)
     {
         _analysisService = analysisService;
         _downloadManager = downloadManager;
@@ -480,11 +469,6 @@ public sealed partial class HomeViewModel : ObservableObject
         _settingsService = settingsService;
         _shell = shell;
         _logger = logger;
-        _automationEngine = automationEngine;
-        _bookmarksRepo = bookmarksRepo;
-
-        if (_automationEngine is not null)
-            _automationEngine.PipelinesChanged += (_, _) => _ = RefreshAutomationsAsync();
 
         _profileService.ProfilesChanged += (_, _) => _ = RefreshProfilesAsync();
         RebuildAudioOptionLabels();
@@ -845,121 +829,6 @@ public sealed partial class HomeViewModel : ObservableObject
         OnPropertyChanged(nameof(CanAnalyze));
         OnPropertyChanged(nameof(IsCurrentUrlAnalyzed));
         OnPropertyChanged(nameof(ShowRefererSection));
-        OnPropertyChanged(nameof(CanRunQuickAutomation));
-        OnPropertyChanged(nameof(CanSaveBookmark));
-    }
-
-    partial void OnSelectedQuickPipelineChanged(AutomationPipelineCardViewModel? value) =>
-        OnPropertyChanged(nameof(CanRunQuickAutomation));
-
-    public async Task RefreshAutomationsAsync()
-    {
-        if (_automationEngine is null) return;
-        try
-        {
-            var pipelines = await _automationEngine.GetPipelinesAsync();
-            var urlCards = pipelines
-                .Where(p => p.IsEnabled)
-                .Select(p => new AutomationPipelineCardViewModel(p, _automationEngine.GetMissingOptionalComponents(p)))
-                .Where(c => c.AcceptsUrlInput)
-                .ToList();
-
-            var disp = Application.Current?.Dispatcher;
-            void Apply()
-            {
-                var prevId = SelectedQuickPipeline?.Id;
-                QuickUrlPipelines.Clear();
-                foreach (var c in urlCards)
-                    QuickUrlPipelines.Add(c);
-                SelectedQuickPipeline = QuickUrlPipelines.FirstOrDefault(c => c.Id == prevId) ?? QuickUrlPipelines.FirstOrDefault();
-                OnPropertyChanged(nameof(HasQuickUrlPipelines));
-                OnPropertyChanged(nameof(ShowQuickToolsToggle));
-                OnPropertyChanged(nameof(ShowQuickToolsDivider));
-                OnPropertyChanged(nameof(CanRunQuickAutomation));
-            }
-            if (disp is null || disp.CheckAccess()) Apply();
-            else await disp.InvokeAsync(Apply);
-        }
-        catch
-        {
-            // Non-fatal automation load error
-        }
-    }
-
-    [RelayCommand]
-    private async Task RunQuickAutomationAsync(AutomationPipelineCardViewModel? card)
-    {
-        if (_automationEngine is null) return;
-        var loc = LocalizationService.Instance;
-        var target = card ?? SelectedQuickPipeline;
-        if (target is null) return;
-
-        var rawUrl = !string.IsNullOrWhiteSpace(UrlInput)
-            ? UrlInput.Trim()
-            : AnalysisResult?.SourceUrl ?? string.Empty;
-        var check = UrlValidator.Validate(rawUrl);
-        if (!check.IsValid || check.NormalizedUri is null)
-        {
-            TransientNoticeRequested?.Invoke(this, (loc["Error_InvalidUrl"], true));
-            return;
-        }
-
-        try
-        {
-            await _automationEngine.StartRunAsync(target.Id, check.NormalizedUri.AbsoluteUri);
-            IsQuickToolsDrawerOpen = false;
-            TransientNoticeRequested?.Invoke(this, (loc.Format("Automation_RunStarted", target.Name), false));
-            NavigateToDownloadsRequested?.Invoke(this, EventArgs.Empty);
-        }
-        catch (Exception ex)
-        {
-            TransientNoticeRequested?.Invoke(this, (ex.Message, true));
-        }
-    }
-
-    [RelayCommand]
-    private async Task SaveUrlBookmarkAsync()
-    {
-        if (_bookmarksRepo is null) return;
-        var loc = LocalizationService.Instance;
-        var rawUrl = !string.IsNullOrWhiteSpace(UrlInput)
-            ? UrlInput.Trim()
-            : AnalysisResult?.SourceUrl ?? string.Empty;
-        var check = UrlValidator.Validate(rawUrl);
-        if (!check.IsValid || check.NormalizedUri is null)
-        {
-            TransientNoticeRequested?.Invoke(this, (loc["Error_InvalidUrl"], true));
-            return;
-        }
-
-        var uri = check.NormalizedUri;
-        var platform = PlatformRegistry.Detect(uri);
-        var title = !string.IsNullOrWhiteSpace(PreviewTitle) && IsCurrentUrlAnalyzed
-            ? PreviewTitle
-            : uri.Host + uri.AbsolutePath;
-
-        var existing = await _bookmarksRepo.FindByUrlAsync(uri.AbsoluteUri);
-        if (existing is not null)
-        {
-            if (!string.IsNullOrWhiteSpace(PreviewTitle) && IsCurrentUrlAnalyzed)
-                existing.Title = PreviewTitle;
-            await _bookmarksRepo.UpsertAsync(existing);
-        }
-        else
-        {
-            await _bookmarksRepo.UpsertAsync(new BookmarkItem
-            {
-                Url = uri.AbsoluteUri,
-                NormalizedUrl = UrlValidator.CanonicalizeUrlKey(uri),
-                Title = title,
-                PlatformId = platform.Id,
-                PlatformName = platform.DisplayName,
-                FolderTag = string.Empty
-            });
-        }
-
-        BookmarksChanged?.Invoke(this, EventArgs.Empty);
-        TransientNoticeRequested?.Invoke(this, (loc["Bookmarks_SavedNotice"], false));
     }
 
     partial void OnErrorKindChanged(DownloadErrorKind value)
@@ -1192,7 +1061,6 @@ public sealed partial class HomeViewModel : ObservableObject
         OnPropertyChanged(nameof(CanAnalyze));
         OnPropertyChanged(nameof(CanStartDownload));
         OnPropertyChanged(nameof(CanEnqueueBatch));
-        OnPropertyChanged(nameof(CanRunQuickAutomation));
         OnPropertyChanged(nameof(DownloadButtonText));
     }
 
@@ -1270,11 +1138,9 @@ public sealed partial class HomeViewModel : ObservableObject
     {
         OnPropertyChanged(nameof(CanUseClip));
         OnPropertyChanged(nameof(CanStartDownload));
-        OnPropertyChanged(nameof(CanSaveBookmark));
         OnPropertyChanged(nameof(DownloadButtonText));
         OnPropertyChanged(nameof(IsCurrentUrlAnalyzed));
         OnPropertyChanged(nameof(ShowQuickToolsToggle));
-        OnPropertyChanged(nameof(ShowQuickToolsDivider));
     }
 
     partial void OnIsCollectionResultChanged(bool value)

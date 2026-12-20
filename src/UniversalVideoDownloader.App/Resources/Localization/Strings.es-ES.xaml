@@ -1144,143 +1144,111 @@
     <sys:String x:Key="History_DeletePhysicalConfirm">¿Enviar "{0}" a la Papelera de reciclaje de Windows y quitarlo del historial?</sys:String>
     <sys:String x:Key="History_DeletedToRecycleBin">Archivo enviado a la Papelera y quitado del historial.</sys:String>
 
-    <!-- v3.0 Universal Media Update: Automatizaciones, Watch Folders, Programación, Favoritos y Copia Unificada -->
-    <sys:String x:Key="Nav_Automations">Automatizaciones</sys:String>
+    <!-- v3.0 Copia Unificada y Utilidades -->
     <sys:String x:Key="Action_LinkCopied">Enlace copiado al portapapeles.</sys:String>
     <sys:String x:Key="Speed_Unlimited">Ilimitado</sys:String>
-    <sys:String x:Key="Home_SaveBookmarkTooltip">Guardar enlace en Favoritos</sys:String>
-    <sys:String x:Key="Home_QuickAutomationLabel">Automatización rápida</sys:String>
-    <sys:String x:Key="Home_QuickAutomationRun">Ejecutar flujo</sys:String>
-    <sys:String x:Key="Home_QuickToolsToggleTooltip">Mostrar u ocultar accesos rápidos y automatizaciones</sys:String>
-    <sys:String x:Key="Downloads_AutomationsQueue">Automatizaciones en cola</sys:String>
-
+    <sys:String x:Key="Home_QuickToolsToggleTooltip">Mostrar u ocultar accesos rápidos</sys:String>
     <sys:String x:Key="Settings_BackupIncludeSettings">Ajustes generales y preferencias</sys:String>
     <sys:String x:Key="Settings_BackupIncludeCapturePresets">Presets de Captura</sys:String>
-    <sys:String x:Key="Settings_BackupIncludeAutomations">Automatizaciones (flujos)</sys:String>
-    <sys:String x:Key="Settings_BackupIncludeWatchFolders">Watch Folders</sys:String>
-    <sys:String x:Key="Settings_BackupIncludeBookmarks">Favoritos</sys:String>
     <sys:String x:Key="Settings_BackupIncludeRssFeeds">Feeds RSS / Podcasts</sys:String>
 
-    <sys:String x:Key="Automations_Title">Automatizaciones</sys:String>
-    <sys:String x:Key="Automations_Subtitle">Encadena flujos locales, vigila carpetas automáticamente, programa descargas y organiza favoritos — 100% en tu PC.</sys:String>
-    <sys:String x:Key="Automations_TabPipelines">Flujos</sys:String>
-    <sys:String x:Key="Automations_TabWatchFolders">Watch Folders</sys:String>
-    <sys:String x:Key="Automations_TabSchedules">Programación</sys:String>
-    <sys:String x:Key="Automations_TabBookmarks">Favoritos</sys:String>
+    <!-- ==================== v3.1 CENTRAL DE CAPTURA PRO ==================== -->
+    <sys:String x:Key="Nav_Capture">Captura</sys:String>
+    <sys:String x:Key="Action_Refresh">Actualizar</sys:String>
+    <sys:String x:Key="Error_OpenFileFailed">No se pudo abrir el archivo en el visor predeterminado.</sys:String>
 
-    <sys:String x:Key="Automation_QuickRunTitle">Ejecutar flujo ahora</sys:String>
-    <sys:String x:Key="Automation_NewPipeline">Nuevo flujo</sys:String>
-    <sys:String x:Key="Automation_InputPlaceholder">Pega una URL o elige un archivo local...</sys:String>
-    <sys:String x:Key="Automation_PickFile">Archivo...</sys:String>
-    <sys:String x:Key="Automation_PickInputFile">Seleccionar archivo de entrada</sys:String>
-    <sys:String x:Key="Automation_RunNow">Ejecutar</sys:String>
-    <sys:String x:Key="Automation_CreateTitle">Crear flujo personalizado</sys:String>
-    <sys:String x:Key="Automation_FieldName">Nombre del flujo</sys:String>
-    <sys:String x:Key="Automation_FieldDescription">Descripción</sys:String>
-    <sys:String x:Key="Automation_FieldSource">Origen</sys:String>
-    <sys:String x:Key="Automation_FieldTransform">Procesamiento principal</sys:String>
-    <sys:String x:Key="Automation_StepAddWhisper">Generar subtítulos SRT (IA Whisper, opcional)</sys:String>
-    <sys:String x:Key="Automation_StepAddZip">Comprimir salida en ZIP</sys:String>
-    <sys:String x:Key="Automation_SavePipeline">Guardar flujo</sys:String>
-    <sys:String x:Key="Automation_SavedPipelines">Flujos guardados</sys:String>
-    <sys:String x:Key="Automation_RecentRuns">Ejecuciones recientes</sys:String>
-    <sys:String x:Key="Automation_NoRuns">Aún no hay ejecuciones de automatización registradas.</sys:String>
-    <sys:String x:Key="Automation_RetryFailedStep">Reintentar paso fallido</sys:String>
-    <sys:String x:Key="Automation_DefaultOutputDir">Carpeta de salida predeterminada</sys:String>
-    <sys:String x:Key="Automation_MissingComponentsHint">Requiere componente opcional no instalado: {0} (instala en Configuración → Componentes).</sys:String>
-    <sys:String x:Key="Automation_MissingOptionalComponent">El componente opcional requerido no está instalado.</sys:String>
-    <sys:String x:Key="Automation_InputRequired">Ingresa una URL o selecciona un archivo local para ejecutar el flujo.</sys:String>
-    <sys:String x:Key="Automation_InputFileMissing">No se encontró el archivo de entrada.</sys:String>
-    <sys:String x:Key="Automation_NameRequired">Ingresa un nombre para el flujo.</sys:String>
-    <sys:String x:Key="Automation_PipelineSaved">Flujo de automatización guardado correctamente.</sys:String>
-    <sys:String x:Key="Automation_RunStarted">Automatización iniciada: {0}</sys:String>
-    <sys:String x:Key="Automation_RunCancelled">Ejecución cancelada por el usuario.</sys:String>
-    <sys:String x:Key="Automation_RunInterrupted">Ejecución interrumpida al cerrar la app. Usa "Reintentar paso fallido" para reanudar.</sys:String>
-    <sys:String x:Key="Automation_WatchNever">Nunca procesado</sys:String>
-    <sys:String x:Key="Automation_WatchTriggered">Watch Folder inició automatización para: {0}</sys:String>
+    <!-- Bandeja — Extras Captura -->
+    <sys:String x:Key="Tray_OpenCaptureHub">Abrir Central de Captura</sys:String>
+    <sys:String x:Key="Tray_EditClipboardImage">Editar imagen del portapapeles</sys:String>
+    <sys:String x:Key="Tray_PinClipboardImage">Fijar imagen del portapapeles</sys:String>
 
-    <sys:String x:Key="Automation_Trigger_Manual">Manual</sys:String>
-    <sys:String x:Key="Automation_Trigger_WatchFolder">Watch Folder</sys:String>
-    <sys:String x:Key="Automation_Trigger_PostDownload">Posdescarga</sys:String>
-    <sys:String x:Key="Automation_Trigger_Schedule">Programado</sys:String>
-    <sys:String x:Key="Automation_Trigger_Scheduled">Programado</sys:String>
+    <!-- Central de Captura -->
+    <sys:String x:Key="CaptureHub_Title">Central de Captura</sys:String>
+    <sys:String x:Key="CaptureHub_Subtitle">Captura, anota, graba la pantalla con aceleración por hardware y gestiona tus capturas recientes en un solo lugar.</sys:String>
+    <sys:String x:Key="CaptureHub_OpenFolder">Abrir carpeta</sys:String>
+    <sys:String x:Key="CaptureHub_SettingsTip">Ajustes de Captura y Atajos</sys:String>
+    <sys:String x:Key="CaptureHub_RecordingInProgress">Grabación de pantalla en curso</sys:String>
+    <sys:String x:Key="CaptureHub_QuickActionsTitle">Acciones rápidas</sys:String>
+    <sys:String x:Key="CaptureHub_ScrollSub">Auto o manual</sys:String>
+    <sys:String x:Key="CaptureHub_EditClipboard">Editar Portapapeles</sys:String>
+    <sys:String x:Key="CaptureHub_PinClipboard">Fijar Portapapeles</sys:String>
+    <sys:String x:Key="CaptureHub_RecentGalleryTitle">Galería reciente</sys:String>
+    <sys:String x:Key="CaptureHub_SearchPlaceholder">Buscar por nombre o texto OCR...</sys:String>
+    <sys:String x:Key="CaptureHub_EmptyTitle">No se encontraron capturas</sys:String>
+    <sys:String x:Key="CaptureHub_EmptySubtitle">Usa los botones de arriba o tus atajos globales para capturar pantalla, grabar video o extraer texto.</sys:String>
 
-    <sys:String x:Key="Automation_Step_DownloadUrl">Descargar URL</sys:String>
-    <sys:String x:Key="Automation_Step_LocalFile">Archivo local</sys:String>
-    <sys:String x:Key="Automation_Step_ConvertVideo">Convertir vídeo (Editores / MP4)</sys:String>
-    <sys:String x:Key="Automation_Step_ConvertAudio">Convertir audio</sys:String>
-    <sys:String x:Key="Automation_Step_NormalizeAudioLufs">Normalizar audio (LUFS)</sys:String>
-    <sys:String x:Key="Automation_Step_ConvertImage">Convertir imagen</sys:String>
-    <sys:String x:Key="Automation_Step_CompressImage">Comprimir imagen</sys:String>
-    <sys:String x:Key="Automation_Step_StripImageMetadata">Eliminar metadatos EXIF</sys:String>
-    <sys:String x:Key="Automation_Step_GenerateSubtitlesWhisper">Generar subtítulos (Whisper)</sys:String>
-    <sys:String x:Key="Automation_Step_RemoveBackground">Quitar fondo (IA)</sys:String>
-    <sys:String x:Key="Automation_Step_ExtractOcrText">Extraer texto (OCR)</sys:String>
-    <sys:String x:Key="Automation_Step_UpscaleImage">Escalar imagen (IA)</sys:String>
-    <sys:String x:Key="Automation_Step_EnhanceAudio">Mejorar audio (IA)</sys:String>
-    <sys:String x:Key="Automation_Step_CompressToZip">Comprimir en ZIP</sys:String>
-    <sys:String x:Key="Automation_Step_SaveToFolder">Guardar en carpeta</sys:String>
+    <!-- Vista Flotante, Visor y Papelera -->
+    <sys:String x:Key="Capture_ClickToOpenViewer">Clic para abrir</sys:String>
+    <sys:String x:Key="Capture_PreviewClickOrDragHint">Clic para abrir en el visor predeterminado · Arrastra para enviar a otra app</sys:String>
+    <sys:String x:Key="Capture_DeleteToTrash">Enviar a la Papelera</sys:String>
+    <sys:String x:Key="Capture_DeletedToRecycleBinNotice">Captura enviada a la Papelera.</sys:String>
+    <sys:String x:Key="Capture_ClipboardImageLabel">Imagen del portapapeles</sys:String>
+    <sys:String x:Key="Capture_NoClipboardImageNotice">No se encontró ninguna imagen en el portapapeles.</sys:String>
 
-    <sys:String x:Key="Automation_RunStatus_Pending">Pendiente</sys:String>
-    <sys:String x:Key="Automation_RunStatus_Running">Ejecutando</sys:String>
-    <sys:String x:Key="Automation_RunStatus_Completed">Completado</sys:String>
-    <sys:String x:Key="Automation_RunStatus_Failed">Falló</sys:String>
-    <sys:String x:Key="Automation_RunStatus_Cancelled">Cancelado</sys:String>
+    <!-- Editor Instantáneo Pro -->
+    <sys:String x:Key="Capture_ToolSpotlight">Foco / Spotlight (S)</sys:String>
+    <sys:String x:Key="Capture_ToolCallout">Globo de diálogo / Callout (Q)</sys:String>
+    <sys:String x:Key="Capture_ShapeFill">Rellenar</sys:String>
+    <sys:String x:Key="Capture_TextPill">Fondo</sys:String>
+    <sys:String x:Key="Capture_BlurStrength">Intensidad</sys:String>
+    <sys:String x:Key="Capture_ZoomFit">Ajustar</sys:String>
 
-    <sys:String x:Key="Automation_StepStatus_Pending">Pendiente</sys:String>
-    <sys:String x:Key="Automation_StepStatus_Running">Ejecutando</sys:String>
-    <sys:String x:Key="Automation_StepStatus_Completed">Completado</sys:String>
-    <sys:String x:Key="Automation_StepStatus_Failed">Falló</sys:String>
-    <sys:String x:Key="Automation_StepStatus_Skipped">Omitido</sys:String>
+    <!-- Grabación Pro, HUD, Recorte y GIF -->
+    <sys:String x:Key="Capture_RecFollowWindow">Seguir ventana</sys:String>
+    <sys:String x:Key="Capture_RecShowKeystrokes">Mostrar teclas</sys:String>
+    <sys:String x:Key="Capture_RecLiveAnnotate">Dibujar en pantalla durante la grabación</sys:String>
+    <sys:String x:Key="Capture_RecLiveAnnotateHint">Dibujo en vivo · 1: Rojo · 2: Amarillo · 3: Azul · C: Limpiar · Esc: Salir</sys:String>
+    <sys:String x:Key="Capture_RecQuickTrim">Recorte rápido</sys:String>
+    <sys:String x:Key="Capture_RecMakeGif">Crear GIF</sys:String>
+    <sys:String x:Key="Capture_HotkeyPauseRecord">Pausar / reanudar grabación</sys:String>
+    <sys:String x:Key="Capture_HotkeyPinClipboard">Fijar imagen del portapapeles</sys:String>
 
-    <sys:String x:Key="WatchFolder_AddTitle">Añadir Watch Folder</sys:String>
-    <sys:String x:Key="WatchFolder_Subtitle">Vigila carpetas locales mientras down2u está abierto o en la bandeja y ejecuta el flujo elegido con protección antibucle.</sys:String>
-    <sys:String x:Key="WatchFolder_FolderLabel">Carpeta vigilada</sys:String>
-    <sys:String x:Key="WatchFolder_PipelineLabel">Flujo asociado</sys:String>
-    <sys:String x:Key="WatchFolder_PatternLabel">Filtro de archivos</sys:String>
-    <sys:String x:Key="WatchFolder_IncludeSubfolders">Incluir subcarpetas</sys:String>
-    <sys:String x:Key="WatchFolder_AddAction">Vigilar carpeta</sys:String>
-    <sys:String x:Key="WatchFolder_Active">Activa</sys:String>
-    <sys:String x:Key="WatchFolder_Empty">No hay carpetas vigiladas configuradas.</sys:String>
-    <sys:String x:Key="WatchFolder_AddedNotice">Watch Folder configurada y activa.</sys:String>
-    <sys:String x:Key="WatchFolder_ErrorInvalidFolder">Selecciona una carpeta local válida y existente.</sys:String>
-    <sys:String x:Key="WatchFolder_ErrorMissingPipeline">Selecciona un flujo de automatización válido.</sys:String>
-    <sys:String x:Key="WatchFolder_ErrorSameDirectoryLoop">Protección antibucle: la carpeta de salida del flujo no puede ser la misma carpeta vigilada.</sys:String>
-    <sys:String x:Key="WatchFolder_ErrorSubfolderLoop">Protección antibucle: con subcarpetas activas, la carpeta de salida no puede estar dentro de la carpeta vigilada.</sys:String>
+    <!-- Recorte Rápido y GIF -->
+    <sys:String x:Key="Capture_QuickTrimTitle">Recorte Rápido y Exportar GIF</sys:String>
+    <sys:String x:Key="Capture_QuickTrimStart">Inicio</sys:String>
+    <sys:String x:Key="Capture_QuickTrimEnd">Fin</sys:String>
+    <sys:String x:Key="Capture_QuickTrimSelectedDuration">Duración seleccionada: {0}</sys:String>
+    <sys:String x:Key="Capture_QuickTrimLossless">Recorte sin pérdida (más rápido)</sys:String>
+    <sys:String x:Key="Capture_QuickTrimGifFps">FPS del GIF</sys:String>
+    <sys:String x:Key="Capture_QuickTrimSave">Guardar recorte</sys:String>
+    <sys:String x:Key="Capture_QuickTrimExportGif">Exportar GIF</sys:String>
+    <sys:String x:Key="Capture_QuickTrimProcessing">Procesando con FFmpeg...</sys:String>
 
-    <sys:String x:Key="Schedule_AddTitle">Programar descarga</sys:String>
-    <sys:String x:Key="Schedule_Subtitle">Programa descargas para horarios de menor uso de red con límite de velocidad y acción poscola.</sys:String>
-    <sys:String x:Key="Schedule_DateLabel">Fecha (AAAA-MM-DD)</sys:String>
-    <sys:String x:Key="Schedule_TimeLabel">Hora (HH:MM)</sys:String>
-    <sys:String x:Key="Schedule_RecurrenceLabel">Recurrencia</sys:String>
-    <sys:String x:Key="Schedule_SpeedLimitKbps">Límite (KB/s, 0=libre)</sys:String>
-    <sys:String x:Key="Schedule_AddAction">Programar</sys:String>
-    <sys:String x:Key="Schedule_RunNow">Descargar ahora</sys:String>
-    <sys:String x:Key="Schedule_Empty">No hay descargas programadas.</sys:String>
-    <sys:String x:Key="Schedule_InvalidDateTime">Fecha u hora inválida. Usa el formato AAAA-MM-DD y HH:MM.</sys:String>
-    <sys:String x:Key="Schedule_SavedNotice">Descarga programada correctamente.</sys:String>
-    <sys:String x:Key="Schedule_TriggeredNotice">Descarga programada iniciada: {0}</sys:String>
-    <sys:String x:Key="Schedule_Recurrence_Once">Una vez</sys:String>
-    <sys:String x:Key="Schedule_Recurrence_Daily">Diario</sys:String>
-    <sys:String x:Key="Schedule_Recurrence_Weekly">Semanal</sys:String>
-    <sys:String x:Key="Schedule_Status_Pending">Programado</sys:String>
-    <sys:String x:Key="Schedule_Status_Running">Ejecutando</sys:String>
-    <sys:String x:Key="Schedule_Status_Completed">Completado</sys:String>
-    <sys:String x:Key="Schedule_Status_Failed">Falló</sys:String>
-    <sys:String x:Key="Schedule_Status_Cancelled">Cancelado</sys:String>
+    <!-- OCR Nativo, Código QR y Desplazamiento -->
+    <sys:String x:Key="Capture_ModeOcr">OCR / Código QR</sys:String>
+    <sys:String x:Key="Capture_OcrScrollSettingsTitle">OCR Instantáneo y Captura Larga (Desplazamiento)</sys:String>
+    <sys:String x:Key="Capture_OcrEngineLabel">Motor de OCR</sys:String>
+    <sys:String x:Key="Capture_OcrEngineAuto">Automático (Windows OCR + Tesseract)</sys:String>
+    <sys:String x:Key="Capture_OcrEngineWindows">Windows OCR Nativo (instantáneo)</sys:String>
+    <sys:String x:Key="Capture_OcrLanguagesLabel">Idiomas:</sys:String>
+    <sys:String x:Key="Capture_OcrShowPopup">Abrir ventana de revisión tras extraer texto</sys:String>
+    <sys:String x:Key="Capture_OcrPopoverTitle">Texto Extraído (OCR)</sys:String>
+    <sys:String x:Key="Capture_OcrMetaSummary">{0} palabra(s) · {1} carácter(es) — ya copiado al portapapeles</sys:String>
+    <sys:String x:Key="Capture_OcrQrDetected">Código QR detectado</sys:String>
+    <sys:String x:Key="Capture_OcrQrCopiedNotice">Código QR copiado: {0}</sys:String>
+    <sys:String x:Key="Capture_OcrOpenLink">Abrir enlace</sys:String>
+    <sys:String x:Key="Capture_OcrCopyQr">Copiar QR</sys:String>
+    <sys:String x:Key="Capture_OcrJoinLines">Unir líneas</sys:String>
+    <sys:String x:Key="Capture_OcrCopyAll">Copiar texto</sys:String>
+    <sys:String x:Key="Capture_ScrollModeLabel">Modo de desplazamiento</sys:String>
+    <sys:String x:Key="Capture_ScrollModeAuto">Desplazamiento automático</sys:String>
+    <sys:String x:Key="Capture_ScrollModeManual">Desplazamiento manual asistido</sys:String>
+    <sys:String x:Key="Capture_ScrollMaxFramesLabel">Máximo de cuadros</sys:String>
+    <sys:String x:Key="Capture_ScrollManualHint">Desplaza despacio... Haz clic en Finalizar o Esc al terminar</sys:String>
+    <sys:String x:Key="Capture_ScrollManualProgress">Manual: {0} cuadro(s) · ~{1} px — desplaza y haz clic en Finalizar</sys:String>
+    <sys:String x:Key="Capture_ScrollFinishBtn">Finalizar</sys:String>
 
-    <sys:String x:Key="Bookmarks_AddTitle">Guardar en Favoritos</sys:String>
-    <sys:String x:Key="Bookmarks_TitlePlaceholder">Título (opcional)</sys:String>
-    <sys:String x:Key="Bookmarks_TagPlaceholder">Carpeta / etiqueta (ej.: Cursos)</sys:String>
-    <sys:String x:Key="Bookmarks_SaveAction">Guardar favorito</sys:String>
-    <sys:String x:Key="Bookmarks_SearchPlaceholder">Buscar en favoritos...</sys:String>
-    <sys:String x:Key="Bookmarks_DownloadNow">Descargar</sys:String>
-    <sys:String x:Key="Bookmarks_DownloadSelected">Descargar seleccionados</sys:String>
-    <sys:String x:Key="Bookmarks_ScheduleTooltip">Programar este favorito</sys:String>
-    <sys:String x:Key="Bookmarks_OpenInHome">Analizar en Inicio</sys:String>
-    <sys:String x:Key="Bookmarks_Empty">Aún no hay favoritos guardados. Guarda enlaces desde Inicio o la extensión Companion.</sys:String>
-    <sys:String x:Key="Bookmarks_SavedNotice">Enlace guardado en Favoritos.</sys:String>
-    <sys:String x:Key="Bookmarks_BrowserSavedNotice">Favorito recibido del navegador: {0}</sys:String>
-    <sys:String x:Key="Bookmarks_EnqueuedNotice">{0} favorito(s) añadido(s) a la cola de descargas.</sys:String>
-    <sys:String x:Key="Bookmarks_AlreadyDownloaded">Ya descargado el {0}</sys:String>
+    <!-- Pin y Beautiful Screenshot Pro -->
+    <sys:String x:Key="Capture_PinDragOut">Arrastrar</sys:String>
+    <sys:String x:Key="Capture_PinDragOutTip">Arrastrar archivo de la captura fijada a otra aplicación</sys:String>
+    <sys:String x:Key="Capture_PinToggleBorder">Alternar borde y sombra</sys:String>
+    <sys:String x:Key="Capture_PinClickThrough">Modo clic a través (Click-Through)</sys:String>
+    <sys:String x:Key="Capture_PinUnlockClickThrough">Desbloquear Pin</sys:String>
+    <sys:String x:Key="Capture_BeautifulPasteClipboard">Pegar del Portapapeles</sys:String>
+    <sys:String x:Key="Capture_BeautifulWindowFrame">Marco de ventana</sys:String>
+    <sys:String x:Key="Capture_BeautifulFrameNone">Ninguno</sys:String>
+    <sys:String x:Key="Capture_BeautifulAngle">Ángulo</sys:String>
+    <sys:String x:Key="Capture_BeautifulWindowTitle">Título de ventana</sys:String>
+    <sys:String x:Key="Capture_BeautifulWatermark">Marca de agua</sys:String>
+    <sys:String x:Key="Capture_BeautifulBgImagePick">Imagen de fondo</sys:String>
 </ResourceDictionary>

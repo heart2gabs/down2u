@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
@@ -59,6 +60,7 @@ public sealed class ScreenRecorderService : IScreenRecorderService
     private string? _finalOutputPath;
     private bool _usedHardwareEncoder;
     private bool _usedCpuFallback;
+    private bool _usingHardwareCapture;
     private volatile bool _stoppedByLowDisk;
     private volatile bool _isPaused;
     private volatile bool _isCancelled;
@@ -71,6 +73,8 @@ public sealed class ScreenRecorderService : IScreenRecorderService
     private readonly List<ClickHighlightPulse> _clickPulses = [];
     private bool _prevLeftDown;
     private bool _prevRightDown;
+
+    private readonly record struct PooledVideoFrame(byte[] Buffer, int Length, bool FromPool);
 
     private sealed class ClickHighlightPulse
     {
@@ -238,6 +242,7 @@ public sealed class ScreenRecorderService : IScreenRecorderService
             _finalOutputPath = finalPath;
             _usedHardwareEncoder = false;
             _usedCpuFallback = false;
+            _usingHardwareCapture = false;
             _stoppedByLowDisk = false;
             _isPaused = false;
             _isCancelled = false;
@@ -385,7 +390,7 @@ public sealed class ScreenRecorderService : IScreenRecorderService
                 }
             }
 
-            var frameChannel = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(4)
+            var frameChannel = Channel.CreateBounded<PooledVideoFrame>(new BoundedChannelOptions(4)
             {
                 SingleWriter = true,
                 SingleReader = true,
@@ -396,7 +401,7 @@ public sealed class ScreenRecorderService : IScreenRecorderService
             EmitTelemetry();
 
             _pipeWriterTask = Task.Run(() => RunPipeWriterLoopAsync(_ffmpegProcess, frameChannel.Reader, token), CancellationToken.None);
-            _captureLoopTask = Task.Run(() => RunFrameCaptureLoop(frameChannel.Writer, region, effectiveFps, request, token), CancellationToken.None);
+            _captureLoopTask = Task.Run(() => RunFrameCaptureLoop(frameChannel.Writer, region, effectiveFps, request, monitors, token), CancellationToken.None);
             _telemetryLoopTask = Task.Run(() => RunTelemetryAndDiskGuardLoopAsync(outDir, request.MinFreeDiskBytes, token), CancellationToken.None);
 
             _logger.Info("Capture.Recorder", $"Started recording {region.Width}x{region.Height}@{effectiveFps}fps ({request.Format}, hw={_usedHardwareEncoder}, audio={needsAudioMux}).");
@@ -828,28 +833,81 @@ public sealed class ScreenRecorderService : IScreenRecorderService
     }
 
     private void RunFrameCaptureLoop(
-        ChannelWriter<byte[]> writer,
+        ChannelWriter<PooledVideoFrame> writer,
         CaptureRegion region,
         int fps,
         ScreenRecordingRequest request,
+        IReadOnlyList<MonitorInfo> monitors,
         CancellationToken token)
     {
         var syntheticProvider = SyntheticFrameProvider;
         IntPtr screenDc = IntPtr.Zero;
         NativeCaptureInterop.SafeBgraDibSurface? surface = null;
+        WindowsGraphicsCaptureService.ContinuousWgcCaptureSession? wgcSession = null;
+        var wgcCropX = 0;
+        var wgcCropY = 0;
+        var wgcWindowMode = false;
+
         if (syntheticProvider is null)
         {
-            screenDc = NativeCaptureInterop.GetDC(IntPtr.Zero);
-            if (screenDc == IntPtr.Zero)
+            // Prefer hardware-accelerated WGC when following a window or capturing inside a single monitor
+            if (request.WindowHandle != 0)
             {
-                writer.TryComplete();
-                return;
+                var hwnd = new IntPtr(request.WindowHandle);
+                if (NativeCaptureInterop.IsWindow(hwnd) && !NativeCaptureInterop.IsIconic(hwnd))
+                {
+                    wgcSession = WindowsGraphicsCaptureService.ContinuousWgcCaptureSession.TryCreate(
+                        hwnd,
+                        isMonitor: false,
+                        request.IncludeCursor,
+                        _logger);
+                    if (wgcSession is not null)
+                    {
+                        wgcWindowMode = true;
+                        _usingHardwareCapture = true;
+                    }
+                }
+            }
+            else
+            {
+                var containingMonitor = monitors.FirstOrDefault(m =>
+                    m.Handle != 0 &&
+                    region.X >= m.PhysicalBounds.X &&
+                    region.Y >= m.PhysicalBounds.Y &&
+                    region.Right <= m.PhysicalBounds.Right &&
+                    region.Bottom <= m.PhysicalBounds.Bottom);
+
+                if (containingMonitor is not null)
+                {
+                    wgcSession = WindowsGraphicsCaptureService.ContinuousWgcCaptureSession.TryCreate(
+                        new IntPtr(containingMonitor.Handle),
+                        isMonitor: true,
+                        request.IncludeCursor,
+                        _logger);
+                    if (wgcSession is not null)
+                    {
+                        wgcCropX = region.X - containingMonitor.PhysicalBounds.X;
+                        wgcCropY = region.Y - containingMonitor.PhysicalBounds.Y;
+                        _usingHardwareCapture = true;
+                    }
+                }
+            }
+
+            if (wgcSession is null)
+            {
+                _usingHardwareCapture = false;
+                screenDc = NativeCaptureInterop.GetDC(IntPtr.Zero);
+                if (screenDc == IntPtr.Zero)
+                {
+                    writer.TryComplete();
+                    return;
+                }
             }
         }
 
         try
         {
-            if (syntheticProvider is null)
+            if (syntheticProvider is null && wgcSession is null)
             {
                 surface = new NativeCaptureInterop.SafeBgraDibSurface(screenDc, region.Width, region.Height);
                 NativeCaptureInterop.ReleaseDC(IntPtr.Zero, screenDc);
@@ -891,27 +949,57 @@ public sealed class ScreenRecorderService : IScreenRecorderService
                     nextFrameMs += frameIntervalMs;
                 }
 
-                var frameBuffer = new byte[frameBytes];
-                var captured = syntheticProvider is not null
-                    ? syntheticProvider(region, frameBuffer, token)
-                    : WindowsGraphicsCaptureService.CaptureRegionIntoSurface(surface!, region, request.IncludeCursor, frameBuffer);
+                var fromPool = syntheticProvider is null;
+                var frameBuffer = fromPool
+                    ? ArrayPool<byte>.Shared.Rent(frameBytes)
+                    : new byte[frameBytes];
+
+                bool captured;
+                if (syntheticProvider is not null)
+                {
+                    captured = syntheticProvider(region, frameBuffer, token);
+                }
+                else if (wgcSession is not null)
+                {
+                    captured = wgcSession.TryCopyLatestFrame(
+                        frameBuffer,
+                        region.Width,
+                        region.Height,
+                        wgcCropX,
+                        wgcCropY,
+                        centerIfSizeDiffers: wgcWindowMode);
+                }
+                else
+                {
+                    captured = WindowsGraphicsCaptureService.CaptureRegionIntoSurface(surface!, region, request.IncludeCursor, frameBuffer);
+                }
+
                 if (!captured)
                 {
+                    if (fromPool)
+                        ArrayPool<byte>.Shared.Return(frameBuffer);
                     Interlocked.Increment(ref _droppedFrames);
                     continue;
                 }
 
                 if (request.HighlightClicks && syntheticProvider is null)
                 {
-                    ApplyClickHighlights(frameBuffer, region, (long)nowMs);
+                    var clickOrigin = wgcWindowMode && request.WindowHandle != 0
+                        ? WindowsGraphicsCaptureService.GetAccurateWindowBounds(new IntPtr(request.WindowHandle))
+                        : region;
+                    if (clickOrigin.IsEmpty)
+                        clickOrigin = region;
+                    ApplyClickHighlights(frameBuffer, new CaptureRegion(clickOrigin.X, clickOrigin.Y, region.Width, region.Height), (long)nowMs);
                 }
 
-                if (writer.TryWrite(frameBuffer))
+                if (writer.TryWrite(new PooledVideoFrame(frameBuffer, frameBytes, fromPool)))
                 {
                     Interlocked.Increment(ref _capturedFrames);
                 }
                 else
                 {
+                    if (fromPool)
+                        ArrayPool<byte>.Shared.Return(frameBuffer);
                     Interlocked.Increment(ref _droppedFrames);
                 }
             }
@@ -926,6 +1014,7 @@ public sealed class ScreenRecorderService : IScreenRecorderService
         }
         finally
         {
+            wgcSession?.Dispose();
             surface?.Dispose();
             if (screenDc != IntPtr.Zero)
                 NativeCaptureInterop.ReleaseDC(IntPtr.Zero, screenDc);
@@ -933,22 +1022,35 @@ public sealed class ScreenRecorderService : IScreenRecorderService
         }
     }
 
-    private async Task RunPipeWriterLoopAsync(Process ffmpeg, ChannelReader<byte[]> reader, CancellationToken token)
+    private async Task RunPipeWriterLoopAsync(Process ffmpeg, ChannelReader<PooledVideoFrame> reader, CancellationToken token)
     {
         try
         {
             var stdin = ffmpeg.StandardInput.BaseStream;
             await foreach (var frame in reader.ReadAllAsync(CancellationToken.None).ConfigureAwait(false))
             {
-                if (_isCancelled || ffmpeg.HasExited)
-                    break;
-                await stdin.WriteAsync(frame, CancellationToken.None).ConfigureAwait(false);
+                try
+                {
+                    if (_isCancelled || ffmpeg.HasExited)
+                        continue;
+                    await stdin.WriteAsync(frame.Buffer.AsMemory(0, frame.Length), CancellationToken.None).ConfigureAwait(false);
+                }
+                finally
+                {
+                    if (frame.FromPool)
+                        ArrayPool<byte>.Shared.Return(frame.Buffer);
+                }
             }
             await stdin.FlushAsync(CancellationToken.None).ConfigureAwait(false);
         }
         catch
         {
-            // Expected on stop/cancel
+            // Drain any remaining pooled buffers on unexpected pipe close
+            while (reader.TryRead(out var leftover))
+            {
+                if (leftover.FromPool)
+                    ArrayPool<byte>.Shared.Return(leftover.Buffer);
+            }
         }
     }
 
@@ -956,22 +1058,32 @@ public sealed class ScreenRecorderService : IScreenRecorderService
     {
         try
         {
+            var tick = 0;
+            long lastAvailBytes = long.MaxValue;
+            bool lastLowWarn = false;
+
             while (!token.IsCancellationRequested)
             {
-                await Task.Delay(500, token).ConfigureAwait(false);
-                var freeInfo = StorageMaintenanceService.GetDriveFreeSpace(outputDir);
-                var availBytes = freeInfo?.AvailableBytes ?? long.MaxValue;
-                var lowWarn = freeInfo is not null && availBytes <= Math.Max(minFreeDiskBytes * 2, 500L * 1024 * 1024);
+                await Task.Delay(150, token).ConfigureAwait(false);
+                tick++;
 
-                EmitTelemetry(availBytes, lowWarn);
-
-                if (freeInfo is not null && ScreenRecordingArgumentBuilder.ShouldStopForLowDiskSpace(availBytes, minFreeDiskBytes))
+                if (tick == 1 || tick % 4 == 0)
                 {
-                    _stoppedByLowDisk = true;
-                    _logger.Warn("Capture.Recorder", $"Low disk space guard triggered ({availBytes} bytes remaining); stopping recording safely.");
-                    _ = Task.Run(() => StopAsync(), CancellationToken.None);
-                    break;
+                    var freeInfo = StorageMaintenanceService.GetDriveFreeSpace(outputDir);
+                    lastAvailBytes = freeInfo?.AvailableBytes ?? long.MaxValue;
+                    lastLowWarn = freeInfo is not null && lastAvailBytes <= Math.Max(minFreeDiskBytes * 2, 500L * 1024 * 1024);
+
+                    if (freeInfo is not null && ScreenRecordingArgumentBuilder.ShouldStopForLowDiskSpace(lastAvailBytes, minFreeDiskBytes))
+                    {
+                        EmitTelemetry(lastAvailBytes, lastLowWarn);
+                        _stoppedByLowDisk = true;
+                        _logger.Warn("Capture.Recorder", $"Low disk space guard triggered ({lastAvailBytes} bytes remaining); stopping recording safely.");
+                        _ = Task.Run(() => StopAsync(), CancellationToken.None);
+                        break;
+                    }
                 }
+
+                EmitTelemetry(lastAvailBytes, lastLowWarn);
             }
         }
         catch (OperationCanceledException)
@@ -1092,7 +1204,10 @@ public sealed class ScreenRecorderService : IScreenRecorderService
             EstimatedFileSizeBytes: fileSize,
             AvailableDiskBytes: availableDiskBytes,
             IsLowDiskWarning: isLowDisk,
-            OutputFilePath: _finalOutputPath));
+            OutputFilePath: _finalOutputPath,
+            SystemAudioLevel: _audioSession?.CurrentSystemAudioLevel ?? 0.0,
+            MicrophoneLevel: _audioSession?.CurrentMicrophoneLevel ?? 0.0,
+            UsingHardwareCapture: _usingHardwareCapture));
     }
 
     private void KillFfmpegProcess()

@@ -391,6 +391,8 @@ public enum AnnotationToolType
     Text,
     Highlighter,
     StepNumber,
+    Spotlight,
+    Callout,
     Blur,
     Pixelate,
     Redact,
@@ -406,7 +408,9 @@ public enum HotkeyAction
     RepeatLastRegion,
     CaptureOcr,
     ColorPicker,
-    RecordScreen
+    RecordScreen,
+    PauseResumeRecording,
+    PinClipboard
 }
 
 [Flags]
@@ -422,7 +426,15 @@ public enum HotkeyModifiers
 public enum BeautifulBackgroundType
 {
     Gradient,
-    Solid
+    Solid,
+    Image
+}
+
+public enum BeautifulWindowFrameStyle
+{
+    None,
+    MacOs,
+    Windows11
 }
 
 public enum BeautifulAspectRatio
@@ -444,7 +456,22 @@ public enum ColorFormatMode
 {
     Hex,
     Rgb,
-    Hsl
+    Hsl,
+    CssRgba,
+    Tailwind
+}
+
+public enum CaptureOcrEngineMode
+{
+    Auto,
+    WindowsNative,
+    Tesseract
+}
+
+public enum ScrollingCaptureMode
+{
+    AutoScroll,
+    ManualAssisted
 }
 
 public enum RecordingState
@@ -454,75 +481,4 @@ public enum RecordingState
     Recording,
     Paused,
     Finalizing
-}
-
-// ==================== v3.0 AUTOMATIONS, WATCH FOLDERS & SCHEDULING ENUMS ====================
-
-public enum AutomationTriggerType
-{
-    Manual,
-    WatchFolder,
-    Schedule
-}
-
-public enum AutomationStepKind
-{
-    // Sources
-    DownloadUrl,
-    LocalFile,
-    CaptureSource,
-
-    // Transformations
-    ConvertVideo,
-    ConvertAudio,
-    NormalizeAudioLufs,
-    UpdateAudioMetadata,
-    ConvertImage,
-    CompressImage,
-    StripImageMetadata,
-
-    // Optional Local Intelligence (v2.4)
-    GenerateSubtitlesWhisper,
-    RemoveBackground,
-    ExtractTextOcr,
-    UpscaleImage,
-    EnhanceAudio,
-
-    // Destination
-    SaveToFolder,
-    CompressToZip
-}
-
-public enum AutomationRunStatus
-{
-    Pending,
-    Running,
-    Completed,
-    Failed,
-    Cancelled
-}
-
-public enum AutomationStepStatus
-{
-    Pending,
-    Running,
-    Completed,
-    Failed,
-    Skipped
-}
-
-public enum ScheduleRecurrence
-{
-    Once,
-    Daily,
-    Weekly
-}
-
-public enum ScheduledDownloadStatus
-{
-    Pending,
-    Triggered,
-    Completed,
-    Failed,
-    Cancelled
 }

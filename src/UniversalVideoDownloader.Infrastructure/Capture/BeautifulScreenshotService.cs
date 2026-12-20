@@ -146,29 +146,31 @@ public sealed class BeautifulScreenshotService : IBeautifulScreenshotService
 
         var padX = Math.Clamp(preset.PaddingX, 0, 512);
         var padY = Math.Clamp(preset.PaddingY, 0, 512);
-        var baseW = source.Width + padX * 2;
-        var baseH = source.Height + padY * 2;
+        var titleBarH = preset.WindowFrameStyle == BeautifulWindowFrameStyle.None ? 0 : 36;
+        var cardW = source.Width;
+        var cardH = source.Height + titleBarH;
+
+        var baseW = cardW + padX * 2;
+        var baseH = cardH + padY * 2;
         var (canvasW, canvasH) = ComputeCanvasDimensions(baseW, baseH, preset.AspectRatio);
 
         // Guard against extreme canvas allocations
-        canvasW = Math.Clamp(canvasW, source.Width, 8192);
-        canvasH = Math.Clamp(canvasH, source.Height, 8192);
+        canvasW = Math.Clamp(canvasW, cardW, 8192);
+        canvasH = Math.Clamp(canvasH, cardH, 8192);
 
-        var bgPixels = GenerateBackdropBgra(canvasW, canvasH, preset);
-        using var canvas = new MagickImage();
-        canvas.ReadPixels(bgPixels, new PixelReadSettings((uint)canvasW, (uint)canvasH, StorageType.Char, PixelMapping.BGRA));
+        using var canvas = CreateBackdropCanvas(canvasW, canvasH, preset);
 
-        using var fg = AnnotationRenderer.CreateMagickImageFromBgra(source);
+        using var fg = BuildFramedForeground(source, preset.WindowFrameStyle, preset.WindowTitle, titleBarH);
         fg.Alpha(AlphaAction.Set);
 
-        var cornerRadius = Math.Clamp(preset.CornerRadius, 0, Math.Min(source.Width, source.Height) / 3);
+        var cornerRadius = Math.Clamp(preset.CornerRadius, 0, Math.Min(cardW, cardH) / 3);
         if (cornerRadius > 0)
         {
             ApplyRoundedCornersMask(fg, cornerRadius);
         }
 
-        var placeX = (canvasW - source.Width) / 2;
-        var placeY = (canvasH - source.Height) / 2;
+        var placeX = (canvasW - cardW) / 2;
+        var placeY = (canvasH - cardH) / 2;
 
         // Soft drop shadow
         if (preset.ShadowBlur > 0 && preset.ShadowOpacity > 0.01)
@@ -176,14 +178,14 @@ public sealed class BeautifulScreenshotService : IBeautifulScreenshotService
             var shadowBlur = Math.Clamp(preset.ShadowBlur, 2, 80);
             var shadowAlpha = (byte)Math.Clamp((int)Math.Round(255 * Math.Clamp(preset.ShadowOpacity, 0.0, 0.95)), 0, 240);
             var margin = shadowBlur * 2;
-            var sw = source.Width + margin * 2;
-            var sh = source.Height + margin * 2;
+            var sw = cardW + margin * 2;
+            var sh = cardH + margin * 2;
 
             using var shadowLayer = new MagickImage(MagickColors.Transparent, (uint)sw, (uint)sh);
             new Drawables()
                 .FillColor(new MagickColor(0, 0, 0, shadowAlpha))
                 .StrokeColor(MagickColors.Transparent)
-                .RoundRectangle(margin, margin, margin + source.Width - 1, margin + source.Height - 1, cornerRadius, cornerRadius)
+                .RoundRectangle(margin, margin, margin + cardW - 1, margin + cardH - 1, cornerRadius, cornerRadius)
                 .Draw(shadowLayer);
             shadowLayer.GaussianBlur(0, shadowBlur * 0.55);
 
@@ -192,7 +194,7 @@ public sealed class BeautifulScreenshotService : IBeautifulScreenshotService
             canvas.Composite(shadowLayer, shadowX, shadowY, CompositeOperator.Over);
         }
 
-        // Composite rounded screenshot
+        // Composite rounded screenshot card
         canvas.Composite(fg, placeX, placeY, CompositeOperator.Over);
 
         // Optional subtle glass border highlight
@@ -205,7 +207,27 @@ public sealed class BeautifulScreenshotService : IBeautifulScreenshotService
                 .FillColor(MagickColors.Transparent)
                 .StrokeWidth(1.25)
                 .EnableStrokeAntialias()
-                .RoundRectangle(placeX, placeY, placeX + source.Width - 1, placeY + source.Height - 1, cornerRadius, cornerRadius)
+                .RoundRectangle(placeX, placeY, placeX + cardW - 1, placeY + cardH - 1, cornerRadius, cornerRadius)
+                .Draw(canvas);
+        }
+
+        // Optional bottom-right subtle watermark text
+        if (!string.IsNullOrWhiteSpace(preset.WatermarkText))
+        {
+            var wm = preset.WatermarkText.Trim();
+            var fontSize = Math.Clamp(Math.Min(canvasW, canvasH) * 0.024, 12.0, 22.0);
+            var wmX = Math.Max(16, canvasW - 22);
+            var wmY = Math.Max(20, canvasH - 16);
+
+            new Drawables()
+                .Font("Segoe UI")
+                .FontPointSize(fontSize)
+                .TextAlignment(TextAlignment.Right)
+                .FillColor(new MagickColor(0, 0, 0, 110))
+                .StrokeColor(MagickColors.Transparent)
+                .Text(wmX + 1, wmY + 1, wm)
+                .FillColor(new MagickColor(255, 255, 255, 165))
+                .Text(wmX, wmY, wm)
                 .Draw(canvas);
         }
 
@@ -324,6 +346,117 @@ public sealed class BeautifulScreenshotService : IBeautifulScreenshotService
         }
 
         return (baseWidth, (int)Math.Ceiling(baseWidth / targetRatio));
+    }
+
+    private static MagickImage CreateBackdropCanvas(int width, int height, BeautifulScreenshotPreset preset)
+    {
+        if (preset.BackgroundType == BeautifulBackgroundType.Image &&
+            !string.IsNullOrWhiteSpace(preset.BackgroundImagePath) &&
+            File.Exists(preset.BackgroundImagePath))
+        {
+            try
+            {
+                using var fs = new FileStream(Path.GetFullPath(preset.BackgroundImagePath), FileMode.Open, FileAccess.Read, FileShare.Read);
+                var img = new MagickImage();
+                img.Read(fs);
+                img.AutoOrient();
+                img.Alpha(AlphaAction.Set);
+                var geo = new MagickGeometry((uint)width, (uint)height) { FillArea = true };
+                img.Resize(geo);
+                img.Crop((uint)width, (uint)height, Gravity.Center);
+                img.ResetPage();
+                return img;
+            }
+            catch
+            {
+                // Fallback gracefully to gradient/solid backdrop
+            }
+        }
+
+        var bgPixels = GenerateBackdropBgra(width, height, preset);
+        var canvas = new MagickImage();
+        canvas.ReadPixels(bgPixels, new PixelReadSettings((uint)width, (uint)height, StorageType.Char, PixelMapping.BGRA));
+        return canvas;
+    }
+
+    private static MagickImage BuildFramedForeground(
+        CaptureImageBuffer source,
+        BeautifulWindowFrameStyle frameStyle,
+        string? windowTitle,
+        int titleBarH)
+    {
+        if (frameStyle == BeautifulWindowFrameStyle.None || titleBarH <= 0)
+            return AnnotationRenderer.CreateMagickImageFromBgra(source);
+
+        var cardW = source.Width;
+        var cardH = source.Height + titleBarH;
+        var card = new MagickImage(new MagickColor(27, 30, 38, 255), (uint)cardW, (uint)cardH);
+        card.Alpha(AlphaAction.Set);
+
+        var barColor = frameStyle == BeautifulWindowFrameStyle.MacOs
+            ? new MagickColor(30, 32, 40, 255)
+            : new MagickColor(24, 27, 35, 255);
+
+        var draw = new Drawables()
+            .FillColor(barColor)
+            .StrokeColor(MagickColors.Transparent)
+            .Rectangle(0, 0, cardW - 1, titleBarH - 1)
+            .StrokeColor(new MagickColor(255, 255, 255, 28))
+            .StrokeWidth(1)
+            .Line(0, titleBarH - 1, cardW - 1, titleBarH - 1)
+            .EnableStrokeAntialias();
+
+        if (frameStyle == BeautifulWindowFrameStyle.MacOs)
+        {
+            var cy = titleBarH / 2.0;
+            draw.StrokeColor(MagickColors.Transparent)
+                .FillColor(new MagickColor(255, 95, 86, 255)).Circle(20, cy, 26, cy)
+                .FillColor(new MagickColor(255, 189, 46, 255)).Circle(40, cy, 46, cy)
+                .FillColor(new MagickColor(39, 201, 63, 255)).Circle(60, cy, 66, cy);
+
+            if (!string.IsNullOrWhiteSpace(windowTitle))
+            {
+                draw.Font("Segoe UI")
+                    .FontPointSize(13)
+                    .TextAlignment(TextAlignment.Center)
+                    .FillColor(new MagickColor(203, 213, 225, 230))
+                    .Text(cardW / 2.0, cy + 5, windowTitle.Trim());
+            }
+        }
+        else if (frameStyle == BeautifulWindowFrameStyle.Windows11)
+        {
+            var cy = titleBarH / 2.0;
+            var iconStroke = new MagickColor(203, 213, 225, 220);
+
+            if (!string.IsNullOrWhiteSpace(windowTitle))
+            {
+                draw.Font("Segoe UI")
+                    .FontPointSize(13)
+                    .TextAlignment(TextAlignment.Left)
+                    .FillColor(new MagickColor(203, 213, 225, 230))
+                    .StrokeColor(MagickColors.Transparent)
+                    .Text(16, cy + 5, windowTitle.Trim());
+            }
+
+            // Right-aligned Win11 minimize, maximize, close glyphs
+            var closeX = cardW - 22;
+            var maxX = cardW - 56;
+            var minX = cardW - 90;
+            draw.FillColor(MagickColors.Transparent)
+                .StrokeColor(iconStroke)
+                .StrokeWidth(1.4)
+                .Line(minX - 5, cy, minX + 5, cy)
+                .Rectangle(maxX - 5, cy - 5, maxX + 5, cy + 5)
+                .Line(closeX - 5, cy - 5, closeX + 5, cy + 5)
+                .Line(closeX + 5, cy - 5, closeX - 5, cy + 5);
+        }
+
+        draw.Draw(card);
+
+        using var srcImg = AnnotationRenderer.CreateMagickImageFromBgra(source);
+        srcImg.Alpha(AlphaAction.Set);
+        card.Composite(srcImg, 0, titleBarH, CompositeOperator.Over);
+        return card;
     }
 
     private static byte[] GenerateBackdropBgra(int width, int height, BeautifulScreenshotPreset preset)

@@ -898,7 +898,10 @@ public sealed record OcrResult(
     int WordCount = 0,
     string? MissingComponentId = null,
     string? ErrorResourceKey = null,
-    string? TechnicalDetails = null);
+    string? TechnicalDetails = null,
+    string? DetectedQrPayload = null,
+    IReadOnlyList<string>? DetectedUrls = null,
+    string? EngineUsed = null);
 
 public sealed record ImageUpscaleRequest
 {
@@ -1054,6 +1057,10 @@ public sealed class AnnotationItem
     public int StepNumber { get; set; } = 1;
     public int BlurRadius { get; set; } = 16;
     public int PixelBlockSize { get; set; } = 14;
+    public bool FillShape { get; set; }
+    public double FillOpacity { get; set; } = 0.24;
+    public bool TextBackgroundPill { get; set; }
+    public double SpotlightDimOpacity { get; set; } = 0.62;
 
     public bool IsRedactionTool => Tool is AnnotationToolType.Blur or AnnotationToolType.Pixelate or AnnotationToolType.Redact;
 
@@ -1073,7 +1080,11 @@ public sealed class AnnotationItem
         Text = Text,
         StepNumber = StepNumber,
         BlurRadius = BlurRadius,
-        PixelBlockSize = PixelBlockSize
+        PixelBlockSize = PixelBlockSize,
+        FillShape = FillShape,
+        FillOpacity = FillOpacity,
+        TextBackgroundPill = TextBackgroundPill,
+        SpotlightDimOpacity = SpotlightDimOpacity
     };
 }
 
@@ -1095,6 +1106,7 @@ public sealed record BeautifulScreenshotPreset
     public string StartColorHex { get; init; } = "#1E293B";
     public string EndColorHex { get; init; } = "#312E81";
     public double GradientAngleDegrees { get; init; } = 135.0;
+    public string? BackgroundImagePath { get; init; }
     public int PaddingX { get; init; } = 64;
     public int PaddingY { get; init; } = 56;
     public int CornerRadius { get; init; } = 16;
@@ -1102,6 +1114,9 @@ public sealed record BeautifulScreenshotPreset
     public int ShadowOffsetY { get; init; } = 14;
     public double ShadowOpacity { get; init; } = 0.42;
     public BeautifulAspectRatio AspectRatio { get; init; } = BeautifulAspectRatio.Auto;
+    public BeautifulWindowFrameStyle WindowFrameStyle { get; init; } = BeautifulWindowFrameStyle.None;
+    public string WindowTitle { get; init; } = string.Empty;
+    public string WatermarkText { get; init; } = string.Empty;
     public bool AddSubtleBorder { get; init; } = true;
     public string BorderColorHex { get; init; } = "#33FFFFFF";
     public bool IsBuiltIn { get; init; } = true;
@@ -1173,6 +1188,7 @@ public sealed record ScreenRecordingRequest
     public int MaxWidth { get; init; } = 0; // 0 = native capture width
     public bool IncludeCursor { get; init; } = true;
     public bool HighlightClicks { get; init; }
+    public bool ShowKeystrokes { get; init; }
     public bool SystemAudioEnabled { get; init; }
     public string? SystemAudioDeviceId { get; init; }
     public double SystemAudioVolume { get; init; } = 1.0;
@@ -1192,7 +1208,10 @@ public sealed record ScreenRecordingTelemetry(
     long EstimatedFileSizeBytes,
     long AvailableDiskBytes,
     bool IsLowDiskWarning,
-    string? OutputFilePath = null);
+    string? OutputFilePath = null,
+    double SystemAudioLevel = 0.0,
+    double MicrophoneLevel = 0.0,
+    bool UsingHardwareCapture = false);
 
 public sealed record ScreenRecordingResult(
     bool Success,
@@ -1219,7 +1238,9 @@ public sealed record ScrollingCaptureRequest
 {
     public CaptureRegion Region { get; init; } = new(0, 0, 800, 600);
     public bool AutoScroll { get; init; } = true;
-    public int MaxFrames { get; init; } = 24;
+    public ScrollingCaptureMode CaptureMode { get; init; } = ScrollingCaptureMode.AutoScroll;
+    public bool SuppressStickyRegions { get; init; } = true;
+    public int MaxFrames { get; init; } = 36;
     public int MaxTotalHeightPx { get; init; } = 16384;
     public int StepDelayMs { get; init; } = 280;
     public int ScrollWheelNotches { get; init; } = 4;
@@ -1239,7 +1260,7 @@ public sealed record ScrollingCaptureResult(
     string? ErrorResourceKey = null,
     string? TechnicalDetails = null);
 
-// ==================== v3.0 UNIVERSAL MEDIA, AUTOMATIONS, WATCH FOLDERS, BOOKMARKS & BRIDGE MODELS ====================
+// ==================== v3.0 COMPANION BRIDGE & UNIFIED BACKUP MODELS ====================
 
 /// <summary>
 /// Validated local HTTP context passed from down2u Companion v3 to yt-dlp and direct HTTP downloads.
@@ -1265,254 +1286,11 @@ public sealed record MediaRequestContext
         !string.IsNullOrWhiteSpace(Cookie);
 }
 
-public sealed record AutomationStepConfig
-{
-    // Download step options
-    public DownloadMode DownloadMode { get; init; } = DownloadMode.QuickMp4;
-    public VideoQualityPreset VideoQuality { get; init; } = VideoQualityPreset.Best;
-    public VideoContainer VideoContainer { get; init; } = VideoContainer.Mp4;
-    public AudioFormat AudioFormat { get; init; } = AudioFormat.Mp3;
-    public AudioBitrate AudioBitrate { get; init; } = AudioBitrate.Kbps320;
-    public bool PreserveOriginalAudioQuality { get; init; } = true;
-
-    // Video / Audio transform options
-    public LocalConversionPreset ConversionPreset { get; init; } = LocalConversionPreset.PrepareForEditorsHdrToSdrCfr;
-    public CustomVideoOutputFormat CustomVideoFormat { get; init; } = CustomVideoOutputFormat.Mp4;
-    public VideoCodecPreference VideoCodec { get; init; } = VideoCodecPreference.H264;
-    public int CustomVideoCrf { get; init; } = 20;
-    public int MaxHeight { get; init; }
-    public double TargetFps { get; init; }
-    public double LoudnessTargetLufs { get; init; } = -14.0;
-    public string? AudioTagArtist { get; init; }
-    public string? AudioTagAlbum { get; init; }
-    public string? AudioTagGenre { get; init; }
-
-    // Image transform options
-    public ImageFormat TargetImageFormat { get; init; } = ImageFormat.WebP;
-    public int ImageQuality { get; init; } = 85;
-    public long? ImageTargetSizeKb { get; init; }
-    public bool StripMetadata { get; init; } = true;
-
-    // Optional AI options (v2.4)
-    public WhisperModelSize WhisperModel { get; init; } = WhisperModelSize.Base;
-    public string WhisperLanguage { get; init; } = "auto";
-    public bool WhisperExportSrt { get; init; } = true;
-    public bool WhisperExportVtt { get; init; }
-    public bool WhisperExportTxt { get; init; }
-    public bool WhisperEmbedInVideo { get; init; }
-    public BackgroundRemovalModel BgRemovalModel { get; init; } = BackgroundRemovalModel.U2NetP;
-    public string OcrLanguages { get; init; } = "por+eng";
-    public ImageUpscaleModel UpscaleModel { get; init; } = ImageUpscaleModel.General;
-    public ImageUpscaleScale UpscaleScale { get; init; } = ImageUpscaleScale.X2;
-
-    // Destination options
-    public string? SubfolderTemplate { get; init; }
-    public string? ZipArchiveName { get; init; }
-    public bool KeepSourceFiles { get; init; } = true;
-}
-
-public sealed class AutomationStepDefinition
-{
-    public string Id { get; init; } = Guid.NewGuid().ToString("N");
-    public int Order { get; set; }
-    public AutomationStepKind Kind { get; set; }
-    public string Name { get; set; } = string.Empty;
-    public string ConfigJson { get; set; } = "{}";
-    public bool IsEnabled { get; set; } = true;
-
-    private static readonly JsonSerializerOptions StepJsonOptions = new()
-    {
-        Converters = { new JsonStringEnumConverter() }
-    };
-
-    public AutomationStepConfig GetConfig()
-    {
-        try
-        {
-            return string.IsNullOrWhiteSpace(ConfigJson)
-                ? new AutomationStepConfig()
-                : JsonSerializer.Deserialize<AutomationStepConfig>(ConfigJson, StepJsonOptions) ?? new AutomationStepConfig();
-        }
-        catch
-        {
-            return new AutomationStepConfig();
-        }
-    }
-
-    public void SetConfig(AutomationStepConfig config)
-    {
-        ConfigJson = JsonSerializer.Serialize(config ?? new AutomationStepConfig(), StepJsonOptions);
-    }
-}
-
-public sealed class AutomationStepExecutionState
-{
-    public string StepId { get; init; } = string.Empty;
-    public int Order { get; set; }
-    public AutomationStepKind Kind { get; set; }
-    public string Name { get; set; } = string.Empty;
-    public AutomationStepStatus Status { get; set; } = AutomationStepStatus.Pending;
-    public DateTime? StartedAtUtc { get; set; }
-    public DateTime? CompletedAtUtc { get; set; }
-    public string? InputPath { get; set; }
-    public string? OutputPath { get; set; }
-    public List<string> ArtifactPaths { get; set; } = [];
-    public string? ErrorMessage { get; set; }
-    public string? ErrorResourceKey { get; set; }
-}
-
-public sealed class AutomationPipeline
-{
-    private static readonly JsonSerializerOptions PipelineJsonOptions = new()
-    {
-        Converters = { new JsonStringEnumConverter() }
-    };
-
-    public string Id { get; init; } = Guid.NewGuid().ToString("N");
-    public string Name { get; set; } = string.Empty;
-    public string Description { get; set; } = string.Empty;
-    public AutomationTriggerType TriggerType { get; set; } = AutomationTriggerType.Manual;
-    public string StepsJson { get; set; } = "[]";
-    public string OutputDirectory { get; set; } = string.Empty;
-    public bool IsEnabled { get; set; } = true;
-    public bool IsBuiltIn { get; set; }
-    public DateTime CreatedAtUtc { get; init; } = DateTime.UtcNow;
-    public DateTime UpdatedAtUtc { get; set; } = DateTime.UtcNow;
-
-    public List<AutomationStepDefinition> GetSteps()
-    {
-        try
-        {
-            var steps = string.IsNullOrWhiteSpace(StepsJson)
-                ? []
-                : JsonSerializer.Deserialize<List<AutomationStepDefinition>>(StepsJson, PipelineJsonOptions) ?? [];
-            return steps.OrderBy(s => s.Order).ToList();
-        }
-        catch
-        {
-            return [];
-        }
-    }
-
-    public void SetSteps(IEnumerable<AutomationStepDefinition> steps)
-    {
-        var ordered = steps.Select((s, idx) =>
-        {
-            s.Order = idx;
-            return s;
-        }).ToList();
-        StepsJson = JsonSerializer.Serialize(ordered, PipelineJsonOptions);
-    }
-}
-
-public sealed class AutomationRun
-{
-    private static readonly JsonSerializerOptions RunJsonOptions = new()
-    {
-        Converters = { new JsonStringEnumConverter() }
-    };
-
-    public string Id { get; init; } = Guid.NewGuid().ToString("N");
-    public string PipelineId { get; init; } = string.Empty;
-    public string PipelineName { get; set; } = string.Empty;
-    public string InputSource { get; set; } = string.Empty;
-    public AutomationRunStatus Status { get; set; } = AutomationRunStatus.Pending;
-    public string StepStatesJson { get; set; } = "[]";
-    public string? FinalOutputPath { get; set; }
-    public string? StagingDirectory { get; set; }
-    public double ProgressPercent { get; set; }
-    public string CurrentStepName { get; set; } = string.Empty;
-    public DateTime StartedAtUtc { get; init; } = DateTime.UtcNow;
-    public DateTime? CompletedAtUtc { get; set; }
-    public string? ErrorSummary { get; set; }
-
-    public List<AutomationStepExecutionState> GetStepStates()
-    {
-        try
-        {
-            var list = string.IsNullOrWhiteSpace(StepStatesJson)
-                ? []
-                : JsonSerializer.Deserialize<List<AutomationStepExecutionState>>(StepStatesJson, RunJsonOptions) ?? [];
-            return list.OrderBy(s => s.Order).ToList();
-        }
-        catch
-        {
-            return [];
-        }
-    }
-
-    public void SetStepStates(IEnumerable<AutomationStepExecutionState> states)
-    {
-        StepStatesJson = JsonSerializer.Serialize(states.OrderBy(s => s.Order).ToList(), RunJsonOptions);
-    }
-
-    public AutomationRun CloneSnapshot() => new()
-    {
-        Id = Id,
-        PipelineId = PipelineId,
-        PipelineName = PipelineName,
-        InputSource = InputSource,
-        Status = Status,
-        StepStatesJson = StepStatesJson,
-        FinalOutputPath = FinalOutputPath,
-        StagingDirectory = StagingDirectory,
-        ProgressPercent = ProgressPercent,
-        CurrentStepName = CurrentStepName,
-        StartedAtUtc = StartedAtUtc,
-        CompletedAtUtc = CompletedAtUtc,
-        ErrorSummary = ErrorSummary
-    };
-}
-
-public sealed class WatchFolderRule
-{
-    public string Id { get; init; } = Guid.NewGuid().ToString("N");
-    public string FolderPath { get; set; } = string.Empty;
-    public string PipelineId { get; set; } = string.Empty;
-    public string FilePattern { get; set; } = "*.*";
-    public bool IncludeSubfolders { get; set; }
-    public bool IsEnabled { get; set; } = true;
-    public DateTime? LastProcessedUtc { get; set; }
-}
-
-public sealed class BookmarkItem
-{
-    public string Id { get; init; } = Guid.NewGuid().ToString("N");
-    public string Url { get; set; } = string.Empty;
-    public string NormalizedUrl { get; set; } = string.Empty;
-    public string Title { get; set; } = string.Empty;
-    public string PlatformId { get; set; } = "generic";
-    public string PlatformName { get; set; } = "Web";
-    public string? ThumbnailPath { get; set; }
-    public string FolderTag { get; set; } = string.Empty;
-    public string Notes { get; set; } = string.Empty;
-    public DateTime CreatedAtUtc { get; init; } = DateTime.UtcNow;
-}
-
-public sealed class ScheduledDownloadItem
-{
-    public string Id { get; init; } = Guid.NewGuid().ToString("N");
-    public string Title { get; set; } = string.Empty;
-    public string Url { get; set; } = string.Empty;
-    public string RequestJson { get; set; } = "{}";
-    public DateTime ScheduledForUtc { get; set; } = DateTime.UtcNow.AddHours(1);
-    public ScheduleRecurrence Recurrence { get; set; } = ScheduleRecurrence.Once;
-    public PostQueueAction PostQueueAction { get; set; } = PostQueueAction.None;
-    public int SpeedLimitKbps { get; set; }
-    public ScheduledDownloadStatus Status { get; set; } = ScheduledDownloadStatus.Pending;
-    public DateTime? LastRunUtc { get; set; }
-    public string? ErrorMessage { get; set; }
-    public DateTime CreatedAtUtc { get; init; } = DateTime.UtcNow;
-}
-
 public sealed record BackupSelectionOptions
 {
     public bool IncludeSettings { get; init; } = true;
     public bool IncludeProfiles { get; init; } = true;
     public bool IncludeCapturePresets { get; init; } = true;
-    public bool IncludeAutomations { get; init; } = true;
-    public bool IncludeWatchFolders { get; init; } = true;
-    public bool IncludeBookmarks { get; init; } = true;
     public bool IncludeRssFeeds { get; init; } = true;
 
     public static BackupSelectionOptions All => new();
@@ -1524,17 +1302,11 @@ public sealed record BackupInspectionResult(
     bool HasSettings,
     int ProfilesCount,
     int CapturePresetsCount,
-    int AutomationsCount,
-    int WatchFoldersCount,
-    int BookmarksCount,
     int RssFeedsCount);
 
 public sealed record BackupRestoreSummary(
     bool SettingsRestored,
     int ProfilesRestored,
     int CapturePresetsRestored,
-    int AutomationsRestored,
-    int WatchFoldersRestored,
-    int BookmarksRestored,
     int RssFeedsRestored,
     AppSettings? RestoredSettings);

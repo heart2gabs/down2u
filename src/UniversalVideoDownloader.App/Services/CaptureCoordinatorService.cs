@@ -12,6 +12,7 @@ using UniversalVideoDownloader.Core.Models;
 using UniversalVideoDownloader.Core.Services;
 using UniversalVideoDownloader.Infrastructure.AI;
 using UniversalVideoDownloader.Infrastructure.Capture;
+using UniversalVideoDownloader.Infrastructure.ProcessManagement;
 
 namespace UniversalVideoDownloader.App.Services;
 
@@ -29,7 +30,11 @@ public sealed class CaptureCoordinatorService : IDisposable
     private readonly ICaptureOcrService _captureOcr;
     private readonly IScrollingCaptureService _scrollingCapture;
     private readonly IScreenRecorderService _recorderService;
+    private readonly IWasapiAudioCaptureService _wasapiAudio;
     private readonly IOptionalComponentManager _componentManager;
+    private readonly IDependencyManager _dependencyManager;
+    private readonly ProcessRunner _processRunner;
+    private readonly IRecycleBinService _recycleBin;
     private readonly IHistoryRepository _historyRepo;
     private readonly ICapturePresetRepository _presetRepo;
     private readonly ISettingsService _settingsService;
@@ -39,12 +44,16 @@ public sealed class CaptureCoordinatorService : IDisposable
 
     private readonly List<ColorSample> _sessionColorHistory = [];
     private readonly List<PinnedCaptureWindow> _pinnedWindows = [];
-    private FloatingPreviewWindow? _activeFloatingPreview;
+    private readonly List<FloatingPreviewWindow> _activeFloatingPreviews = [];
     private RecordingHudWindow? _activeRecordingHud;
+    private KeystrokeOverlayWindow? _activeKeystrokeOverlay;
+    private LiveRecordingAnnotationWindow? _activeLiveAnnotationOverlay;
     private CancellationTokenSource? _activeDelayOrScrollCts;
     private string? _lastCustomSaveDirectory;
     private bool _isCaptureSessionOpen;
     private bool _disposed;
+
+    private const int MaxStackedFloatingPreviews = 4;
 
     public event EventHandler<IReadOnlyList<HotkeyRegistrationStatus>>? HotkeyStatusesChanged;
     public event EventHandler<RecordingState>? RecordingStateChanged;
@@ -63,7 +72,11 @@ public sealed class CaptureCoordinatorService : IDisposable
         ICaptureOcrService captureOcr,
         IScrollingCaptureService scrollingCapture,
         IScreenRecorderService recorderService,
+        IWasapiAudioCaptureService wasapiAudio,
         IOptionalComponentManager componentManager,
+        IDependencyManager dependencyManager,
+        ProcessRunner processRunner,
+        IRecycleBinService recycleBin,
         IHistoryRepository historyRepo,
         ICapturePresetRepository presetRepo,
         ISettingsService settingsService,
@@ -78,7 +91,11 @@ public sealed class CaptureCoordinatorService : IDisposable
         _captureOcr = captureOcr;
         _scrollingCapture = scrollingCapture;
         _recorderService = recorderService;
+        _wasapiAudio = wasapiAudio;
         _componentManager = componentManager;
+        _dependencyManager = dependencyManager;
+        _processRunner = processRunner;
+        _recycleBin = recycleBin;
         _historyRepo = historyRepo;
         _presetRepo = presetRepo;
         _settingsService = settingsService;
@@ -86,9 +103,60 @@ public sealed class CaptureCoordinatorService : IDisposable
         _notifications = notifications;
         _logger = logger;
 
+        LoadPersistedColorHistory();
         _hotkeyService.HotkeyPressed += OnGlobalHotkeyPressed;
         _recorderService.TelemetryUpdated += OnRecorderTelemetryUpdated;
         _settingsService.SettingsChanged += OnSettingsChanged;
+    }
+
+    private void LoadPersistedColorHistory()
+    {
+        _sessionColorHistory.Clear();
+        var recentHexes = _settingsService.Current.Capture?.RecentPickedColors;
+        if (recentHexes is null || recentHexes.Count == 0)
+            return;
+
+        foreach (var hex in recentHexes.Take(12))
+        {
+            if (ColorConverterHelper.TryParseHex(hex, out var r, out var g, out var b, out _))
+            {
+                _sessionColorHistory.Add(ColorConverterHelper.FromRgb(r, g, b));
+            }
+        }
+    }
+
+    private void PersistColorHistory()
+    {
+        try
+        {
+            var cap = _settingsService.Current.Capture;
+            if (cap is null)
+                return;
+            cap.RecentPickedColors = _sessionColorHistory.Take(12).Select(c => c.Hex).ToList();
+            _ = _settingsService.SaveSilentAsync(_settingsService.Current);
+        }
+        catch { }
+    }
+
+    private void PersistEditorPreferences(CaptureOverlayResult res)
+    {
+        try
+        {
+            var cap = _settingsService.Current.Capture;
+            if (cap is null)
+                return;
+            cap.LastAnnotationTool = res.LastTool;
+            cap.LastAnnotationColorHex = res.LastColorHex;
+            cap.LastAnnotationThickness = res.LastThickness;
+            cap.LastAnnotationFontSize = res.LastFontSize;
+            cap.LastAnnotationOpacity = res.LastOpacity;
+            cap.LastBlurRadius = res.LastBlurRadius;
+            cap.LastPixelBlockSize = res.LastPixelBlockSize;
+            cap.LastShapeFilled = res.LastShapeFilled;
+            cap.LastTextBackgroundPill = res.LastTextBackgroundPill;
+            _ = _settingsService.SaveSilentAsync(_settingsService.Current);
+        }
+        catch { }
     }
 
     public async Task InitializeAsync()
@@ -173,6 +241,13 @@ public sealed class CaptureCoordinatorService : IDisposable
                         else
                             await StartScreenRecordingAsync();
                         break;
+                    case HotkeyAction.PauseResumeRecording:
+                        if (_recorderService.IsRecording)
+                            TogglePauseRecording();
+                        break;
+                    case HotkeyAction.PinClipboard:
+                        PinClipboardImage();
+                        break;
                 }
             }
             catch (Exception ex)
@@ -217,16 +292,28 @@ public sealed class CaptureCoordinatorService : IDisposable
                     region.Width,
                     region.Height,
                     windowTitle: null,
-                    owner: owner));
+                    owner: owner),
+                beautifulService: _beautifulService);
 
             var confirmed = overlay.ShowDialog() == true;
             var res = overlay.Result;
+
+            if (res.Outcome is CaptureOverlayOutcome.SwitchToDelayed3 or CaptureOverlayOutcome.SwitchToDelayed5)
+            {
+                var delaySec = res.Outcome == CaptureOverlayOutcome.SwitchToDelayed5 ? 5 : 3;
+                _isCaptureSessionOpen = false;
+                RestoreFocus(previousHwnd);
+                await StartDelayedCaptureAsync(delaySec, CoreCaptureMode.Region);
+                return;
+            }
 
             if (!confirmed || res.Outcome == CaptureOverlayOutcome.Cancelled || res.SelectedPhysicalRegion.IsEmpty)
             {
                 RestoreFocus(previousHwnd);
                 return;
             }
+
+            PersistEditorPreferences(res);
 
             // Persist last captured region with monitor layout fingerprint for RepeatLastRegion
             SaveLastCapturedRegion(res.SelectedPhysicalRegion);
@@ -407,6 +494,152 @@ public sealed class CaptureCoordinatorService : IDisposable
         }
     }
 
+    // ==================== REOPEN IN EDITOR & CLIPBOARD WORKFLOWS ====================
+
+    public async Task EditImageFileAsync(string filePath)
+    {
+        if (_isCaptureSessionOpen || _disposed || string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
+            return;
+
+        _isCaptureSessionOpen = true;
+        try
+        {
+            var buffer = await Task.Run(() => CaptureBitmapHelper.TryLoadImageFileToBuffer(filePath));
+            if (buffer is null)
+            {
+                NotifyError("Error_ConversionFailure");
+                return;
+            }
+
+            var presets = await LoadAllBeautifulPresetsAsync();
+            var editor = new CaptureOverlayWindow(
+                buffer,
+                [],
+                CaptureOverlayMode.EditExistingBuffer,
+                _settingsService.Current.Capture,
+                presets,
+                pickSaveFilePath: (region, owner) => PickScreenshotSaveFilePath(
+                    CaptureKind.Screenshot,
+                    region.Width,
+                    region.Height,
+                    windowTitle: Path.GetFileNameWithoutExtension(filePath),
+                    preferredFileName: Path.GetFileName(filePath),
+                    preferredDirectory: Path.GetDirectoryName(filePath),
+                    owner: owner),
+                beautifulService: _beautifulService);
+
+            var ok = editor.ShowDialog() == true;
+            if (!ok || editor.Result.Outcome == CaptureOverlayOutcome.Cancelled)
+                return;
+
+            PersistEditorPreferences(editor.Result);
+            await ProcessCompletedScreenshotAsync(
+                buffer,
+                CaptureKind.Screenshot,
+                editor.Result,
+                windowTitle: Path.GetFileNameWithoutExtension(filePath),
+                previousHwnd: IntPtr.Zero);
+        }
+        finally
+        {
+            _isCaptureSessionOpen = false;
+        }
+    }
+
+    public async Task StartEditClipboardImageAsync()
+    {
+        if (_isCaptureSessionOpen || _disposed)
+            return;
+
+        var (buffer, _) = CaptureBitmapHelper.TryGetClipboardImageBuffer();
+        if (buffer is null)
+        {
+            NotifyError("Capture_NoClipboardImageNotice");
+            return;
+        }
+
+        _isCaptureSessionOpen = true;
+        try
+        {
+            var presets = await LoadAllBeautifulPresetsAsync();
+            var editor = new CaptureOverlayWindow(
+                buffer,
+                [],
+                CaptureOverlayMode.EditExistingBuffer,
+                _settingsService.Current.Capture,
+                presets,
+                pickSaveFilePath: (region, owner) => PickScreenshotSaveFilePath(
+                    CaptureKind.Screenshot,
+                    region.Width,
+                    region.Height,
+                    windowTitle: "clipboard",
+                    owner: owner),
+                beautifulService: _beautifulService);
+
+            var ok = editor.ShowDialog() == true;
+            if (!ok || editor.Result.Outcome == CaptureOverlayOutcome.Cancelled)
+                return;
+
+            PersistEditorPreferences(editor.Result);
+            await ProcessCompletedScreenshotAsync(
+                buffer,
+                CaptureKind.Screenshot,
+                editor.Result,
+                windowTitle: "clipboard",
+                previousHwnd: IntPtr.Zero);
+        }
+        finally
+        {
+            _isCaptureSessionOpen = false;
+        }
+    }
+
+    public void PinClipboardImage()
+    {
+        if (_disposed)
+            return;
+
+        var (buffer, sourcePath) = CaptureBitmapHelper.TryGetClipboardImageBuffer();
+        if (buffer is null)
+        {
+            NotifyError("Capture_NoClipboardImageNotice");
+            return;
+        }
+
+        var bmp = CaptureBitmapHelper.ToFrozenBitmapSource(buffer);
+        var cap = _settingsService.Current.Capture ?? CaptureSettings.CreateDefault();
+        var exportReq = new CaptureExportRequest
+        {
+            Format = cap.CaptureImageFormat,
+            Quality = cap.CaptureImageQuality,
+            StripMetadata = cap.StripCaptureMetadata
+        };
+
+        ShowPinnedWindow(
+            bmp,
+            buffer,
+            exportReq,
+            hasSensitiveRedactions: false,
+            initialSavedFilePath: sourcePath,
+            kind: CaptureKind.Screenshot,
+            windowTitle: "clipboard");
+    }
+
+    public async Task RunOcrOnImageFileAsync(string filePath)
+    {
+        if (_disposed || string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
+            return;
+
+        var buffer = await Task.Run(() => CaptureBitmapHelper.TryLoadImageFileToBuffer(filePath));
+        if (buffer is null)
+        {
+            NotifyError("Error_ConversionFailure");
+            return;
+        }
+
+        await RunInstantOcrOnBufferAsync(buffer, IntPtr.Zero);
+    }
+
     // ==================== COLOR PICKER ====================
 
     public async Task StartColorPickerAsync()
@@ -436,6 +669,7 @@ public sealed class CaptureCoordinatorService : IDisposable
                 _ = _settingsService.SaveSilentAsync(_settingsService.Current);
             }
 
+            PersistColorHistory();
             RestoreFocus(previousHwnd);
 
             if (ok && !string.IsNullOrWhiteSpace(picker.PickedFormattedText))
@@ -505,7 +739,11 @@ public sealed class CaptureCoordinatorService : IDisposable
     private async Task RunInstantOcrOnBufferAsync(CaptureImageBuffer buffer, IntPtr previousHwnd)
     {
         var loc = LocalizationService.Instance;
-        var ocrResult = await _captureOcr.ExtractTextFromBufferAsync(buffer, ["por", "eng"]);
+        var cap = _settingsService.Current.Capture ?? CaptureSettings.CreateDefault();
+        var langs = cap.OcrLanguages is { Count: > 0 } ? cap.OcrLanguages : ["por", "eng"];
+        var engineMode = cap.OcrEngineMode;
+
+        var ocrResult = await _captureOcr.ExtractTextFromBufferAsync(buffer, langs, engineMode: engineMode);
 
         if (!ocrResult.Success && !string.IsNullOrWhiteSpace(ocrResult.MissingComponentId))
         {
@@ -544,33 +782,49 @@ public sealed class CaptureCoordinatorService : IDisposable
             }
 
             // Re-run OCR immediately after 1-click install (may also install second language pack if missing)
-            ocrResult = await _captureOcr.ExtractTextFromBufferAsync(buffer, ["por", "eng"]);
+            ocrResult = await _captureOcr.ExtractTextFromBufferAsync(buffer, langs, engineMode: engineMode);
             if (!ocrResult.Success && !string.IsNullOrWhiteSpace(ocrResult.MissingComponentId))
             {
                 var install2 = await _componentManager.InstallAsync(ocrResult.MissingComponentId);
                 if (install2.Success)
-                    ocrResult = await _captureOcr.ExtractTextFromBufferAsync(buffer, ["por", "eng"]);
+                    ocrResult = await _captureOcr.ExtractTextFromBufferAsync(buffer, langs, engineMode: engineMode);
             }
         }
 
-        RestoreFocus(previousHwnd);
-
         if (!ocrResult.Success)
         {
+            RestoreFocus(previousHwnd);
             NotifyError(ocrResult.ErrorResourceKey ?? "AiOcr_Failed");
             return;
         }
 
-        if (string.IsNullOrWhiteSpace(ocrResult.ExtractedText))
+        if (string.IsNullOrWhiteSpace(ocrResult.ExtractedText) && string.IsNullOrWhiteSpace(ocrResult.DetectedQrPayload))
         {
+            RestoreFocus(previousHwnd);
             NotifyInfo(loc["Capture_OcrNoTextFound"]);
             return;
         }
 
-        _shell.CopyTextSafely(ocrResult.ExtractedText);
-        var summary = loc.Format("Capture_OcrCopiedNotice", ocrResult.WordCount, ocrResult.CharacterCount);
+        var copyText = !string.IsNullOrWhiteSpace(ocrResult.ExtractedText)
+            ? ocrResult.ExtractedText
+            : ocrResult.DetectedQrPayload!;
+        _shell.CopyTextSafely(copyText);
+
+        var summary = !string.IsNullOrWhiteSpace(ocrResult.DetectedQrPayload)
+            ? loc.Format("Capture_OcrQrCopiedNotice", ocrResult.DetectedQrPayload)
+            : loc.Format("Capture_OcrCopiedNotice", ocrResult.WordCount, ocrResult.CharacterCount);
         NotifyInfo(summary);
         _notifications.ShowCaptureNotification(loc["Capture_OcrDoneTitle"], summary);
+
+        if (cap.ShowOcrReviewPopup)
+        {
+            var popover = new OcrResultWindow(ocrResult, _shell);
+            popover.Show();
+        }
+        else
+        {
+            RestoreFocus(previousHwnd);
+        }
     }
 
     // ==================== SCROLLING CAPTURE ====================
@@ -616,23 +870,40 @@ public sealed class CaptureCoordinatorService : IDisposable
             _activeDelayOrScrollCts?.Dispose();
             _activeDelayOrScrollCts = new CancellationTokenSource();
 
+            var cap = _settingsService.Current.Capture ?? CaptureSettings.CreateDefault();
+            var scrollMode = res.ScrollingMode;
+            if (cap.DefaultScrollingMode != scrollMode)
+            {
+                cap.DefaultScrollingMode = scrollMode;
+                _ = _settingsService.SaveSilentAsync(_settingsService.Current);
+            }
+
+            var isManualAssisted = scrollMode == ScrollingCaptureMode.ManualAssisted;
             var loc = LocalizationService.Instance;
-            var statusPill = CreateCompactStatusPill(loc["Capture_ScrollCapturing"], () => _activeDelayOrScrollCts?.Cancel());
+            var initialPillText = isManualAssisted ? loc["Capture_ScrollManualHint"] : loc["Capture_ScrollCapturing"];
+            var pillActionLabel = isManualAssisted ? loc["Capture_ScrollFinishBtn"] : "Esc";
+            var statusPill = CreateCompactStatusPill(initialPillText, () => _activeDelayOrScrollCts?.Cancel(), pillActionLabel);
             statusPill.Show();
 
             ScrollingCaptureResult scrollRes;
             try
             {
                 var progress = new Progress<ScrollingCaptureProgress>(p =>
-                    UpdateCompactStatusPill(statusPill, loc.Format("Capture_ScrollProgress", p.CapturedFrames, p.CurrentStitchedHeight)));
+                    UpdateCompactStatusPill(
+                        statusPill,
+                        isManualAssisted
+                            ? loc.Format("Capture_ScrollManualProgress", p.CapturedFrames, p.CurrentStitchedHeight)
+                            : loc.Format("Capture_ScrollProgress", p.CapturedFrames, p.CurrentStitchedHeight)));
 
                 scrollRes = await _scrollingCapture.CaptureScrollingAsync(
                     new ScrollingCaptureRequest
                     {
                         Region = res.SelectedPhysicalRegion,
-                        AutoScroll = true,
-                        MaxFrames = 24,
-                        MaxTotalHeightPx = 16384
+                        CaptureMode = scrollMode,
+                        AutoScroll = !isManualAssisted,
+                        MaxFrames = Math.Clamp(cap.ScrollingMaxFrames, 5, 60),
+                        MaxTotalHeightPx = 16384,
+                        SuppressStickyRegions = true
                     },
                     progress,
                     _activeDelayOrScrollCts.Token);
@@ -649,20 +920,21 @@ public sealed class CaptureCoordinatorService : IDisposable
                 return;
             }
 
-            // Always open stitched scrolling capture in explicit Review & Crop editor
+            // Always open stitched scrolling capture in explicit Review & Crop editor with Zoom/Pan
             var presets = await LoadAllBeautifulPresetsAsync();
             var reviewOverlay = new CaptureOverlayWindow(
                 scrollRes.Image,
                 [],
                 CaptureOverlayMode.EditExistingBuffer,
-                _settingsService.Current.Capture,
+                cap,
                 presets,
                 pickSaveFilePath: (region, owner) => PickScreenshotSaveFilePath(
                     CaptureKind.ScrollingScreenshot,
                     region.Width,
                     region.Height,
                     windowTitle: null,
-                    owner: owner));
+                    owner: owner),
+                beautifulService: _beautifulService);
 
             var reviewOk = reviewOverlay.ShowDialog() == true;
             if (!reviewOk || reviewOverlay.Result.Outcome == CaptureOverlayOutcome.Cancelled)
@@ -670,6 +942,8 @@ public sealed class CaptureCoordinatorService : IDisposable
                 RestoreFocus(previousHwnd);
                 return;
             }
+
+            PersistEditorPreferences(reviewOverlay.Result);
 
             await ProcessCompletedScreenshotAsync(
                 scrollRes.Image,
@@ -706,6 +980,8 @@ public sealed class CaptureCoordinatorService : IDisposable
             var monitors = _captureService.GetMonitors();
             var primaryMon = monitors.FirstOrDefault(m => m.IsPrimary) ?? monitors.FirstOrDefault();
             var allow120 = await _recorderService.Is120FpsSupportedAsync(primaryMon);
+            var outputDevices = _wasapiAudio.EnumerateOutputDevices();
+            var inputDevices = _wasapiAudio.EnumerateInputDevices();
 
             var overlay = new CaptureOverlayWindow(
                 desktop.Image,
@@ -714,7 +990,9 @@ public sealed class CaptureCoordinatorService : IDisposable
                 _settingsService.Current.Capture,
                 [],
                 allow120Fps: allow120,
-                monitors: monitors);
+                monitors: monitors,
+                outputAudioDevices: outputDevices,
+                inputAudioDevices: inputDevices);
 
             var ok = overlay.ShowDialog() == true;
             var res = overlay.Result;
@@ -731,8 +1009,13 @@ public sealed class CaptureCoordinatorService : IDisposable
             cap.RecordingFps = res.RecordingFps;
             cap.RecordingIncludeCursor = res.RecordingIncludeCursor;
             cap.RecordingHighlightClicks = res.RecordingHighlightClicks;
+            cap.RecordingShowKeystrokes = res.RecordingShowKeystrokes;
             cap.RecordingSystemAudioEnabled = res.RecordingSystemAudio;
             cap.RecordingMicrophoneEnabled = res.RecordingMicrophone;
+            if (!string.IsNullOrWhiteSpace(res.RecordingSystemAudioDeviceId))
+                cap.RecordingSystemAudioDeviceId = res.RecordingSystemAudioDeviceId;
+            if (!string.IsNullOrWhiteSpace(res.RecordingMicrophoneDeviceId))
+                cap.RecordingMicrophoneDeviceId = res.RecordingMicrophoneDeviceId;
             _ = _settingsService.SaveSilentAsync(_settingsService.Current);
 
             RestoreFocus(previousHwnd);
@@ -751,8 +1034,14 @@ public sealed class CaptureCoordinatorService : IDisposable
                 if (_recorderService is ScreenRecorderService concrete) concrete.SetMicrophoneMuted(muted);
             };
 
+            var liveDraw = new LiveRecordingAnnotationWindow(recRegion);
+            hud.LiveAnnotateToggled += (_, enabled) => liveDraw.SetDrawingEnabled(enabled);
+            liveDraw.DrawingModeChanged += (_, enabled) => hud.SetLiveAnnotateActive(enabled);
+
             _activeRecordingHud = hud;
+            _activeLiveAnnotationOverlay = liveDraw;
             hud.Show();
+            liveDraw.Show();
 
             // Optional countdown before starting recording
             var countdown = Math.Clamp(cap.RecordingCountdownSeconds, 0, 5);
@@ -790,10 +1079,17 @@ public sealed class CaptureCoordinatorService : IDisposable
                 }
             }
 
+            if (res.RecordingShowKeystrokes)
+            {
+                _activeKeystrokeOverlay = new KeystrokeOverlayWindow(recRegion);
+                _activeKeystrokeOverlay.Show();
+            }
+
             var request = new ScreenRecordingRequest
             {
-                Mode = CoreCaptureMode.Region,
+                Mode = res.RecordingWindowHandle != 0 ? CoreCaptureMode.Window : CoreCaptureMode.Region,
                 Region = recRegion,
+                WindowHandle = res.RecordingWindowHandle,
                 OutputDirectory = cap.CaptureOutputDirectory,
                 FileNameTemplate = cap.CaptureFileNameTemplate,
                 Format = res.RecordingFormat,
@@ -802,11 +1098,12 @@ public sealed class CaptureCoordinatorService : IDisposable
                 Fps = res.RecordingFps,
                 IncludeCursor = res.RecordingIncludeCursor,
                 HighlightClicks = res.RecordingHighlightClicks,
+                ShowKeystrokes = res.RecordingShowKeystrokes,
                 SystemAudioEnabled = res.RecordingSystemAudio,
-                SystemAudioDeviceId = cap.RecordingSystemAudioDeviceId,
+                SystemAudioDeviceId = res.RecordingSystemAudioDeviceId ?? cap.RecordingSystemAudioDeviceId,
                 SystemAudioVolume = cap.RecordingSystemAudioVolume,
                 MicrophoneEnabled = res.RecordingMicrophone,
-                MicrophoneDeviceId = cap.RecordingMicrophoneDeviceId,
+                MicrophoneDeviceId = res.RecordingMicrophoneDeviceId ?? cap.RecordingMicrophoneDeviceId,
                 MicrophoneVolume = cap.RecordingMicrophoneVolume,
                 HardwareAcceleration = _settingsService.Current.HardwareAcceleration,
                 DuplicatePolicy = _settingsService.Current.DuplicatePolicy
@@ -919,6 +1216,10 @@ public sealed class CaptureCoordinatorService : IDisposable
     {
         Application.Current?.Dispatcher.BeginInvoke(() =>
         {
+            try { _activeKeystrokeOverlay?.Close(); } catch { }
+            _activeKeystrokeOverlay = null;
+            try { _activeLiveAnnotationOverlay?.Close(); } catch { }
+            _activeLiveAnnotationOverlay = null;
             try { _activeRecordingHud?.Close(); } catch { }
             _activeRecordingHud = null;
         });
@@ -948,7 +1249,8 @@ public sealed class CaptureCoordinatorService : IDisposable
                     region.Width,
                     region.Height,
                     windowTitle,
-                    owner: owner));
+                    owner: owner),
+                beautifulService: _beautifulService);
 
             var ok = editor.ShowDialog() == true;
             if (!ok || editor.Result.Outcome == CaptureOverlayOutcome.Cancelled)
@@ -957,6 +1259,7 @@ public sealed class CaptureCoordinatorService : IDisposable
                 return;
             }
 
+            PersistEditorPreferences(editor.Result);
             await ProcessCompletedScreenshotAsync(buffer, kind, editor.Result, windowTitle, previousHwnd);
             return;
         }
@@ -1259,16 +1562,20 @@ public sealed class CaptureCoordinatorService : IDisposable
             durationSeconds: null,
             ocrText: null);
 
-        if (CapturePrivacyPolicy.ShouldAutoIndexOcr(cap, isSensitive, _componentManager.IsComponentReady(OptionalComponentIds.TesseractCli)))
+        var ocrEngineAvailable = cap.OcrEngineMode != CaptureOcrEngineMode.Tesseract ||
+                                 _componentManager.IsComponentReady(OptionalComponentIds.TesseractCli);
+        if (CapturePrivacyPolicy.ShouldAutoIndexOcr(cap, isSensitive, ocrEngineAvailable))
         {
             var editedOcrBuffer = await PrepareEditedBufferForOcrAsync(sourceBuffer, exportReq);
             if (editedOcrBuffer is not null)
             {
+                var langs = cap.OcrLanguages is { Count: > 0 } ? cap.OcrLanguages : ["por", "eng"];
+                var engineMode = cap.OcrEngineMode;
                 _ = Task.Run(async () =>
                 {
                     try
                     {
-                        var ocr = await _captureOcr.ExtractTextFromBufferAsync(editedOcrBuffer, ["por", "eng"]).ConfigureAwait(false);
+                        var ocr = await _captureOcr.ExtractTextFromBufferAsync(editedOcrBuffer, langs, engineMode: engineMode).ConfigureAwait(false);
                         if (ocr.Success && !string.IsNullOrWhiteSpace(ocr.ExtractedText))
                             await _historyRepo.UpdateOcrTextAsync(entryId, ocr.ExtractedText).ConfigureAwait(false);
                     }
@@ -1286,7 +1593,6 @@ public sealed class CaptureCoordinatorService : IDisposable
         string? windowTitle,
         bool hasSensitiveRedactions)
     {
-        CloseFloatingPreview();
         var cap = _settingsService.Current.Capture;
         var bmp = CaptureBitmapHelper.BytesToFrozenBitmapSource(exportRes.EncodedBytes);
         var title = !string.IsNullOrWhiteSpace(exportRes.OutputFilePath)
@@ -1307,6 +1613,12 @@ public sealed class CaptureCoordinatorService : IDisposable
 
         var isCopyInFlight = false;
         var isSaveInFlight = false;
+
+        // Clicking the thumbnail opens the screenshot in the user's default system photo viewer!
+        preview.OpenExternalRequested += (_, _) =>
+        {
+            OpenScreenshotInDefaultViewer(preview, exportRes.EncodedBytes, exportRes.Extension);
+        };
 
         preview.CopyRequested += async (_, _) =>
         {
@@ -1424,6 +1736,13 @@ public sealed class CaptureCoordinatorService : IDisposable
             }
         };
 
+        preview.OcrRequested += async (_, _) =>
+        {
+            var ocrBuffer = await PrepareEditedBufferForOcrAsync(sourceBuffer, exportReq);
+            if (ocrBuffer is not null)
+                await RunInstantOcrOnBufferAsync(ocrBuffer, IntPtr.Zero);
+        };
+
         preview.SendToConverterRequested += async (_, _) =>
         {
             var path = preview.ActiveFilePath;
@@ -1451,8 +1770,16 @@ public sealed class CaptureCoordinatorService : IDisposable
                 _shell.OpenInExplorer(preview.ActiveFilePath);
         };
 
-        _activeFloatingPreview = preview;
-        preview.Show();
+        preview.DeleteRequested += async (_, _) =>
+        {
+            if (preview.HasDefinitiveSavedFile && !string.IsNullOrWhiteSpace(preview.ActiveFilePath))
+            {
+                await DeleteCapturedFileToRecycleBinAsync(preview.ActiveFilePath);
+                preview.Close();
+            }
+        };
+
+        RegisterAndShowFloatingPreview(preview);
     }
 
     private void ShowFloatingPreviewForRecording(ScreenRecordingResult rec, bool isGif)
@@ -1460,7 +1787,6 @@ public sealed class CaptureCoordinatorService : IDisposable
         if (string.IsNullOrWhiteSpace(rec.OutputFilePath) || !File.Exists(rec.OutputFilePath))
             return;
 
-        CloseFloatingPreview();
         var cap = _settingsService.Current.Capture;
         var title = Path.GetFileName(rec.OutputFilePath);
         var dur = ByteFormatter.FormatDuration(TimeSpan.FromSeconds(Math.Max(0, rec.DurationSeconds)));
@@ -1474,7 +1800,11 @@ public sealed class CaptureCoordinatorService : IDisposable
             rec.OutputFilePath,
             fallbackDragBytes: null,
             isVideoOrGif: true,
-            durationSeconds: Math.Max(8, cap.FloatingPreviewDurationSeconds));
+            durationSeconds: Math.Max(8, cap.FloatingPreviewDurationSeconds),
+            isGif: isGif);
+
+        // Clicking thumbnail opens recording/GIF in default media viewer
+        preview.OpenExternalRequested += (_, _) => _shell.OpenFile(rec.OutputFilePath);
 
         preview.CopyRequested += (_, _) =>
         {
@@ -1482,14 +1812,186 @@ public sealed class CaptureCoordinatorService : IDisposable
             NotifyInfo(LocalizationService.Instance["Notice_FileCopied"]);
         };
 
+        preview.TrimRequested += async (_, _) => await OpenQuickTrimDialogAsync(rec.OutputFilePath, focusGifExport: false);
+        preview.MakeGifRequested += async (_, _) => await OpenQuickTrimDialogAsync(rec.OutputFilePath, focusGifExport: true);
+
         preview.SendToConverterRequested += (_, _) =>
             SendToConverterRequested?.Invoke(this, rec.OutputFilePath);
 
         preview.OpenFolderRequested += (_, _) =>
             _shell.OpenInExplorer(rec.OutputFilePath);
 
-        _activeFloatingPreview = preview;
+        preview.DeleteRequested += async (_, _) =>
+        {
+            await DeleteCapturedFileToRecycleBinAsync(rec.OutputFilePath);
+            preview.Close();
+        };
+
+        RegisterAndShowFloatingPreview(preview);
+        _ = LoadRecordingThumbnailAsync(preview, rec.OutputFilePath, isGif);
+    }
+
+    private async Task OpenQuickTrimDialogAsync(string sourcePath, bool focusGifExport)
+    {
+        if (string.IsNullOrWhiteSpace(sourcePath) || !File.Exists(sourcePath))
+            return;
+
+        var win = new QuickVideoTrimWindow(sourcePath, _dependencyManager, _processRunner, focusGifExport);
+        if (win.ShowDialog() == true && !string.IsNullOrWhiteSpace(win.OutputFilePath) && File.Exists(win.OutputFilePath))
+        {
+            var outPath = win.OutputFilePath;
+            var isGif = win.ExportedAsGif || outPath.EndsWith(".gif", StringComparison.OrdinalIgnoreCase);
+            var size = new FileInfo(outPath).Length;
+
+            if (_settingsService.Current.Capture.RecordCapturesInHistory)
+            {
+                await RecordCaptureInHistoryAsync(
+                    outPath,
+                    isGif ? CaptureKind.ScreenGif : CaptureKind.ScreenRecording,
+                    isGif ? MediaKind.Gif : MediaKind.Video,
+                    0,
+                    0,
+                    durationSeconds: null,
+                    ocrText: null);
+            }
+
+            NotifyInfo(LocalizationService.Instance.Format("Capture_RecSavedNotice", Path.GetFileName(outPath)));
+            ShowFloatingPreviewForRecording(
+                new ScreenRecordingResult(true, outPath, size, DurationSeconds: 0, Width: 0, Height: 0),
+                isGif);
+        }
+    }
+
+    private async Task LoadRecordingThumbnailAsync(FloatingPreviewWindow preview, string filePath, bool isGif)
+    {
+        try
+        {
+            if (isGif)
+            {
+                var gifThumb = await Task.Run(() => CaptureBitmapHelper.FileToFrozenBitmapSource(filePath, decodePixelWidth: 340));
+                if (gifThumb is not null)
+                    await preview.Dispatcher.InvokeAsync(() => preview.SetPreviewBitmap(gifThumb));
+                return;
+            }
+
+            var dep = await _dependencyManager.GetStatusAsync().ConfigureAwait(false);
+            if (!dep.IsFfmpegReady || string.IsNullOrWhiteSpace(dep.FfmpegPath) || !File.Exists(dep.FfmpegPath))
+                return;
+
+            var tempPng = Path.Combine(Path.GetTempPath(), $"d2u_vthumb_{Guid.NewGuid():N}.png");
+            try
+            {
+                var args = ScreenRecordingArgumentBuilder.BuildThumbnailFrameArguments(filePath, tempPng);
+                var res = await _processRunner.RunBufferedAsync(dep.FfmpegPath, args, timeout: TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+                if (res.ExitCode == 0 && File.Exists(tempPng))
+                {
+                    var thumb = CaptureBitmapHelper.FileToFrozenBitmapSource(tempPng, decodePixelWidth: 340);
+                    if (thumb is not null)
+                        await preview.Dispatcher.InvokeAsync(() => preview.SetPreviewBitmap(thumb));
+                }
+            }
+            finally
+            {
+                try { if (File.Exists(tempPng)) File.Delete(tempPng); } catch { }
+            }
+        }
+        catch { }
+    }
+
+    private void OpenScreenshotInDefaultViewer(FloatingPreviewWindow preview, byte[] encodedBytes, string extension)
+    {
+        if (preview.HasDefinitiveSavedFile &&
+            !string.IsNullOrWhiteSpace(preview.ActiveFilePath) &&
+            File.Exists(preview.ActiveFilePath))
+        {
+            _shell.OpenFile(preview.ActiveFilePath);
+            return;
+        }
+
+        if (encodedBytes is null || encodedBytes.Length == 0)
+            return;
+
+        try
+        {
+            var dir = Path.Combine(Path.GetTempPath(), "down2u_preview_view");
+            Directory.CreateDirectory(dir);
+            // Lazily prune stale viewer files older than 24 hours
+            foreach (var old in Directory.EnumerateFiles(dir))
+            {
+                try
+                {
+                    if (File.GetLastWriteTimeUtc(old) < DateTime.UtcNow.AddHours(-24))
+                        File.Delete(old);
+                }
+                catch { }
+            }
+
+            var cleanExt = string.IsNullOrWhiteSpace(extension) ? "png" : extension.Trim().TrimStart('.');
+            var viewPath = Path.Combine(dir, $"capture_{DateTime.Now:yyyyMMdd_HHmmss}_{Guid.NewGuid():N}.{cleanExt}");
+            File.WriteAllBytes(viewPath, encodedBytes);
+            _shell.OpenFile(viewPath);
+        }
+        catch
+        {
+            NotifyError("Error_OpenFileFailed");
+        }
+    }
+
+    private async Task DeleteCapturedFileToRecycleBinAsync(string filePath)
+    {
+        try
+        {
+            if (File.Exists(filePath))
+                _recycleBin.MoveToRecycleBin(filePath);
+
+            var recent = await _historyRepo.QueryCapturesFilteredAsync(limit: 200);
+            var match = recent.FirstOrDefault(h =>
+                !string.IsNullOrWhiteSpace(h.FilePath) &&
+                string.Equals(h.FilePath, filePath, StringComparison.OrdinalIgnoreCase));
+            if (match is not null)
+                await _historyRepo.DeleteAsync(match.Id);
+
+            HistoryRecorded?.Invoke(this, EventArgs.Empty);
+            NotifyInfo(LocalizationService.Instance["Capture_DeletedToRecycleBinNotice"]);
+        }
+        catch
+        {
+            NotifyError("Error_PermissionDenied");
+        }
+    }
+
+    private void RegisterAndShowFloatingPreview(FloatingPreviewWindow preview)
+    {
+        while (_activeFloatingPreviews.Count >= MaxStackedFloatingPreviews)
+        {
+            var oldest = _activeFloatingPreviews[0];
+            _activeFloatingPreviews.RemoveAt(0);
+            try { oldest.Close(); } catch { }
+        }
+
+        _activeFloatingPreviews.Add(preview);
+        preview.Closed += (_, _) =>
+        {
+            _activeFloatingPreviews.Remove(preview);
+            ReflowFloatingPreviews();
+        };
+        preview.SizeChanged += (_, _) => ReflowFloatingPreviews();
+
         preview.Show();
+        ReflowFloatingPreviews();
+    }
+
+    private void ReflowFloatingPreviews()
+    {
+        double offset = 0;
+        // Stack newest at bottom-right and older previews upward cleanly
+        for (var i = _activeFloatingPreviews.Count - 1; i >= 0; i--)
+        {
+            var p = _activeFloatingPreviews[i];
+            p.SetStackBottomOffset(offset);
+            var h = p.ActualHeight > 0 ? p.ActualHeight : 255;
+            offset += h + 6;
+        }
     }
 
     public void PinImageFile(string filePath)
@@ -1532,10 +2034,22 @@ public sealed class CaptureCoordinatorService : IDisposable
         CaptureKind kind = CaptureKind.Screenshot,
         string? windowTitle = null)
     {
-        var pin = new PinnedCaptureWindow(bmp);
+        var pin = new PinnedCaptureWindow(bmp, initialSavedFilePath);
         var currentSavedPath = initialSavedFilePath;
         var isCopyInFlight = false;
         var isSaveInFlight = false;
+
+        pin.OcrRequested += async (_, _) =>
+        {
+            var ocrBuffer = await PrepareEditedBufferForOcrAsync(srcBuffer, exportReq);
+            if (ocrBuffer is not null)
+                await RunInstantOcrOnBufferAsync(ocrBuffer, IntPtr.Zero);
+        };
+
+        pin.EditRequested += async (_, _) =>
+        {
+            await HandleDirectCapturedBufferAsync(srcBuffer, kind, windowTitle, IntPtr.Zero, forceOpenEditor: true);
+        };
 
         pin.CopyRequested += async (_, _) =>
         {
@@ -1638,8 +2152,11 @@ public sealed class CaptureCoordinatorService : IDisposable
 
     private void CloseFloatingPreview()
     {
-        try { _activeFloatingPreview?.Close(); } catch { }
-        _activeFloatingPreview = null;
+        foreach (var p in _activeFloatingPreviews.ToList())
+        {
+            try { p.Close(); } catch { }
+        }
+        _activeFloatingPreviews.Clear();
     }
 
     private async Task<string> RecordCaptureInHistoryAsync(
@@ -1728,7 +2245,7 @@ public sealed class CaptureCoordinatorService : IDisposable
         }
     }
 
-    private static Window CreateCompactStatusPill(string initialText, Action? onCancel)
+    private static Window CreateCompactStatusPill(string initialText, Action? onCancel, string actionButtonLabel = "Esc")
     {
         var textBlock = new TextBlock
         {
@@ -1746,10 +2263,11 @@ public sealed class CaptureCoordinatorService : IDisposable
         {
             var cancelBtn = new Button
             {
-                Content = "Esc",
+                Content = actionButtonLabel,
                 Margin = new Thickness(12, 0, 0, 0),
-                Padding = new Thickness(8, 3, 8, 3),
+                Padding = new Thickness(9, 3, 9, 3),
                 FontSize = 11,
+                FontWeight = FontWeights.SemiBold,
                 Foreground = new SolidColorBrush(Color.FromRgb(252, 165, 165)),
                 Background = new SolidColorBrush(Color.FromArgb(40, 252, 165, 165)),
                 BorderThickness = new Thickness(0),

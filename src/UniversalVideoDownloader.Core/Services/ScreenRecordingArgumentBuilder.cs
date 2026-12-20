@@ -330,4 +330,59 @@ public static class ScreenRecordingArgumentBuilder
             outputGifPath
         ];
     }
+
+    /// <summary>
+    /// Builds FFmpeg arguments for fast post-recording start/end trimming.
+    /// Uses accurate re-encode when exact frame boundaries are requested or stream copy for instant lossless trim.
+    /// </summary>
+    public static List<string> BuildQuickTrimArguments(
+        string inputVideoPath,
+        string outputVideoPath,
+        double startSeconds,
+        double endSeconds,
+        bool losslessCopy = false)
+    {
+        var start = Math.Max(0.0, startSeconds);
+        var duration = Math.Max(0.1, endSeconds - start);
+        var args = new List<string>
+        {
+            "-hide_banner",
+            "-loglevel", "warning",
+            "-y",
+            "-protocol_whitelist", "file,pipe",
+            "-ss", start.ToString("0.###", CultureInfo.InvariantCulture),
+            "-i", inputVideoPath,
+            "-t", duration.ToString("0.###", CultureInfo.InvariantCulture)
+        };
+
+        if (losslessCopy)
+        {
+            args.AddRange(["-c", "copy", "-avoid_negative_ts", "make_zero", outputVideoPath]);
+        }
+        else if (outputVideoPath.EndsWith(".webm", StringComparison.OrdinalIgnoreCase))
+        {
+            args.AddRange(["-c:v", "libvpx-vp9", "-crf", "28", "-b:v", "0", "-c:a", "libopus", outputVideoPath]);
+        }
+        else
+        {
+            args.AddRange(["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", outputVideoPath]);
+        }
+
+        return args;
+    }
+
+    /// <summary>
+    /// Extracts a crisp PNG thumbnail frame from a recorded video/GIF for floating previews.
+    /// </summary>
+    public static List<string> BuildThumbnailFrameArguments(string inputVideoPath, string outputPngPath) =>
+    [
+        "-hide_banner",
+        "-loglevel", "error",
+        "-y",
+        "-protocol_whitelist", "file,pipe",
+        "-i", inputVideoPath,
+        "-frames:v", "1",
+        "-vf", "scale='min(480,iw)':-2:flags=lanczos",
+        outputPngPath
+    ];
 }
