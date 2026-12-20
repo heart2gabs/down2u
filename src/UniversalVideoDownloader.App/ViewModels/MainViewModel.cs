@@ -222,7 +222,6 @@ public sealed partial class MainViewModel : ObservableObject
             SelectedTabIndex = 3;
             Converter.OpenPresetShortcut(route.Category, route.Preset, route.ImageOp);
         };
-        Tools.CaptureActionRequested += (_, actionId) => _ = HandleToolsCaptureActionAsync(actionId);
         Tools.OpenMediaViewerRequested += (_, args) => MediaViewer.Open(args.Paths, args.StartIndex);
         Tools.TransientNoticeRequested += (_, n) => ShowTransientNotice(n.Message, n.IsError);
 
@@ -230,7 +229,7 @@ public sealed partial class MainViewModel : ObservableObject
         CaptureHub.SendToBeautifulRequested += (_, path) =>
         {
             SelectedTabIndex = 4;
-            Tools.OpenToolById("cap_beautiful", path);
+            Tools.OpenToolById("beautiful_screenshot", path);
         };
         CaptureHub.OpenCaptureSettingsRequested += (_, _) =>
         {
@@ -687,32 +686,6 @@ public sealed partial class MainViewModel : ObservableObject
 
         SelectedTabIndex = 3;
         await Converter.AddFilesAsync(list);
-    }
-
-    private async Task HandleToolsCaptureActionAsync(string actionId)
-    {
-        switch (actionId)
-        {
-            case "cap_region":
-                await _captureCoordinator.StartRegionCaptureAsync();
-                break;
-            case "cap_record":
-                await _captureCoordinator.StartScreenRecordingAsync();
-                break;
-            case "cap_color":
-                await _captureCoordinator.StartColorPickerAsync();
-                break;
-            case "cap_ocr":
-                await _captureCoordinator.StartInstantOcrAsync();
-                break;
-            case "cap_scroll":
-                await _captureCoordinator.StartScrollingCaptureAsync();
-                break;
-            case "cap_delay":
-                var delay = _settingsService.Current.Capture?.DefaultDelaySeconds ?? 3;
-                await _captureCoordinator.StartDelayedCaptureAsync(delay);
-                break;
-        }
     }
 
     public async Task OpenMediaInspectorAsync(string filePath)

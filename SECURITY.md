@@ -4,7 +4,7 @@
 
 Security fixes are applied to the latest release line on the `main` branch.
 
-*Last reviewed: 2026-12-20 (current release: `3.1.2`, aligned with `Directory.Build.props`).*
+*Last reviewed: 2026-12-20 (current release: `3.1.3`, aligned with `Directory.Build.props`).*
 
 | Version | Supported | Notes |
 | ------- | --------- | ----- |

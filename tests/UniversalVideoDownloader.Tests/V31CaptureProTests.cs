@@ -387,6 +387,49 @@ public sealed class V31CaptureProTests
         Assert.Contains("x:Name=\"PrimaryNavPanel\"", mainXaml, StringComparison.Ordinal);
         Assert.Contains("x:Name=\"NavDropIndicator\"", mainXaml, StringComparison.Ordinal);
         Assert.Contains("PrimaryNav_OnDrop", mainXaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("Style=\"{StaticResource GlyphIcon}\" FontSize=\"15\" Width=\"22\"", mainXaml, StringComparison.Ordinal);
+
+        var controlStyles = File.ReadAllText(Path.Combine(appDir, "Themes", "ControlStyles.xaml"));
+        Assert.Contains("Property=\"TextAlignment\" Value=\"Center\"", controlStyles, StringComparison.Ordinal);
+        Assert.Contains("HorizontalAlignment=\"{TemplateBinding HorizontalContentAlignment}\"", controlStyles, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void CaptureOverlay_HasQuickModeCaptureWindow_AndToolsTabOmitsCaptureCategory()
+    {
+        var repoRoot = FindRepositoryRoot();
+        var appDir = Path.Combine(repoRoot, "src", "UniversalVideoDownloader.App");
+
+        var overlayXaml = File.ReadAllText(Path.Combine(appDir, "Views", "Capture", "CaptureOverlayWindow.xaml"));
+        Assert.Contains("x:Name=\"QuickModeFullscreenBtn\"", overlayXaml, StringComparison.Ordinal);
+        Assert.Contains("x:Name=\"QuickModeWindowBtn\"", overlayXaml, StringComparison.Ordinal);
+        Assert.Contains("Click=\"QuickModeWindow_OnClick\"", overlayXaml, StringComparison.Ordinal);
+        Assert.Contains("Capture_QuickModeWindow", overlayXaml, StringComparison.Ordinal);
+
+        var overlayCs = File.ReadAllText(Path.Combine(appDir, "Views", "Capture", "CaptureOverlayWindow.xaml.cs"));
+        Assert.Contains("CaptureOverlayOutcome.CaptureWindow", overlayCs, StringComparison.Ordinal);
+        Assert.Contains("Capture_OverlayHintWindow", overlayCs, StringComparison.Ordinal);
+
+        var coordinatorCs = File.ReadAllText(Path.Combine(appDir, "Services", "CaptureCoordinatorService.cs"));
+        Assert.Contains("CaptureOverlayOutcome.CaptureWindow", coordinatorCs, StringComparison.Ordinal);
+
+        // Tools tab no longer duplicates the Capture category or capture action launchers
+        var toolsXaml = File.ReadAllText(Path.Combine(appDir, "Views", "ToolsView.xaml"));
+        Assert.DoesNotContain("Tools_CategoryCapture", toolsXaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("IsFilterCapture", toolsXaml, StringComparison.Ordinal);
+
+        var toolsVm = File.ReadAllText(Path.Combine(appDir, "ViewModels", "ToolsViewModel.cs"));
+        Assert.DoesNotContain("cap_region", toolsVm, StringComparison.Ordinal);
+        Assert.DoesNotContain("cap_record", toolsVm, StringComparison.Ordinal);
+        Assert.DoesNotContain("cap_color", toolsVm, StringComparison.Ordinal);
+        Assert.DoesNotContain("cap_ocr", toolsVm, StringComparison.Ordinal);
+        Assert.DoesNotContain("cap_scroll", toolsVm, StringComparison.Ordinal);
+        Assert.DoesNotContain("cap_delay", toolsVm, StringComparison.Ordinal);
+        Assert.Contains("Id = \"beautiful_screenshot\"", toolsVm, StringComparison.Ordinal);
+
+        var mainVm = File.ReadAllText(Path.Combine(appDir, "ViewModels", "MainViewModel.cs"));
+        Assert.Contains("Tools.OpenToolById(\"beautiful_screenshot\", path)", mainVm, StringComparison.Ordinal);
+        Assert.DoesNotContain("HandleToolsCaptureActionAsync", mainVm, StringComparison.Ordinal);
     }
 
     [Fact]

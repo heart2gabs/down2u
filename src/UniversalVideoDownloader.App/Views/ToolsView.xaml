@@ -71,10 +71,6 @@
                                          IsChecked="{Binding IsFilterAi, Mode=OneWay}"
                                          Command="{Binding SelectCategoryFilterCommand}" CommandParameter="ai"
                                          Content="{DynamicResource Tools_FilterAi}" />
-                            <RadioButton Style="{StaticResource SegmentedTabStyle}" GroupName="ToolsCat" Padding="11,5" Margin="3,0,0,0"
-                                         IsChecked="{Binding IsFilterCapture, Mode=OneWay}"
-                                         Command="{Binding SelectCategoryFilterCommand}" CommandParameter="capture"
-                                         Content="{DynamicResource Tools_CategoryCapture}" />
                         </StackPanel>
                     </Border>
                 </WrapPanel>

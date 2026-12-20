@@ -936,7 +936,6 @@
     <!-- ==================== v2.5 CAPTURA DE PANTALLA Y GRABACIÓN NATIVA ==================== -->
     <sys:String x:Key="Action_Confirm">Confirmar</sys:String>
     <sys:String x:Key="Settings_TabCapture">Captura</sys:String>
-    <sys:String x:Key="Tools_CategoryCapture">Captura</sys:String>
 
     <!-- Bandeja — Captura -->
     <sys:String x:Key="Tray_CaptureRegion">Capturar región</sys:String>
@@ -948,24 +947,14 @@
     <sys:String x:Key="Tray_ColorPicker">Selector de color</sys:String>
     <sys:String x:Key="Tray_CaptureOcr">OCR instantáneo de pantalla</sys:String>
 
-    <!-- Catálogo Herramientas — Captura -->
-    <sys:String x:Key="Tools_CapRegionTitle">Capturar Pantalla / Región</sys:String>
-    <sys:String x:Key="Tools_CapRegionDesc">Selecciona una región o ventana con lupa de precisión, anota, oculta datos sensibles y copia o guarda al instante.</sys:String>
-    <sys:String x:Key="Tools_CapRecordTitle">Grabar Pantalla (Video y GIF)</sys:String>
-    <sys:String x:Key="Tools_CapRecordDesc">Graba región, ventana o monitor en MP4, WebM o GIF con audio del sistema (WASAPI), micrófono, pausa y respaldo GPU/CPU.</sys:String>
+    <!-- Catálogo Herramientas — Marco de Imagen -->
     <sys:String x:Key="Tools_CapBeautifulTitle">Beautiful Screenshot</sys:String>
     <sys:String x:Key="Tools_CapBeautifulDesc">Embellece capturas con fondos degradados, márgenes, esquinas redondeadas, sombras suaves y presets para GitHub, Docs y redes.</sys:String>
-    <sys:String x:Key="Tools_CapColorTitle">Selector de Color</sys:String>
-    <sys:String x:Key="Tools_CapColorDesc">Lupa píxel a píxel para leer cualquier color de la pantalla y copiar rápidamente en HEX, RGB o HSL con historial de sesión.</sys:String>
-    <sys:String x:Key="Tools_CapOcrTitle">OCR Instantáneo de Pantalla</sys:String>
-    <sys:String x:Key="Tools_CapOcrDesc">Selecciona cualquier área de la pantalla y copia el texto reconocido 100% offline con el motor Tesseract 5.5 de la v2.4.</sys:String>
-    <sys:String x:Key="Tools_CapScrollTitle">Captura Larga (Desplazamiento)</sys:String>
-    <sys:String x:Key="Tools_CapScrollDesc">Captura páginas o ventanas largas al desplazar con unión automática (stitching) y revisión/recorte antes de guardar.</sys:String>
-    <sys:String x:Key="Tools_CapDelayTitle">Captura con Retraso</sys:String>
-    <sys:String x:Key="Tools_CapDelayDesc">Inicia una cuenta regresiva configurable (3s, 5s o 10s) para capturar menús desplegados o elementos temporales.</sys:String>
 
     <!-- Overlay, Editor y Herramientas -->
+    <sys:String x:Key="Capture_QuickModeWindow">Capturar ventana</sys:String>
     <sys:String x:Key="Capture_OverlayHintRegion">Arrastra para seleccionar un área o haz clic en una ventana · Esc para cancelar</sys:String>
+    <sys:String x:Key="Capture_OverlayHintWindow">Haz clic en una ventana para capturar · Esc para cancelar</sys:String>
     <sys:String x:Key="Capture_OverlayHintOcr">Selecciona la región con texto para extraer con OCR · Esc para cancelar</sys:String>
     <sys:String x:Key="Capture_OverlayHintScroll">Selecciona el área desplazable para iniciar la captura larga · Esc para cancelar</sys:String>
     <sys:String x:Key="Capture_OverlayHintRecord">Selecciona el área de grabación y configura formato, FPS y audio · Esc para cancelar</sys:String>

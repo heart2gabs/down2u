@@ -67,8 +67,8 @@
                     </DockPanel>
 
                     <UniformGrid x:Name="QuickActionsGrid" Columns="4" Margin="-5,0,-5,0">
-                        <!-- 1. Capture Region (Primary Hero) -->
-                        <Button Style="{StaticResource PrimaryButton}" Padding="12,10" Height="62" Margin="5"
+                        <!-- 1. Capture Region (Primary Hero; +1px horizontal padding matches SecondaryButton's 1px border for exact icon column alignment) -->
+                        <Button Style="{StaticResource PrimaryButton}" Padding="13,10" Height="62" Margin="5"
                                 HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
                                 Command="{Binding CaptureRegionCommand}">
                             <Grid>

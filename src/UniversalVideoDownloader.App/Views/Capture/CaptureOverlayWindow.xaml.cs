@@ -37,7 +37,8 @@ public enum CaptureOverlayOutcome
     ConfirmSimpleRegion,
     AutoPostAction,
     SwitchToDelayed3,
-    SwitchToDelayed5
+    SwitchToDelayed5,
+    CaptureWindow
 }
 
 public sealed class CaptureOverlayResult
@@ -49,6 +50,8 @@ public sealed class CaptureOverlayResult
     public BeautifulScreenshotPreset? SelectedBeautifulPreset { get; init; }
     public bool HasSensitiveRedactions { get; init; }
     public string? DestinationFilePath { get; init; }
+    public long SelectedWindowHandle { get; init; }
+    public string? SelectedWindowTitle { get; init; }
 
     // Remembered Editor Style Preferences
     public AnnotationToolType LastTool { get; init; } = AnnotationToolType.Select;
@@ -138,6 +141,7 @@ public partial class CaptureOverlayWindow : Window
     private Rect _selectionBeforeDrag;
     private WindowCaptureTarget? _hoveredWindow;
     private WindowCaptureTarget? _snappedWindow;
+    private bool _isWindowPickMode;
 
     // EditExistingBuffer Zoom + Pan state
     private double _editZoom = 1.0;
@@ -514,6 +518,9 @@ public partial class CaptureOverlayWindow : Window
     private void QuickModeFullscreen_OnClick(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
+        if (_isWindowPickMode)
+            SetWindowPickMode(false);
+
         var monBounds = GetActiveMonitorDipBoundsForSelection().Bounds;
         if (_monitors.Count > 0 && NativeCaptureInterop.GetCursorPos(out var pt))
         {
@@ -531,6 +538,45 @@ public partial class CaptureOverlayWindow : Window
             CompleteWithOutcome(CaptureOverlayOutcome.AutoPostAction);
         else
             ShowActiveToolbarForSelection();
+    }
+
+    private void QuickModeWindow_OnClick(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (_mode != CaptureOverlayMode.ScreenshotRegion || _hasSelection)
+            return;
+
+        SetWindowPickMode(!_isWindowPickMode);
+    }
+
+    private void SetWindowPickMode(bool enabled)
+    {
+        _isWindowPickMode = enabled;
+        _hoveredWindow = null;
+        HoverWindowRect.Visibility = Visibility.Collapsed;
+        DimensionsBadge.Visibility = Visibility.Collapsed;
+
+        QuickModeWindowBtn.Background = enabled
+            ? new SolidColorBrush(Color.FromArgb(85, 167, 204, 247))
+            : Brushes.Transparent;
+        QuickModeWindowBtn.Foreground = enabled
+            ? Brushes.White
+            : new SolidColorBrush(Color.FromRgb(167, 204, 247));
+
+        if (enabled)
+        {
+            InstructionText.Text = LocalizationService.Instance["Capture_OverlayHintWindow"];
+            MagnifierCard.Visibility = Visibility.Collapsed;
+            Cursor = Cursors.Arrow;
+        }
+        else
+        {
+            ConfigureModeInstructions();
+            Cursor = Cursors.Cross;
+        }
+
+        UpdateDimMask();
+        PositionInstructionBanner();
     }
 
     private void QuickModeDelay3_OnClick(object sender, RoutedEventArgs e)
@@ -588,9 +634,26 @@ public partial class CaptureOverlayWindow : Window
 
         var pos = e.GetPosition(OverlayCanvas);
 
-        // Phase 1: No selection yet -> start dragging new region (or single click to snap hovered window)
+        // Phase 1: No selection yet -> dedicated Window Pick Mode OR freeform drag / single-click snap
         if (!_hasSelection)
         {
+            if (_isWindowPickMode && _mode == CaptureOverlayMode.ScreenshotRegion)
+            {
+                UpdateWindowHover(pos);
+                if (_hoveredWindow is not null && !_hoveredWindow.PhysicalBounds.IsEmpty)
+                {
+                    _selectionDip = PhysicalRegionToDipRect(_hoveredWindow.PhysicalBounds);
+                    _hasSelection = _selectionDip.Width >= 8 && _selectionDip.Height >= 8;
+                    _snappedWindow = _hoveredWindow;
+                    InstructionBanner.Visibility = Visibility.Collapsed;
+                    HoverWindowRect.Visibility = Visibility.Collapsed;
+                    DimensionsBadge.Visibility = Visibility.Collapsed;
+                    CompleteWithOutcome(CaptureOverlayOutcome.CaptureWindow);
+                }
+                e.Handled = true;
+                return;
+            }
+
             _isDraggingSelection = true;
             _dragAnchorDip = pos;
             _selectionDip = new Rect(pos, new Size(0, 0));
@@ -945,11 +1008,29 @@ public partial class CaptureOverlayWindow : Window
             {
                 Cursor = Cursors.Arrow;
                 MagnifierCard.Visibility = Visibility.Collapsed;
+                if (_isWindowPickMode && _hoveredWindow is not null)
+                {
+                    _hoveredWindow = null;
+                    HoverWindowRect.Visibility = Visibility.Collapsed;
+                    DimensionsBadge.Visibility = Visibility.Collapsed;
+                    UpdateDimMask();
+                }
                 return;
             }
-            Cursor = Cursors.Cross;
-            UpdateMagnifier(pos);
-            UpdateWindowHover(pos);
+
+            if (_isWindowPickMode)
+            {
+                MagnifierCard.Visibility = Visibility.Collapsed;
+                UpdateWindowHover(pos);
+                Cursor = _hoveredWindow is not null ? Cursors.Hand : Cursors.Arrow;
+            }
+            else
+            {
+                Cursor = Cursors.Cross;
+                UpdateMagnifier(pos);
+                UpdateWindowHover(pos);
+            }
+
             if (InstructionBanner.Visibility == Visibility.Visible)
                 PositionInstructionBanner(pos);
         }
@@ -1281,10 +1362,51 @@ public partial class CaptureOverlayWindow : Window
             Canvas.SetTop(HoverWindowRect, r.Y);
             HoverWindowRect.Width = r.Width;
             HoverWindowRect.Height = r.Height;
+
+            if (_isWindowPickMode)
+            {
+                HoverWindowRect.BorderBrush = new SolidColorBrush(Color.FromRgb(167, 204, 247));
+                HoverWindowRect.BorderThickness = new Thickness(2.5);
+                HoverWindowRect.Background = Brushes.Transparent;
+
+                var title = _hoveredWindow.Title?.Trim() ?? string.Empty;
+                if (title.Length > 42)
+                    title = title[..41] + "…";
+                var dim = $"{_hoveredWindow.PhysicalBounds.Width} × {_hoveredWindow.PhysicalBounds.Height} px";
+                DimensionsText.Text = string.IsNullOrWhiteSpace(title) ? dim : $"{title} · {dim}";
+                DimensionsBadge.Visibility = Visibility.Visible;
+                DimensionsBadge.Measure(new Size(420, 48));
+                var badgeW = DimensionsBadge.DesiredSize.Width > 0 ? DimensionsBadge.DesiredSize.Width : 160;
+                var badgeH = DimensionsBadge.DesiredSize.Height > 0 ? DimensionsBadge.DesiredSize.Height : 26;
+                var (monRect, _) = GetActiveMonitorDipBoundsForDipPoint(dipPos);
+                var (badgeLeft, badgeTop) = CaptureCoordinateHelper.ComputeDimensionsBadgePlacement(
+                    r.X,
+                    r.Y,
+                    badgeW,
+                    badgeH,
+                    monRect.Left,
+                    monRect.Top,
+                    monRect.Width,
+                    monRect.Height);
+                Canvas.SetLeft(DimensionsBadge, SnapDipToDevicePixelX(badgeLeft));
+                Canvas.SetTop(DimensionsBadge, SnapDipToDevicePixelY(badgeTop));
+                UpdateDimMask();
+            }
+            else
+            {
+                HoverWindowRect.BorderBrush = new SolidColorBrush(Color.FromArgb(0xCC, 0xA7, 0xCC, 0xF7));
+                HoverWindowRect.BorderThickness = new Thickness(2);
+                HoverWindowRect.Background = new SolidColorBrush(Color.FromArgb(0x1A, 0xA7, 0xCC, 0xF7));
+            }
         }
         else
         {
             HoverWindowRect.Visibility = Visibility.Collapsed;
+            if (_isWindowPickMode)
+            {
+                DimensionsBadge.Visibility = Visibility.Collapsed;
+                UpdateDimMask();
+            }
         }
     }
 
@@ -1497,6 +1619,16 @@ public partial class CaptureOverlayWindow : Window
         var full = new RectangleGeometry(new Rect(0, 0, Math.Max(1, ActualWidth), Math.Max(1, ActualHeight)));
         if (!_hasSelection || _selectionDip.Width < 2 || _selectionDip.Height < 2)
         {
+            if (_isWindowPickMode && _hoveredWindow is not null && !_hoveredWindow.PhysicalBounds.IsEmpty)
+            {
+                var hoverRect = PhysicalRegionToDipRect(_hoveredWindow.PhysicalBounds);
+                if (hoverRect.Width >= 2 && hoverRect.Height >= 2)
+                {
+                    DimMaskPath.Data = new CombinedGeometry(GeometryCombineMode.Exclude, full, new RectangleGeometry(hoverRect));
+                    return;
+                }
+            }
+
             DimMaskPath.Data = full;
             return;
         }
@@ -2590,6 +2722,8 @@ public partial class CaptureOverlayWindow : Window
             SelectedBeautifulPreset = chosenPreset,
             HasSensitiveRedactions = _document.HasSensitiveRedactions,
             DestinationFilePath = destinationFilePath,
+            SelectedWindowHandle = _snappedWindow?.Handle ?? 0L,
+            SelectedWindowTitle = _snappedWindow?.Title,
             LastTool = _activeTool,
             LastColorHex = _activeColorHex,
             LastThickness = _activeThickness,

@@ -344,18 +344,20 @@
                 <Border Padding="14,8" CornerRadius="10"
                         Background="#FF14161D" BorderBrush="#36CBD8F5" BorderThickness="1"
                         RenderOptions.ClearTypeHint="Enabled">
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <TextBlock x:Name="InstructionText" FontSize="12" FontWeight="Medium" Foreground="#F3F4F8" VerticalAlignment="Center" />
                         <StackPanel x:Name="QuickModeSwitcherPanel" Orientation="Horizontal" Visibility="Collapsed" Margin="12,0,0,0">
                             <Border Width="1" Height="16" Background="#30CBD8F5" Margin="0,0,8,0" />
-                            <Button Style="{StaticResource GhostButton}" Padding="8,3" MinHeight="24" Margin="0,0,4,0" FontSize="11" Foreground="#A7CCF7"
+                            <Button x:Name="QuickModeFullscreenBtn" Style="{StaticResource GhostButton}" Padding="8,3" MinHeight="24" Margin="0,0,4,0" FontSize="11" Foreground="#A7CCF7"
                                     Click="QuickModeFullscreen_OnClick" Content="{DynamicResource Tray_CaptureFullscreen}" />
+                            <Button x:Name="QuickModeWindowBtn" Style="{StaticResource GhostButton}" Padding="8,3" MinHeight="24" Margin="0,0,4,0" FontSize="11" Foreground="#A7CCF7"
+                                    Click="QuickModeWindow_OnClick" Content="{DynamicResource Capture_QuickModeWindow}" />
                             <Button Style="{StaticResource GhostButton}" Padding="8,3" MinHeight="24" Margin="0,0,4,0" FontSize="11" Foreground="#E2E8F0"
                                     Click="QuickModeDelay3_OnClick" Content="3s" />
                             <Button Style="{StaticResource GhostButton}" Padding="8,3" MinHeight="24" Margin="0,0,0,0" FontSize="11" Foreground="#E2E8F0"
                                     Click="QuickModeDelay5_OnClick" Content="5s" />
                         </StackPanel>
-                    </StackPanel>
+                    </WrapPanel>
                 </Border>
             </Grid>
         </Canvas>

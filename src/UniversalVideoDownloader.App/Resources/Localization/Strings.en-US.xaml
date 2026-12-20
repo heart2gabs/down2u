@@ -936,7 +936,6 @@
     <!-- ==================== v2.5 NATIVE SCREEN CAPTURE & RECORDING ==================== -->
     <sys:String x:Key="Action_Confirm">Confirm</sys:String>
     <sys:String x:Key="Settings_TabCapture">Capture</sys:String>
-    <sys:String x:Key="Tools_CategoryCapture">Capture</sys:String>
 
     <!-- Tray — Capture -->
     <sys:String x:Key="Tray_CaptureRegion">Capture region</sys:String>
@@ -948,24 +947,14 @@
     <sys:String x:Key="Tray_ColorPicker">Color picker</sys:String>
     <sys:String x:Key="Tray_CaptureOcr">Instant screen OCR</sys:String>
 
-    <!-- Tools Catalog — Capture -->
-    <sys:String x:Key="Tools_CapRegionTitle">Capture Screen / Region</sys:String>
-    <sys:String x:Key="Tools_CapRegionDesc">Select a region or window with a precision magnifier, annotate, redact sensitive data, and copy or save instantly.</sys:String>
-    <sys:String x:Key="Tools_CapRecordTitle">Screen Recorder (Video &amp; GIF)</sys:String>
-    <sys:String x:Key="Tools_CapRecordDesc">Record a region, window, or display in MP4, WebM, or GIF with WASAPI system audio, microphone, pause, and GPU/CPU fallback.</sys:String>
+    <!-- Tools Catalog — Image Framing -->
     <sys:String x:Key="Tools_CapBeautifulTitle">Beautiful Screenshot</sys:String>
     <sys:String x:Key="Tools_CapBeautifulDesc">Frame screenshots with gradient backdrops, padding, rounded corners, soft shadows, and presets for GitHub, Docs, and social media.</sys:String>
-    <sys:String x:Key="Tools_CapColorTitle">Color Picker</sys:String>
-    <sys:String x:Key="Tools_CapColorDesc">Pixel-level magnifier loupe to inspect any screen color and quickly copy HEX, RGB, or HSL with session color history.</sys:String>
-    <sys:String x:Key="Tools_CapOcrTitle">Instant Screen OCR</sys:String>
-    <sys:String x:Key="Tools_CapOcrDesc">Select any on-screen area and immediately copy recognized text 100% offline using the v2.4 Tesseract 5.5 engine.</sys:String>
-    <sys:String x:Key="Tools_CapScrollTitle">Scrolling Capture</sys:String>
-    <sys:String x:Key="Tools_CapScrollDesc">Capture tall pages or windows while scrolling with automatic overlap stitching and explicit review/crop before saving.</sys:String>
-    <sys:String x:Key="Tools_CapDelayTitle">Delayed Capture</sys:String>
-    <sys:String x:Key="Tools_CapDelayDesc">Start a configurable countdown (3s, 5s, or 10s) to capture open menus, hover tooltips, or transient UI states.</sys:String>
 
     <!-- Overlay, Editor & Tools -->
+    <sys:String x:Key="Capture_QuickModeWindow">Capture window</sys:String>
     <sys:String x:Key="Capture_OverlayHintRegion">Drag to select an area or click a window · Esc to cancel</sys:String>
+    <sys:String x:Key="Capture_OverlayHintWindow">Click a window to capture · Esc to cancel</sys:String>
     <sys:String x:Key="Capture_OverlayHintOcr">Select the region containing text to extract via OCR · Esc to cancel</sys:String>
     <sys:String x:Key="Capture_OverlayHintScroll">Select the scrollable area to start scrolling capture · Esc to cancel</sys:String>
     <sys:String x:Key="Capture_OverlayHintRecord">Select the recording area and choose format, FPS, and audio · Esc to cancel</sys:String>

@@ -4,6 +4,21 @@ All notable changes to **down2u** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.1.3] - 2026-12-20
+
+### Added & Improved — Overlay Capture Window Mode, Streamlined Tools Tab & Pixel-Aligned UI
+- **Capture Window Mode in Capture Overlay (`CaptureOverlayWindow`, `CaptureCoordinatorService`)**:
+  - Added a dedicated **Capture window** (`Capturar janela` / `Capturar ventana`) button directly beside **Capture fullscreen** in the overlay quick-mode switcher banner (`QuickModeSwitcherPanel`).
+  - Toggling Window Pick Mode illuminates hovered windows with a live spotlight cutout, crisp accent border, and floating title + dimensions pill, and clicking captures the chosen window cleanly via `CaptureWindowAsync` (with DRM checks and frozen-desktop crop fallback).
+- **Removed Duplicate Capture Category from Tools (`ToolsView`, `ToolsViewModel`, `MainViewModel`)**:
+  - Removed the redundant **Capture** filter tab and 6 capture launcher cards from **Tools** now that Capture has its own dedicated sidebar hub (`CaptureHubView`).
+  - Re-categorized **Beautiful Screenshot** under **Image** in Tools and fixed Capture Hub gallery cards routing (`beautiful_screenshot`) so clicking the Beautiful Screenshot action opens the studio with the selected image preloaded.
+- **UI Alignment Polish (`ControlStyles.xaml`, `MainWindow.xaml`, `CaptureHubView.xaml`)**:
+  - Fixed `PrimaryButton`, `SecondaryButton`, `GhostButton`, and `DangerGhostButton` control templates to bind `ContentPresenter` to `HorizontalContentAlignment` / `VerticalContentAlignment`, aligning all 8 Capture Hub Quick Action cards cleanly on a single icon column across both 2-column and 4-column layouts.
+  - Added `TextAlignment="Center"` to `GlyphIcon`, standardized all 7 sidebar nav icons into uniform `22×22` centered containers, centered the compact sidebar logo, hid the `REC` pill in compact mode, matched focus ring corner radius, and inset the compact active indicator pill.
+- **3-Language Localization Parity & Regression Tests**:
+  - Added `Capture_QuickModeWindow` and `Capture_OverlayHintWindow`, pruned obsolete Tools capture strings across `pt-BR`, `en-US`, and `es-ES`, and expanded `V31CaptureProTests`.
+
 ## [3.1.2] - 2026-12-20
 
 ### Fixed — CI FFmpeg Resolution, Capture Editor Close Button & Razor-Sharp Floating HUDs

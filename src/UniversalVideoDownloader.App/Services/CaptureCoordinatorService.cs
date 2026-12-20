@@ -307,6 +307,38 @@ public sealed class CaptureCoordinatorService : IDisposable
                 return;
             }
 
+            if (res.Outcome == CaptureOverlayOutcome.CaptureWindow && res.SelectedWindowHandle != 0)
+            {
+                var winCapture = await _captureService.CaptureWindowAsync(res.SelectedWindowHandle);
+                if (winCapture.IsProtectedContent)
+                {
+                    RestoreFocus(previousHwnd);
+                    NotifyError(winCapture.ErrorResourceKey ?? "Capture_ErrorProtectedContent");
+                    return;
+                }
+
+                CaptureImageBuffer? targetBuffer = winCapture.Success ? winCapture.Image : null;
+                if (targetBuffer is null && !res.SelectedPhysicalRegion.IsEmpty)
+                {
+                    var winRel = CaptureCoordinateHelper.ToBufferRelativeRegion(res.SelectedPhysicalRegion, desktop.Image.ScreenRegion);
+                    targetBuffer = WindowsGraphicsCaptureService.CropBuffer(desktop.Image, winRel, res.SelectedPhysicalRegion);
+                }
+
+                if (targetBuffer is null)
+                {
+                    RestoreFocus(previousHwnd);
+                    NotifyError(winCapture.ErrorResourceKey ?? "Capture_ErrorWindowUnavailable");
+                    return;
+                }
+
+                await HandleDirectCapturedBufferAsync(
+                    targetBuffer,
+                    CaptureKind.Screenshot,
+                    res.SelectedWindowTitle,
+                    previousHwnd);
+                return;
+            }
+
             if (!confirmed || res.Outcome == CaptureOverlayOutcome.Cancelled || res.SelectedPhysicalRegion.IsEmpty)
             {
                 RestoreFocus(previousHwnd);
@@ -330,7 +362,7 @@ public sealed class CaptureCoordinatorService : IDisposable
                 cropped,
                 CaptureKind.Screenshot,
                 res,
-                windowTitle: null,
+                windowTitle: res.SelectedWindowTitle,
                 previousHwnd);
         }
         finally

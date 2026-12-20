@@ -949,7 +949,6 @@
     <!-- ==================== v2.5 CAPTURA DE TELA & GRAVAÇÃO NATIVA ==================== -->
     <sys:String x:Key="Action_Confirm">Confirmar</sys:String>
     <sys:String x:Key="Settings_TabCapture">Captura</sys:String>
-    <sys:String x:Key="Tools_CategoryCapture">Captura</sys:String>
 
     <!-- Bandeja — Captura -->
     <sys:String x:Key="Tray_CaptureRegion">Capturar região</sys:String>
@@ -961,24 +960,14 @@
     <sys:String x:Key="Tray_ColorPicker">Seletor de cores</sys:String>
     <sys:String x:Key="Tray_CaptureOcr">OCR instantâneo de tela</sys:String>
 
-    <!-- Catálogo Ferramentas — Captura -->
-    <sys:String x:Key="Tools_CapRegionTitle">Capturar Tela / Região</sys:String>
-    <sys:String x:Key="Tools_CapRegionDesc">Selecione uma região ou janela com lupa de precisão, anote, oculte dados sensíveis e copie ou salve instantaneamente.</sys:String>
-    <sys:String x:Key="Tools_CapRecordTitle">Gravar Tela (Vídeo &amp; GIF)</sys:String>
-    <sys:String x:Key="Tools_CapRecordDesc">Grave região, janela ou monitor em MP4, WebM ou GIF com áudio do sistema (WASAPI), microfone, pausa e fallback GPU/CPU.</sys:String>
+    <!-- Catálogo Ferramentas — Moldura de Imagem -->
     <sys:String x:Key="Tools_CapBeautifulTitle">Beautiful Screenshot</sys:String>
     <sys:String x:Key="Tools_CapBeautifulDesc">Transforme capturas com fundos em degradê, margens, cantos arredondados, sombras suaves e presets para GitHub, Docs e redes sociais.</sys:String>
-    <sys:String x:Key="Tools_CapColorTitle">Seletor de Cores</sys:String>
-    <sys:String x:Key="Tools_CapColorDesc">Lupa pixel a pixel para ler qualquer cor da tela e copiar rapidamente em HEX, RGB ou HSL com histórico da sessão.</sys:String>
-    <sys:String x:Key="Tools_CapOcrTitle">OCR Instantâneo de Tela</sys:String>
-    <sys:String x:Key="Tools_CapOcrDesc">Selecione qualquer trecho da tela e copie o texto reconhecido 100% offline usando o motor Tesseract 5.5 da v2.4.</sys:String>
-    <sys:String x:Key="Tools_CapScrollTitle">Captura Longa (Rolagem)</sys:String>
-    <sys:String x:Key="Tools_CapScrollDesc">Capture páginas ou janelas longas durante a rolagem com união automática (stitching) e revisão/recorte antes de salvar.</sys:String>
-    <sys:String x:Key="Tools_CapDelayTitle">Captura com Atraso</sys:String>
-    <sys:String x:Key="Tools_CapDelayDesc">Inicie uma contagem regressiva configurável (3s, 5s ou 10s) para capturar menus abertos, tooltips ou estados temporários.</sys:String>
 
     <!-- Overlay, Editor & Ferramentas -->
+    <sys:String x:Key="Capture_QuickModeWindow">Capturar janela</sys:String>
     <sys:String x:Key="Capture_OverlayHintRegion">Arraste para selecionar uma área ou clique em uma janela · Esc para cancelar</sys:String>
+    <sys:String x:Key="Capture_OverlayHintWindow">Clique em uma janela para capturar · Esc para cancelar</sys:String>
     <sys:String x:Key="Capture_OverlayHintOcr">Selecione a região com texto para extrair via OCR · Esc para cancelar</sys:String>
     <sys:String x:Key="Capture_OverlayHintScroll">Selecione a área rolável para iniciar a captura longa · Esc para cancelar</sys:String>
     <sys:String x:Key="Capture_OverlayHintRecord">Selecione a área de gravação e configure formato, FPS e áudio · Esc para cancelar</sys:String>

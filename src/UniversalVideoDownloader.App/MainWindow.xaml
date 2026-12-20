@@ -55,7 +55,19 @@
                 </Grid.RowDefinitions>
 
                 <!-- Blended Brand Header inside top of Sidebar (centers cleanly in compact mode) -->
-                <Grid Grid.Row="0" Margin="14,18,14,24" VerticalAlignment="Center">
+                <Grid Grid.Row="0" VerticalAlignment="Center">
+                    <Grid.Style>
+                        <Style TargetType="Grid">
+                            <Setter Property="Margin" Value="14,18,14,24" />
+                            <Setter Property="HorizontalAlignment" Value="Stretch" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsCompactSidebar}" Value="True">
+                                    <Setter Property="Margin" Value="0,18,0,24" />
+                                    <Setter Property="HorizontalAlignment" Value="Center" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Grid.Style>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
@@ -89,7 +101,9 @@
                                      ToolTip="{DynamicResource Nav_Home}"
                                      AutomationProperties.Name="{DynamicResource Nav_Home}">
                             <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="&#xE80F;" Style="{StaticResource GlyphIcon}" FontSize="15" Width="22" />
+                                <Grid Width="22" Height="22">
+                                    <TextBlock Text="&#xE80F;" Style="{StaticResource GlyphIcon}" FontSize="15" />
+                                </Grid>
                                 <TextBlock Text="{DynamicResource Nav_Home}" Margin="12,0,0,0" VerticalAlignment="Center"
                                            Visibility="{Binding IsCompactSidebar, Converter={StaticResource InverseBoolToVis}}" />
                             </StackPanel>
@@ -155,7 +169,9 @@
                                      ToolTip="{DynamicResource Nav_History}"
                                      AutomationProperties.Name="{DynamicResource Nav_History}">
                             <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="&#xE81C;" Style="{StaticResource GlyphIcon}" FontSize="15" Width="22" />
+                                <Grid Width="22" Height="22">
+                                    <TextBlock Text="&#xE81C;" Style="{StaticResource GlyphIcon}" FontSize="15" />
+                                </Grid>
                                 <TextBlock Text="{DynamicResource Nav_History}" Margin="12,0,0,0" VerticalAlignment="Center"
                                            Visibility="{Binding IsCompactSidebar, Converter={StaticResource InverseBoolToVis}}" />
                             </StackPanel>
@@ -226,7 +242,9 @@
                                      ToolTip="{DynamicResource Nav_Tools}"
                                      AutomationProperties.Name="{DynamicResource Nav_Tools}">
                             <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="&#xE90F;" Style="{StaticResource GlyphIcon}" FontSize="15" Width="22" />
+                                <Grid Width="22" Height="22">
+                                    <TextBlock Text="&#xE90F;" Style="{StaticResource GlyphIcon}" FontSize="15" />
+                                </Grid>
                                 <TextBlock Text="{DynamicResource Nav_Tools}" Margin="12,0,0,0" VerticalAlignment="Center"
                                            Visibility="{Binding IsCompactSidebar, Converter={StaticResource InverseBoolToVis}}" />
                             </StackPanel>
@@ -254,8 +272,20 @@
                                 <TextBlock Grid.Column="1" Text="{DynamicResource Nav_Capture}" Margin="12,0,0,0" VerticalAlignment="Center"
                                            Visibility="{Binding IsCompactSidebar, Converter={StaticResource InverseBoolToVis}}" />
                                 <Border Grid.Column="2" Padding="6,1.5" CornerRadius="5" VerticalAlignment="Center"
-                                        Background="#33EF4444"
-                                        Visibility="{Binding CaptureHub.IsRecordingActive, Converter={StaticResource BoolToVis}}">
+                                        Background="#33EF4444">
+                                    <Border.Style>
+                                        <Style TargetType="Border">
+                                            <Setter Property="Visibility" Value="Visible" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsCompactSidebar}" Value="True">
+                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding CaptureHub.IsRecordingActive}" Value="False">
+                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
                                     <TextBlock Text="REC" FontSize="10" FontWeight="Bold" Foreground="#FCA5A5" />
                                 </Border>
                             </Grid>
@@ -282,7 +312,9 @@
                                  ToolTip="{DynamicResource Nav_Settings}"
                                  AutomationProperties.Name="{DynamicResource Nav_Settings}">
                         <StackPanel Orientation="Horizontal">
-                            <TextBlock Text="&#xE713;" Style="{StaticResource GlyphIcon}" FontSize="15" Width="22" />
+                            <Grid Width="22" Height="22">
+                                <TextBlock Text="&#xE713;" Style="{StaticResource GlyphIcon}" FontSize="15" />
+                            </Grid>
                             <TextBlock Text="{DynamicResource Nav_Settings}" Margin="12,0,0,0" VerticalAlignment="Center"
                                        Visibility="{Binding IsCompactSidebar, Converter={StaticResource InverseBoolToVis}}" />
                         </StackPanel>
